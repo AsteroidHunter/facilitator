@@ -255,12 +255,11 @@ for (const name of ['index.html', 'm.html']) {
   });
 }
 
-test('the refresh marker retains the ticket glyph, size and stepped rotation', () => {
+test('the refresh marker is drawn as the card spinner is, its four frames stepped in place', () => {
   const shared = read('card-tokens.css');
   assert.equal(declarations('.cardspin::before', shared).content, 'attr(data-f)');
-  assert.equal(declarations('.cardspin::before', shared).font, '600 var(--cardspin-s)/var(--cardspin-s) var(--mono)');
   assert.match(read('card-logic.js'), /const SPIN_FRAMES = \["\|","\/","-","\\\\"\]/);
-  assert.match(CSS, /\.tk-refresh.on::before\{animation:tk-refresh-turn \.8s steps\(4\) infinite\}/);
-  assert.match(CSS, /@keyframes tk-refresh-turn\{to\{transform:rotate\(180deg\)\}\}/);
+  assert.match(CSS, /\.tk-refresh.on::before\{animation:pv-spin \.8s steps\(1\) infinite\}/);
+  assert.equal(/tk-refresh-turn/.test(CSS), false, 'no bar turned by a rotation');
   assert.match(CSS, /prefers-reduced-motion: reduce\)\{ \.tk-refresh.on::before\{animation:none\}/);
 });
