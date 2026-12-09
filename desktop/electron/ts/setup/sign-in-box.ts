@@ -27,7 +27,14 @@
   // does not fit on what is left of the line begins the next one, the escape sequences that
   // colour it take no room, and a word longer than a line is left for xterm to break. the
   // last word of what has arrived waits a moment for its end, so a prompt that ends in a
-  // space (nothing after it until a key is pressed) is shown whole.
+  // space (nothing after it until a key is pressed) is shown whole. a line the installer
+  // draws again in place (a carriage return, then the line erased, as its download line
+  // does with each new count) that this has put on more than one row is erased from its
+  // first row: the erase goes up the rows this began and clears what is below, so the line
+  // is drawn again where it began and a wrapped one never stacks. on Windows the installer
+  // goes up those rows itself (a carriage return, up, clear below), counted at its own width;
+  // this goes up the rows it put the line on instead, so that the box's width and the
+  // installer's count never have to agree
   // a code block (the installer's raw line, on a background colour) that does not fit on
   // its line stays one even block: each line it goes on to begins at the cell the block
   // began on, uncoloured before it, then coloured with the same space the first line has,
@@ -41,6 +48,9 @@
     let gap = "";         // the spaces before it
     let escape = "";      // "", or what an escape sequence in progress is: esc, csi, osc
     let begun = 0;        // where in the word the escape sequence being read begins
+    let rows = 0;         // the rows the line being written has gone on to, which the wrapper began; a line end or the line erased makes it 0
+    let last = "";        // the last character that was not part of an escape sequence
+    let from = false;     // whether the escape sequence being read came straight after a carriage return
     // the code block being laid out: the cell it began on, the escape sequence that gave
     // its colour, whether it has gone on to another line, and whether its line has words
     let block: { left: number; tint: string; wrapped: boolean; words: boolean } | null = null;
@@ -158,6 +168,7 @@
         out("\r\n");
         col = 0;
         gap = "";
+        rows += 1;
       }
       out(gap + word);
       col += gap.length + width;
@@ -166,13 +177,28 @@
       width = 0;
     };
     function feed(c: string) {
+      const plain = !escape && c !== "\x1b";
       if (escape) {
         word += c;
         const was = escape;
         escape = escaping(escape, c);
         if (was === "csi" && !escape && c === "m") colour(word.slice(begun));
+        // a line is drawn again as the installer does it, a carriage return and the line erased: where the wrapper
+        // has put it on more than one row, the erase goes up to its first row and clears the rest below too
+        else if (was === "csi" && !escape && c === "K" && from && rows > 0 && word.slice(begun) === "\x1b[2K") {
+          word = word.slice(0, begun) + "\x1b[" + rows + "A\x1b[J";
+          rows = 0;
+        }
+        // the same on Windows, where the installer goes up the rows of its line itself (a carriage return, up, clear below): up as
+        // many rows as this put the line on, none when it is on one (the box has changed width, or the words wrap differently from
+        // the installer's count), and the line begins again on its first row, so what this has counted of it is gone
+        else if (was === "csi" && !escape && c === "J" && from) {
+          word = word.replace(/\x1b\[\d*A(\x1b\[J)$/, (_, erase: string) => (rows > 0 ? "\x1b[" + rows + "A" : "") + erase);
+          rows = 0;
+        }
       } else if (c === "\x1b") {
         begun = word.length;
+        from = last === "\r";
         word += c;
         escape = "esc";
       } else if (c === "\n" || c === "\r") {
@@ -180,6 +206,7 @@
         out(c);
         col = 0;
         gap = "";
+        if (c === "\n") rows = 0;
       } else if (c === " ") {
         release();
         gap += c;
@@ -194,6 +221,7 @@
         word += c;
         width += 1;
       }
+      if (plain) last = c;
     }
     return {
       write(text: string) {
@@ -203,7 +231,7 @@
       },
       reset() {
         clearTimeout(timer);
-        col = 0; word = ""; width = 0; gap = ""; escape = ""; begun = 0; block = null;
+        col = 0; word = ""; width = 0; gap = ""; escape = ""; begun = 0; block = null; rows = 0; last = ""; from = false;
       },
     };
   }
