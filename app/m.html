@@ -12475,10 +12475,11 @@ function phoneMagicParts() {
 // a picture shown alone glides instead, as the board's does (boxGlide,
 // card-logic.js): laid out on the whole screen (.full) both ways, as it lands
 // going out, and drawn out of that one layout by the compositor alone, cut to
-// the rectangle on its path by the four boxes round it, which are only slid, its
-// corners rounded as in the drawer the whole way (the screen's own corners are
-// rounder), its bar, buttons, picture and save button moved with it and its
-// outline drawn round it by the outermost of the four. a clip eased on the
+// the rectangle on its path by the four boxes round it, which are slid on the
+// compositor, their corners eased between the drawer's and the screen's square ones
+// on the page's thread (the corners turn square as the box grows and round as it
+// shrinks, as they always did), its bar, buttons, picture and save button moved with
+// it and its outline drawn round it by the outermost of the four. a clip eased on the
 // compositor cut it before, which a Chromium (the Mac app's narrow view,
 // Android) drew a frame or more behind the box, so the box was cut short as it
 // opened and its bar and buttons went missing. and the box went up into the top
