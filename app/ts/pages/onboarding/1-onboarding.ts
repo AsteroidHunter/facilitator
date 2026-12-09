@@ -1393,8 +1393,8 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // ---- the block caret, cut down from index.html's fat caret ------
   // the board draws a terminal block over the caret in every field it types in.
   // that code is inline in index.html; this is the part two fields need: the
-  // title, where the block stands cap high on the baseline, and the reply box,
-  // where it stands 1.1em tall across the line. half an em wide at the end of
+  // title and the reply box, where the block reaches above the capitals and
+  // below the line as it does on the board. half an em wide at the end of
   // the words, and the letter's own width over a letter
   {
     const bar = h("div");
@@ -1483,7 +1483,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       const m = fmetrics(cs);
       return { x: r.left + kr.left - mr.left - el.scrollLeft,
                base: r.top + kr.top - mr.top - el.scrollTop + m.asc,
-               fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD, width, clip: r, title: false };
+               fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD, capH: m.capH, width, clip: r, title: false };
     }
     // the title: the caret's own spot, or the last letter's right edge where
     // the browser gives a caret at the end of the words no box
@@ -1508,6 +1508,16 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
                width: advanceOf(rg.startContainer, rg.startOffset), clip: el.getBoundingClientRect(), title: true };
     }
 
+    // how far the block reaches, as in the board's fat caret (blockBox in index.html): in a card's title,
+    // 27px, 3.4px above the capitals' top and a fifth of the size (5.4px) below the line, the same on every
+    // letter, and the same two shares of the text's size in the reply box
+    const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_BELOW_EM = 0.2;
+    function blockBox(fs: number, capH: number | undefined){
+      const caps = capH && capH > 0 ? capH : fs * 0.7;
+      const up = caps + fs * BLOCK_ABOVE_EM, down = fs * BLOCK_BELOW_EM;
+      return { up, down, height: up + down };
+    }
+
     let cur: CaretHost | null = null, raf = 0;
     function place(){
       raf = 0;
@@ -1518,9 +1528,8 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       const c = field ? fieldCaret(cur) : titleCaret(cur);
       if (!c){ hide(); return; }
       const bw = c.width! > 0 ? c.width : c.fs * 0.5;
-      let bh, y;
-      if (c.title){ bh = c.capH! + 1; y = c.base - bh; }
-      else { bh = c.fs * 1.1; y = c.base - c.fbA! + (c.fbA! + c.fbD! - bh) / 2; }
+      const box = blockBox(c.fs, c.capH);
+      const bh = box.height, y = c.base - box.up;
       if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1){ hide(); return; }
       for (const cell of cells){
         cell.style.left = c.x + "px";

@@ -525,6 +525,9 @@ test("formatted: block height and vertical centering track the stage scale", asy
           dx: fc.left - a.left,
           liftH: lift.height, liftTop: lift.top,
           fontPx: parseFloat(getComputedStyle(view.contentDOM).fontSize),
+          capPx: (() => { const f = getComputedStyle(view.contentDOM), c = document.createElement("canvas").getContext("2d")!;
+            c.font = f.fontStyle + " " + f.fontWeight + " " + f.fontSize + " " + f.fontFamily;
+            return c.measureText("H").actualBoundingBoxAscent; })(),
         };
       });
     };
@@ -537,10 +540,11 @@ test("formatted: block height and vertical centering track the stage scale", asy
     for (const s of [1, 0.8, 0.5]) {
       const r = rows[s];
       assert.ok(r.caretOn, `no block at scale ${s}`);
-      // the block box is 1.1em scaled by the stage, matching the scaled glyph
-      const expectedH = r.fontPx * 1.1 * s;
+      // the block box is the capitals plus its reach above them and below the line (3.4/27 and 0.2 of the
+      // text size, as in the card's title), scaled by the stage, matching the scaled glyph
+      const expectedH = (r.capPx + r.fontPx * (3.4 / 27 + 0.2)) * s;
       assert.ok(Math.abs(r.blockH - expectedH) < 0.75,
-        `scale ${s}: block height ${r.blockH.toFixed(2)} not the scaled 1.1em ${expectedH.toFixed(2)}`);
+        `scale ${s}: block height ${r.blockH.toFixed(2)} not the scaled capitals and reach ${expectedH.toFixed(2)}`);
       // its ratio to the scaled glyph row stays constant, not a fixed pixel height
       assert.ok(Math.abs(r.blockH / r.glyphH - baseRatio) < 0.03,
         `scale ${s}: block/glyph ratio ${(r.blockH / r.glyphH).toFixed(3)} drifted from ${baseRatio.toFixed(3)}`);
@@ -597,16 +601,18 @@ test("plain: the block height tracks the stage scale and stays in the field", as
         return { caretOn: document.getElementById("fatcaret")!.classList.contains("on"),
           blockH: fc.height, blockTop: fc.top, blockBottom: fc.bottom,
           fieldTop: box.top, fieldBottom: box.bottom,
-          fontPx: parseFloat(getComputedStyle(ta).fontSize) };
+          fontPx: parseFloat(getComputedStyle(ta).fontSize), capPx: (() => { const f = getComputedStyle(ta), c = document.createElement("canvas").getContext("2d")!;
+            c.font = f.fontStyle + " " + f.fontWeight + " " + f.fontSize + " " + f.fontFamily;
+            return c.measureText("H").actualBoundingBoxAscent; })() };
       });
     };
 
     for (const s of [1, 0.8, 0.5]) {
       const r = await measure(s);
       assert.ok(r.caretOn, `plain: no block at scale ${s}`);
-      const expectedH = r.fontPx * 1.1 * s;
+      const expectedH = (r.capPx + r.fontPx * (3.4 / 27 + 0.2)) * s;
       assert.ok(Math.abs(r.blockH - expectedH) < 0.75,
-        `plain scale ${s}: block height ${r.blockH.toFixed(2)} not the scaled 1.1em ${expectedH.toFixed(2)}`);
+        `plain scale ${s}: block height ${r.blockH.toFixed(2)} not the scaled capitals and reach ${expectedH.toFixed(2)}`);
       assert.ok(r.blockTop >= r.fieldTop - 1 && r.blockBottom <= r.fieldBottom + 1,
         `plain scale ${s}: block escaped the field row vertically`);
     }
