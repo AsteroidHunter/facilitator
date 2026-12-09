@@ -373,12 +373,16 @@ function phoneMagicHeld(){
 // hidden. a box held for its size comes out once it is fitted
 let phoneMagicCap = () => Infinity;
 // a box on its way between the drawer and its expanded place (phoneMagicMove)
-// is fitted once it lands, so nothing is measured off it as it moves
-function phoneMagicFit(){
+// is fitted once it lands, so nothing is measured off it as it moves. one
+// about to glide back into the drawer (going) is fitted to the cap it last had
+// there, and the drawer is left as it stands: reading the cap and fitting the
+// drawer lay the hidden card list out, which held the box 30 to 50ms on the
+// Simulator before it set off, and both are done again as it lands
+function phoneMagicFit(going?: boolean){
   phoneMagicLoading();
   if (PB.move) return;
   if (PB.view.big){ phoneMagicPlaceBig(); return; }
-  const cap = phoneMagicCap();
+  const cap = going && PB.cap !== undefined ? PB.cap : phoneMagicCap();
   const room = { width: tickets.clientWidth, height: Math.min(tickets.clientHeight, cap) };
   if (!room.width || !(room.height > 0)) return;
   PB.cap = cap;
@@ -386,7 +390,7 @@ function phoneMagicFit(){
   const at = frame ? MagicBox.fit({ width: room.width - frame.across, height: room.height }, frame.want) : MagicBox.fit(room, want);
   Object.assign(PB.el.style, { width: at.width + (frame ? frame.across : 0) + "px", height: at.height + "px",
     visibility: PB.view.waiting() ? "hidden" : "" });
-  if (tickets.classList.contains("boxface")) fitList();
+  if (tickets.classList.contains("boxface") && !going) fitList();
   if (PB.held) phoneMagicHeld();
 }
 addEventListener("resize", () => phoneMagicFit());
@@ -693,17 +697,24 @@ function phoneMagicBig(from: Element | null | undefined){
 // shrinks back into its place in it (phoneMagicMove); the drawer going or the
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
-// has been put somewhere else on the page meanwhile
+// has been put somewhere else on the page meanwhile. one that glides back sets
+// off fitted to the cap it had (phoneMagicFit), and the drawer is fitted as it
+// lands, unless that leaves it a size other than the foot it was expanded with
+// (the window or its words changed meanwhile): then it is fitted afresh, with
+// the cap read again and the drawer fitted around it at once, so the card goes
+// down with the box and it lands at the size it glided to; one that does not
+// set off after all is fitted whole at once
 function phoneMagicSmall(glide?: boolean, faded?: boolean){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
-  const was = phoneMagicMoveStop();
+  const was = phoneMagicMoveStop(), going = !!glide && !!was;
   PB.view.expand(false);
   PB.el.classList.remove("full");
   phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
-  phoneMagicFit();
+  phoneMagicFit(going);
+  if (going && PB.el.offsetHeight !== PB.foot) phoneMagicFit();
   if (glide) phoneMagicMove(was);
-  if (!PB.move) PB.view.solo(null);
+  if (!PB.move){ if (going) phoneMagicFit(); PB.view.solo(null); }
   // the shade fading out takes no tap: the page under it is the person's again
   const shade = PB.shade!, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
