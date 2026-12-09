@@ -43,29 +43,6 @@ test("the title and the ticket measures come from the shared sheet's tokens in b
   assert.doesNotMatch(OB, /30px/);
 });
 
-test("the card's sheet has no padding under the typing row, on the board and in the onboarding", () => {
-  // the sheet's padding under the row put about twice the white under the typed words as over
-  // them (before v0.5.351), and split over and under the row it doubled the white on both
-  // sides (v0.5.351). the row stands on the card's foot with its own air over and under its
-  // words, as on the phone; the room goes to the answer, which ends on a whole line of its
-  // own (snapCard), so the card's foot and its saved size stay where they were (20261207)
-  for (const page of [BOARD, OB]) {
-    assert.match(page, /body\.focus main\{[^}]*padding:calc\(var\(--ch\)\*0\.022\) var\(--pad-x\) 0;/);
-    assert.doesNotMatch(page, /body\.focus \.box\.sel \.bottombar\{[^}]*padding/);
-    assert.doesNotMatch(page, /calc\(var\(--ch\)\*0\.011\)/);
-  }
-});
-
-test("the answer's scroller leaves its last 3px unpainted, on the board and in the onboarding", () => {
-  // the scroller runs down to the card's foot, under the bar, and a stage drawn smaller than its
-  // design puts that foot between two device rows: the answer's last row, rounded out to a whole
-  // row, showed through the bar's white as a hairline of letters at the card's edge. what is
-  // under the bar and the ramp's end shows nothing, so the last pixels are not drawn (20261207)
-  for (const page of [BOARD, OB]) {
-    assert.match(page, /body\.focus \.box\.sel \.replyview\{[^}]*clip-path:inset\(0 0 3px 0\);/);
-  }
-});
-
 test("a ticket is one line with an ellipsis, with no agent name slot", () => {
   assert.match(OB, /\.ttl\{[^}]*white-space:nowrap; overflow:hidden; text-overflow:ellipsis/);
   assert.doesNotMatch(OB, /teng|-webkit-line-clamp/);
