@@ -598,6 +598,8 @@ function phoneMagicMove(from: PhoneMagicFrame | null){
     parts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
   }
   PB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, PB.view.big ? "open" : "close", glides ? "glides" : "words");
   PB.moveParts = parts;
   if (glides && PB.view.big) phoneMagicFirstFrame(move, [move, ...parts, ...PB.shade ? PB.shade.getAnimations() : []]);
   move.onfinish = () => {
