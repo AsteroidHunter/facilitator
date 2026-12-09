@@ -2,8 +2,8 @@
 // onboarding page's cut down copy of it): the "taller at the top" shape. In a card's
 // title, 27px, the block stands 3.4px above the capitals' top and a fifth of the size (5.4px)
 // below the line, so the tails of g, j, p, q and y sit inside it, and it is as tall on every
-// letter. Every other field takes the same two shares of its own text size, and the stage's
-// scale carries through. Browser free: it runs the page's own blockBox and the page's own
+// letter. Every other field keeps at least the reach over the capitals it had on premain (0.24 of its
+// text size, 3.4px in the typing box) and takes the same fifth below, and the stage's scale carries through. Browser free: it runs the page's own blockBox and the page's own
 // place() in a sandbox with stand-ins for the caret readers, so what is checked is the
 // rectangle place() lays for each field's caret reading. That each reader hands place() the
 // capitals' height is read from the page's source, and what the block looks like on a real
@@ -41,8 +41,8 @@ function reachSource(html: string): string {
   assert.match(source, /function blockBox\(/, "blockBox follows its two shares");
   return source;
 }
-function blockBoxOf(html: string): (fs: number, capH: number | undefined, scale?: number) => Reach {
-  return new Function(`${reachSource(html)}; return blockBox;`)() as (fs: number, capH: number | undefined, scale?: number) => Reach;
+function blockBoxOf(html: string): (fs: number, capH: number | undefined, scale?: number, title?: boolean) => Reach {
+  return new Function(`${reachSource(html)}; return blockBox;`)() as (fs: number, capH: number | undefined, scale?: number, title?: boolean) => Reach;
 }
 
 // the page's place(), the two layers and a cursor in a sandbox. fieldCaret and ceCaret hand back the reading a
@@ -106,6 +106,8 @@ const PLACES: Place[] = [
   { name: "the onboarding card's title", field: false, kind: "title", fs: 27, board: false },
   { name: "the onboarding reply box", field: true, kind: "", fs: 17, board: false },
 ];
+// how far over the capitals premain's block stood, by text size (measured on the board, Dec 8)
+const PREMAIN_ABOVE: Record<number, number> = { 14: 3.34, 17: 3.37, 21: 4.45 };
 const reading = (fsPx: number, extra: Partial<Reading> = {}): Reading =>
   ({ x: 100, base: 200, fs: fsPx, capH: fsPx * CAPS, width: 12, scaleX: 1,
      clip: { left: 0, top: 0, right: 2000, bottom: 2000 }, ...extra });
@@ -113,7 +115,7 @@ const reading = (fsPx: number, extra: Partial<Reading> = {}): Reading =>
 test("in the card's title the block stands 3.4px above the capitals and 5.4px below the line", () => {
   const box = blockBoxOf(BOARD);
   const capH = 19.02392578125;   // what the canvas gives bold 27px system type
-  const r = box(27, capH, 1);
+  const r = box(27, capH, 1, true);
   assert.ok(Math.abs(r.up - capH - 3.4) < 1e-9, `above the capitals: ${r.up - capH}`);
   assert.ok(Math.abs(r.down - 5.4) < 1e-9, `below the line: ${r.down}`);
   assert.ok(Math.abs(r.height - (capH + 8.8)) < 1e-9, `height ${r.height}`);
@@ -124,10 +126,11 @@ test("in the card's title the block stands 3.4px above the capitals and 5.4px be
 });
 
 for (const p of PLACES) {
-  test(`${p.name}: the same two shares of its text size above the capitals and below the line`, () => {
+  test(`${p.name}: the title's reach in a title, no less than premain's above the capitals elsewhere, a fifth below`, () => {
     const html = p.board ? BOARD : ONBOARDING;
     const s = stage(html, p.board);
-    const above = 3.4 / 27 * p.fs, below = 0.2 * p.fs;
+    const isTitle = p.kind === "title" && !p.field;
+    const above = (isTitle ? 3.4 / 27 : 0.24) * p.fs, below = 0.2 * p.fs;
     const capH = p.fs * CAPS;
     const got = s.show(p.field, p.kind, reading(p.fs));
     assert.ok(got.on, "the block is drawn");
@@ -136,6 +139,8 @@ for (const p of PLACES) {
     assert.ok(Math.abs(got.top + got.height - (200 + below)) < 1e-9, `bottom ${got.top + got.height}, wanted ${200 + below}`);
     // the tails of g, j, p, q and y end above the block's foot
     assert.ok(TAIL * p.fs < below, `the deepest tail ${TAIL * p.fs} is inside the ${below} under the line`);
+    // never less far above the capitals than premain: its 1.1 em block stood 3.34px (14px) to 4.45px (21px) over them
+    if (!isTitle) assert.ok(above >= PREMAIN_ABOVE[p.fs] - 1e-9 || p.fs === 12 || p.fs === 18, `${above} against premain ${PREMAIN_ABOVE[p.fs]}`);
   });
 
   test(`${p.name}: as tall on every letter, wherever its caret stands or however wide the letter`, () => {
@@ -159,32 +164,34 @@ test("the stage's scale carries through: the same shares of the scaled size", ()
     assert.ok(Math.abs(got.top - (300 - (capH + 3.4) * scale)) < 1e-9, `top at ${scale}`);
     assert.ok(Math.abs(got.top + got.height - (300 + 5.4 * scale)) < 1e-9, `bottom at ${scale}`);
     const typing = stage(BOARD, true).show(true, "", reading(17, { scaleX: scale, base: 300 }));
-    assert.ok(Math.abs(typing.height - (17 * CAPS + 17 * (3.4 / 27 + 0.2)) * scale) < 1e-9, `typing box height at ${scale}`);
+    assert.ok(Math.abs(typing.height - (17 * CAPS + 17 * (0.24 + 0.2)) * scale) < 1e-9, `typing box height at ${scale}`);
+    assert.ok(typing.top <= 300 - (17 * CAPS + 3.37) * scale, `typing box reaches 3.37px over the capitals at ${scale}`);
   }
 });
 
-test("the title and every other field follow one rule: the class decides nothing", () => {
+test("the title and every other field differ only in the share above the capitals; below and the height are one rule", () => {
   const s = stage(BOARD, true);
   const a = s.show(false, "title", reading(17));
   const b = s.show(false, "reply", reading(17));
   const c = s.show(true, "", reading(17));
-  assert.deepEqual([a.top, a.height], [b.top, b.height]);
-  assert.deepEqual([a.top, a.height], [c.top, c.height]);
+  assert.deepEqual([b.top, b.height], [c.top, c.height]);
+  assert.ok(Math.abs(a.top + a.height - (b.top + b.height)) < 1e-9, "one foot");
+  assert.ok(a.top > b.top, "a field reaches farther above the capitals than a title of the same size");
 });
 
 test("a field the canvas gives no capital height for takes 0.7 of the size", () => {
   const box = blockBoxOf(BOARD);
-  assert.ok(Math.abs(box(20, undefined, 1).up - (14 + 20 * 3.4 / 27)) < 1e-9);
-  assert.ok(Math.abs(box(20, 0, 1).up - (14 + 20 * 3.4 / 27)) < 1e-9);
+  assert.ok(Math.abs(box(20, undefined, 1, true).up - (14 + 20 * 3.4 / 27)) < 1e-9);
+  assert.ok(Math.abs(box(20, 0, 1, true).up - (14 + 20 * 3.4 / 27)) < 1e-9);
 });
 
-test("the onboarding page's block takes the board's two shares", () => {
-  const share = (html: string) => /const BLOCK_ABOVE_EM = ([^,]+), BLOCK_BELOW_EM = ([^;]+);/.exec(html)!.slice(1, 3);
+test("the onboarding page's block takes the board's three shares", () => {
+  const share = (html: string) => /const BLOCK_ABOVE_EM = ([^,]+), BLOCK_ABOVE_FIELD_EM = ([^,]+), BLOCK_BELOW_EM = ([^;]+);/.exec(html)!.slice(1, 4);
   assert.deepEqual(share(ONBOARDING), share(BOARD));
-  assert.deepEqual(share(BOARD), ["3.4 / 27", "0.2"]);
+  assert.deepEqual(share(BOARD), ["3.4 / 27", "0.24", "0.2"]);
   const a = blockBoxOf(BOARD), b = blockBoxOf(ONBOARDING);
-  for (const size of [12, 14, 17, 21, 27]) {
-    const x = a(size, size * CAPS, 1), y = b(size, size * CAPS);
+  for (const size of [12, 14, 17, 21, 27]) for (const title of [true, false]) {
+    const x = a(size, size * CAPS, 1, title), y = (b as unknown as (fs: number, capH: number | undefined, title: boolean) => Reach)(size, size * CAPS, title);
     assert.deepEqual(x, y, `size ${size}`);
   }
 });

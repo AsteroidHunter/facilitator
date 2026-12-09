@@ -18446,13 +18446,14 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
 
   // how far the block reaches, the "taller at the top" shape. in a card's title, 27px, it stands 3.4px
   // above the capitals' top and a fifth of the size (5.4px) below the line, so the tails of g, j, p, q and y sit
-  // inside it, and it is as tall on every letter. every other field takes the same two shares of its own text
-  // size. up is how far it stands above the baseline (the capitals, then the reach over them), down how far below
-  // it, both in the pixels the fixed overlay is laid in, which is the stage's scale
-  const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_BELOW_EM = 0.2;
-  function blockBox(fs, capH, scale){
+  // inside it, and it is as tall on every letter. every other field keeps at least the reach it had above the
+  // capitals (about 0.24 of its text size, 3.4px in the typing box) and takes the same fifth below. up is how far
+  // it stands above the baseline (the capitals, then the reach over them), down how far below it, both in the
+  // pixels the fixed overlay is laid in, which is the stage's scale
+  const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_ABOVE_FIELD_EM = 0.24, BLOCK_BELOW_EM = 0.2;
+  function blockBox(fs, capH, scale, title){
     const caps = capH && capH > 0 ? capH : fs * 0.7;
-    const up = (caps + fs * BLOCK_ABOVE_EM) * scale, down = fs * BLOCK_BELOW_EM * scale;
+    const up = (caps + fs * (title ? BLOCK_ABOVE_EM : BLOCK_ABOVE_FIELD_EM)) * scale, down = fs * BLOCK_BELOW_EM * scale;
     return { up, down, height: up + down };
   }
 
@@ -18490,7 +18491,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     const bw = Number.isFinite(c.width) && c.width > 0
       ? c.width : c.fs * 0.5 * sx;
     // one reach in every field, the title and the typing box alike (blockBox, above)
-    const box = blockBox(c.fs, c.capH, sx);
+    const box = blockBox(c.fs, c.capH, sx, !isField && cur.classList.contains("title"));
     const bh = box.height, y = c.base - box.up;
     // a caret scrolled out of the field's box must not hover over other ui
     if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||

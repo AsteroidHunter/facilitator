@@ -1510,11 +1510,11 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
 
     // how far the block reaches, as in the board's fat caret (blockBox in index.html): in a card's title,
     // 27px, 3.4px above the capitals' top and a fifth of the size (5.4px) below the line, the same on every
-    // letter, and the same two shares of the text's size in the reply box
-    const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_BELOW_EM = 0.2;
-    function blockBox(fs: number, capH: number | undefined){
+    // letter; the reply box keeps at least the reach it had above the capitals (0.24 of its size) and the same fifth below
+    const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_ABOVE_FIELD_EM = 0.24, BLOCK_BELOW_EM = 0.2;
+    function blockBox(fs: number, capH: number | undefined, title: boolean){
       const caps = capH && capH > 0 ? capH : fs * 0.7;
-      const up = caps + fs * BLOCK_ABOVE_EM, down = fs * BLOCK_BELOW_EM;
+      const up = caps + fs * (title ? BLOCK_ABOVE_EM : BLOCK_ABOVE_FIELD_EM), down = fs * BLOCK_BELOW_EM;
       return { up, down, height: up + down };
     }
 
@@ -1528,7 +1528,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       const c = field ? fieldCaret(cur) : titleCaret(cur);
       if (!c){ hide(); return; }
       const bw = c.width! > 0 ? c.width : c.fs * 0.5;
-      const box = blockBox(c.fs, c.capH);
+      const box = blockBox(c.fs, c.capH, !field);
       const bh = box.height, y = c.base - box.up;
       if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1){ hide(); return; }
       for (const cell of cells){
