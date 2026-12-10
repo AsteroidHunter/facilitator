@@ -941,6 +941,54 @@ class Brackets(Base):
             self.assertEqual(S._refs_out(record, "refs", "facilitator"), {"Old title 0": "m300"})
 
 
+class MagicPins(Base):
+    """What a box holds and hands out for a box that names no card (R2, R9): pinned before
+    card links in boxes, and still true after."""
+
+    def post(self, kind, text, query="", box="m101"):
+        return self.agent("POST", "/magic", f"box={box}&kind={kind}" + query, text)
+
+    def test_a_markdown_box_with_no_title_keeps_and_hands_out_no_refs(self):
+        status, said = self.post("markdown", "# Plan\n\nNo card is named here.")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertNotIn("refs", record)
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("refs", body)
+        status, shown = self.agent("GET", "/magic", "box=m101")
+        self.assertEqual(status, 200, shown)
+        self.assertNotIn("refs", shown)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+
+    def test_a_text_box_naming_a_card_keeps_the_brackets_and_links_nothing(self):
+        status, said = self.post("text", "See [[Mic check]] and [[Mic chek]].")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertEqual(record["text"], "See [[Mic check]] and [[Mic chek]].")
+        self.assertNotIn("refs", record)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+        self.assertNotIn("waiting", S._box("m101"))
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertNotIn("refs", body)
+
+    def test_a_page_with_no_title_keeps_and_hands_out_no_refs(self):
+        status, said = self.post("html", "<p>Hello</p>")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertNotIn("refs", record)
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertNotIn("refs", body)
+        status, shown = self.agent("GET", "/magic", "box=m101")
+        self.assertNotIn("refs", shown)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+
+    def test_a_box_posted_with_an_agent_name_and_no_title_is_the_same(self):
+        status, said = self.post("markdown", "plain words", "&agent=opus")
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("refs", json.loads(S._magic_file("m101", said["rev"]).read_text()))
+
+
 def tearDownModule():
     shutil.rmtree(LOGS, ignore_errors=True)
 
