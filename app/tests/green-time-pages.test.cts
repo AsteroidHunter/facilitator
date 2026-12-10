@@ -1129,7 +1129,9 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the ticke
   assert.match(tokens[0], /--pause-h:\.728em/, "as tall as the digits are drawn: a round digit's height in the face");
   assert.match(tokens[0], /--pause-gap:\.32em; --pause-lsb:\.06em/);
   assert.match(tokens[0], /--paused-clock:color-mix\(in srgb, var\(--paused-green\) 32%, #fff\)/, "the open card's paused clock: the working green 32 percent over white");
-  assert.match(tokens[0], /rect width='3\.6' height='12' rx='1\.2'.*rect x='6\.4' width='3\.6' height='12' rx='1\.2'/, "the pause mock's two round-cornered bars");
+  assert.match(tokens[0], /--pause-w:calc\(var\(--pause-h\) \* 12\.404 \/ 11\.808\)/, "the double arrow's own box");
+  assert.match(tokens[0], /viewBox='0\.095 0\.095 12\.404 11\.808'.*stroke-width='2\.6' stroke-linecap='round'.*M1\.4 1\.4 L6 6 L1\.4 10\.6' stroke-opacity='\.38'.*M6\.6 1\.4 L11\.2 6 L6\.6 10\.6'\/%3E/, "the relay chevrons mock's double arrow: the back chevron at .38, the front one solid");
+  assert.doesNotMatch(tokens[0], /rect width='3\.6'/, "the pause bars are gone");
   // the ticket: a working row with the stripes under the fading green, a softer title and clock, and no edge, frame or shade of its own
   const ticket = rule(".trow.working.paused, .trow.working.waking");
   assert.match(ticket, /var\(--paused-stripes\)/);

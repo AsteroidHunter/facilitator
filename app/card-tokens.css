@@ -303,14 +303,15 @@
    conversation, which takes the work up by itself. the card stays green and its work clock
    stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
    white with fine diagonal stripes in the working green, its title and its stopped clock in a
-   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   softer ink, and the clock's own time beside the double arrow in the working green, with no edge,
    frame, ring or shade the other tickets lack, and nothing down its left side. the open card
    has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
    over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
    digits alone show the pause and nothing in the bar moves or changes width. every value of the
    look is here and nowhere else, so the look can be swapped in one place.
-   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
-   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   the ticket's mark is the "relay chevrons" mock's double arrow (two round-capped chevrons, stroke 2.6, in
+   a 12.404 by 11.808 box, the back one at .38 opacity and the front one solid) drawn as a mask in the
+   working green, so the back chevron shows the working green lighter. it is as tall as the digits are drawn: a round digit
    (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
    its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
    (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
@@ -337,8 +338,8 @@
   --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
   --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
   --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
-  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
-  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0.095 0.095 12.404 11.808' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.4 1.4 L6 6 L1.4 10.6' stroke-opacity='.38'/%3E%3Cpath d='M6.6 1.4 L11.2 6 L6.6 10.6'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 12.404 / 11.808); --pause-gap:.32em; --pause-lsb:.06em;
 }
 .trow.working.paused, .trow.working.waking{
   background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
