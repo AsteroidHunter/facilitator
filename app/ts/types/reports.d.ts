@@ -282,6 +282,8 @@ interface BoxMoveWatch {
   share: number;
   gaps: { from: number; to: number; share: number }[];
   ahead: boolean; // a glide's clock was set ahead of the page's at the last frame
+  waits: boolean; // a box of words whose clock waits for its first frames: no stall is kept till it starts
+  began: boolean; // and its clock has started
   frames: PerformanceEntry[];
   tasks: PerformanceEntry[];
   work: { what: string; at: number; ms: number }[];
