@@ -5,8 +5,9 @@
 // here launches, activates or closes a browser):
 //  - a reply and a sent message that name a card draw its title as a link in the card-link
 //    purple-blue, with no underline, hovered or not, readable on the ground it stands on;
-//    a title no card has yet is drawn fainter, as no link, and pressing it opens nothing; it is
-//    a link that opens the card as soon as a card is given that title, or named to it;
+//    a title no card has yet is drawn fainter, still a link: pressing it makes the card with that
+//    title in the project of the card it was pressed on, opens it, and from then on it is a link
+//    like the others; it is the same link when a card is given that title, or named to it;
 //  - a click (the Mac) or a tap (the phone) on it opens that card;
 //  - the link still opens the same card after the card is renamed, and after another card is
 //    given the old title;
@@ -50,7 +51,8 @@ function look(page: ComposeCdpPage, selector: string) {
   return page.evaluate(where => {
     const node = document.querySelector<HTMLElement>(where);
     if (!node) return null;
-    const channels = (css: string) => (css.match(/[\d.]+/g) || []).map(Number);
+    // a mixed colour (color-mix) is read as color(srgb r g b) with each channel out of 1
+    const channels = (css: string) => (css.match(/[\d.]+/g) || []).map(Number).map(v => /^color\(srgb/.test(css) ? v * 255 : v);
     const light = (rgb: number[]) => {
       const [r, g, b] = rgb.slice(0, 3).map(v => { const c = v / 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
       return .2126 * r + .7152 * g + .0722 * b;
@@ -318,7 +320,7 @@ for (const setting of ["1", "0"]) {
 }
 
 for (const surface of SURFACES) {
-  test(`${surface.name}: a title no card has yet is drawn fainter and opens nothing, and is a link once a card has it`, async () => {
+  test(`${surface.name}: a title no card has yet is drawn fainter, and is a link like the others once a card has it`, async () => {
     await clearLane();
     const w = word();
     const source = await card(`${w} wish list`, `Soon: [[${w} not made yet]]\n\nAnd: [[${w} renamed later]]`);
@@ -333,8 +335,9 @@ for (const surface of SURFACES) {
       assert.equal(waiting!.text, `${w} not made yet`, "the title is drawn without its brackets");
       assert.equal(waiting!.line, "none", "a waiting title is underlined");
       assert.notEqual(waiting!.color, INK, "a waiting title is in the ink of a link");
-      assert.notEqual(waiting!.cursor, "pointer", "a waiting title looks pressable");
-      assert.ok(waiting!.contrast >= 3.5, "a waiting title is too faint on its ground: " + waiting!.contrast);
+      assert.equal(waiting!.cursor, "pointer", "a waiting title does not look pressable");
+      assert.ok(waiting!.contrast >= 2.5, "a waiting title is too faint on its ground: " + waiting!.contrast);
+      assert.ok(waiting!.contrast < 5, "a waiting title is not fainter than a link (7.6 on white): " + waiting!.contrast);
       assert.deepEqual(await links(".cardlink"), [], "a waiting title was drawn as a link");
       await shot(page, `waiting-${kind}-1-waiting`);
 
@@ -350,12 +353,6 @@ for (const surface of SURFACES) {
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("article.box.sel .answmsg .cardwait")].map(n => n.textContent)),
         [`${w} typed later`], "the message's title was not kept as a waiting one");
       await shot(page, `waiting-${kind}-message-waiting`);
-
-      // a press on it opens nothing and leaves nothing in the page's log
-      await press(page, surface, "article.box.sel .reply .cardwait");
-      await settle(300);
-      assert.equal(await shown(page), source, "pressing a waiting title opened a card");
-      assert.deepEqual(await links(".cardwait"), [`${w} not made yet`, `${w} renamed later`]);
 
       // a card is made with the first title: the same words, drawn again as a link, with no reload
       const made = await card(`${w} not made yet`, "The card that was missing.");
@@ -390,6 +387,89 @@ for (const surface of SURFACES) {
       await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the named card to open", 10000, placeholder);
       assert.equal(await shown(page), placeholder, "the link did not open the card named to the title");
       assert.deepEqual(problems.filter(note => !NOT_COPIED.test(note)), []);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+for (const surface of SURFACES) {
+  test(`${surface.name}: a press on a title no card has yet makes the card in the same project and opens it`, async () => {
+    await clearLane();
+    const w = word();
+    const source = await card(`${w} wish list`,
+      `Soon: [[${w} first missing]], then [[${w} second missing]], last [[${w} third missing]]`);
+    const { page, problems } = await open(surface.route(source), surface.viewport, { setting: "1" });
+    const kind = surface.touch ? "phone" : "mac";
+    const links = (where: string) => linkTexts(page, `article.box.sel .reply ${where}`);
+    // back on the card the title was pressed on, the way a link would take the page there
+    const back = async () => {
+      await page.evaluate(id => cardLinkOpen(id), source);
+      await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the writing card to be shown again", 10000, source);
+    };
+    const titled = async (title: string) => ((await (await fetch(fixture.origin() + "/state")).json()) as { boxes: any[] }).boxes.filter(b => b.title === title);
+    try {
+      await surface.pick(page, source);
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardwait").length === 3,
+        "the reply to draw its three waiting titles", 15000);
+
+      // a press makes the card, in this card's project and in Doing, and opens it
+      await press(page, surface, "article.box.sel .reply .cardwait");
+      await until(page, async (t: string) => {
+        const state = await (await fetch("/state")).json();
+        const made = state.boxes.find((b: any) => b.title === t);
+        return !!made && !!document.querySelector(`#box-${made.id}.sel`);
+      }, "the new card to open", 15000, `${w} first missing`);
+      const first = await titled(`${w} first missing`);
+      assert.equal(first.length, 1, "one card has the title");
+      assert.equal(first[0].project, "facilitator");
+      assert.ok(!first[0].done && !first[0].docked && !first[0].parked, "the card is in Doing");
+      assert.equal(await shown(page), first[0].id, "the card is the one shown");
+      await shot(page, `pressmake-${kind}-opened`);
+
+      // back on the card the title was pressed on, the title is a link like the others, and the card is in its links
+      await back();
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardlink").length === 1,
+        "the pressed title to be a link", 15000);
+      assert.deepEqual(await links(".cardlink"), [`${w} first missing`]);
+      assert.deepEqual(await links(".cardwait"), [`${w} second missing`, `${w} third missing`]);
+      const ink = await look(page, "article.box.sel .reply .cardlink");
+      assert.equal(ink!.color, INK, "the pressed title is not in the link ink");
+      const into = await (await fetch(fixture.origin() + `/links?box=${first[0].id}`)).json();
+      assert.deepEqual(into.backlinks.map((l: { id: string }) => l.id), [source], "the card pressed on is not linked to the new one");
+      await shot(page, `pressmake-${kind}-linked`);
+      await press(page, surface, "article.box.sel .reply .cardlink");
+      await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the made card to open from its link", 10000, first[0].id);
+      await back();
+
+      // two presses at once make one card
+      await page.evaluate(selector => {
+        const nodes = document.querySelectorAll<HTMLElement>(selector);
+        nodes[0].click(); nodes[0].click(); nodes[0].click();
+      }, "article.box.sel .reply .cardwait");
+      await until(page, async (t: string) => {
+        const state = await (await fetch("/state")).json();
+        const made = state.boxes.find((b: any) => b.title === t);
+        return !!made && !!document.querySelector(`#box-${made.id}.sel`);
+      }, "the second card to open", 15000, `${w} second missing`);
+      await settle(600);
+      assert.equal((await titled(`${w} second missing`)).length, 1, "three quick presses made more than one card");
+
+      // a press while the board does not answer makes nothing and says so
+      await back();
+      await until(page, () => document.querySelectorAll("article.box.sel .reply .cardwait").length === 1,
+        "one waiting title to be left", 15000);
+      await page.setOfflineMode(true);
+      try {
+        await press(page, surface, "article.box.sel .reply .cardwait");
+        await until(page, () => /could not be made/.test(document.body.innerText), "the line saying so", 15000);
+      } finally {
+        await page.setOfflineMode(false);
+      }
+      assert.equal((await titled(`${w} third missing`)).length, 0, "a card was made with no answer");
+      assert.equal(await shown(page), source, "the page left the card it was on");
+      assert.deepEqual(await links(".cardwait"), [`${w} third missing`], "the title is not still a title waiting to be made");
+      assert.deepEqual(problems.filter(note => !NOT_COPIED.test(note) && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(note)), []);
     } finally {
       await page.close();
     }
