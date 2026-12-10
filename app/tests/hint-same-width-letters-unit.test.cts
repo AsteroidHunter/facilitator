@@ -174,10 +174,9 @@ function between(html: string, from: string, to: string): string {
 
 // generatedFirstAdvance as the page has it, run against a stand-in for the layout of a field whose
 // line is dressed by the rules of `html`
-function blockWidths(html: string, kind: "plain" | "formatted"): number[] {
+function blockWidths(html: string, kind: "plain" | "formatted", size = 17): number[] {
   const source = between(html, "function generatedFirstAdvance(", "let cur = null, isField = false;");
   const family = resolve(lineFamily(html, kind));
-  const size = 17;
   const made: { style: Record<string, string>; textContent: string }[] = [];
   const document = {
     createElement: () => { const el = { style: {} as Record<string, string>, textContent: "", remove() {} }; made.push(el); return el; },
@@ -300,6 +299,48 @@ test("in the small card the longest line fits its row whole", () => {
   assert.match(css, /#magic2 \.mcompose textarea::placeholder\{font-size:\.88em; line-height:18px\}/);
   // the row is 18.78 ems of the card's 12px (241.3 px of 12.85 on the board); the line needs 34 cells
   assert.ok(longest * CELL * 0.88 <= 18.78, `${longest * CELL * 0.88} ems against a row of 18.78`);
+});
+
+// ---- fit on the Mac's big card: every text size, every card width ----
+// the line is set at the typed words' size or the row over 20.6 ems, whichever is less, in the plain field and
+// in the editor, so the longest line (20.4 ems) is never cut and the block is one cell of the size it is set at
+const ROW_RULE = /min\(1em, calc\(100cqw \/ ([\d.]+)\)\)/;
+test("the Mac's line is set against its own row, in the editor and in the plain field", () => {
+  const css = BOARD.replace(/\/\*[\s\S]*?\*\//g, "");
+  const holder = /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder\{[^}]*container-type:inline-size[^}]*\}/.test(css);
+  assert.ok(holder, "the editor's line holder is not the container its size is read from");
+  const span = /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder > span\{font-size:(min\([^}]*\))\}/.exec(css);
+  assert.ok(span, "the editor's line has no size rule against its row");
+  const plain = /body\.focus \.box\.sel \.compose textarea::placeholder\{\s*font:400 (min\(1em, calc\(100cqw \/ [\d.]+\)\))\/calc\(1\.5 \* 17px \* var\(--ts\)\) var\(--mono\)\}/.exec(css);
+  assert.ok(plain, "the plain field's line has no size rule against its row, with the typed words' line height");
+  assert.match(css, /body\.focus \.box\.sel \.compose textarea\{container-type:inline-size\}/);
+  for (const rule of [span![1]!, plain![1]!]) {
+    const ems = Number(ROW_RULE.exec(rule)![1]);
+    assert.ok(ems >= longest * CELL && ems < longest * CELL * 1.02, `${ems} ems is not a hair over the longest line's ${longest * CELL}`);
+  }
+});
+
+test("the longest line fits whole and the block is one cell of it, text sizes 1.0 to 1.3, cards of 90, 84, 80, 70 and 60 cells", () => {
+  const css = BOARD.replace(/\/\*[\s\S]*?\*\//g, "");
+  const ems = Number(ROW_RULE.exec(/\.cm-placeholder > span\{font-size:(min\([^}]*\))\}/.exec(css)![1]!)![1]);
+  const widths = new Map<string, number[]>();
+  // the stage's cell is 5.76 px; the row is the card's width less 146.6 px (371.8 of 518.4 at 90 cells, 199 of 345.6 at 60,
+  // measured on the board in Chrome)
+  for (const kind of ["formatted", "plain"] as const)
+    for (const ts of [1.0, 1.1, 1.2, 1.3])
+      for (const cells of [90, 84, 80, 70, 60]) {
+        const row = cells * 5.76 - 146.6, typed = 17 * ts;
+        const size = Math.min(typed, row / ems);
+        const need = longest * CELL * size;
+        assert.ok(need <= row, `${kind}, text size ${ts}, ${cells} cells: the longest line needs ${need.toFixed(1)} px of the ${row.toFixed(1)} px row`);
+        assert.ok(size <= typed + 1e-9, "never larger than the typed words");
+        const key = `${kind} ${size.toFixed(6)}`;
+        if (!widths.has(key)) widths.set(key, blockWidths(BOARD, kind, size));
+        for (const width of widths.get(key)!)
+          assert.ok(Math.abs(width - CELL * size) < 1e-9, `${kind}, text size ${ts}, ${cells} cells: the block is ${width} px, not one cell of ${size} px`);
+      }
+  // at the default size and the default card the line is exactly as it was: the typed words' size
+  assert.equal(Math.min(17, (90 * 5.76 - 146.6) / ems), 17);
 });
 
 // ---- the block's baseline ----
