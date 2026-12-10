@@ -3787,7 +3787,7 @@ function pinExtra(){
   const most = Math.round(document.body.clientHeight * PIN_REACH);
   return Math.max(0, Math.min(most, Math.ceil(listExtra + lack - .5)));
 }
-function fitList(now?: boolean){
+function fitList(now?: boolean, idle?: boolean){
   fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
@@ -3814,8 +3814,8 @@ function fitList(now?: boolean){
   playList();
 }
 fitList(true);
-addEventListener("resize", () => fitList());
-addEventListener("orientationchange", () => fitList());
+addEventListener("resize", () => { fitList(); warmBoxFit(); });
+addEventListener("orientationchange", () => { fitList(); warmBoxFit(); });
 // how the list runs, after a tap or a release: the slowdown of a reference
 // app's jump to the latest message (its createGlide), a weight on a
 // damped spring. its damping is held just over critical, so it slows into its
@@ -4056,7 +4056,9 @@ function paintMenu(panel: HTMLElement, v: number){
     // one on screen, so a card just sent on stays where it stood in the list, as
     // it does in the Mac's list, until another card is shown or a row is tapped
     // (holdListOrder, card-logic.js). it opens on that card's ticket
-    // (centreShownTicket), set here before the list is drawn
+    // (centreShownTicket), set here before the list is drawn. the fit it makes with the box
+    // face out is made only if what that fit stands on changed since it was read at rest
+    // (warmList, fitList in the box's drawer)
     if (v > 0 && !panel.classList.contains("live")){
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
@@ -5068,6 +5070,7 @@ function apply(state: PhoneBoard){
   renderTabs(state);
   renderTickets(state);
   syncSpinner();   // a card's clock may have come on or gone while the drawer, and so its rows, were shut
+  warmBoxFit();   // the drawer's fit with the box face, read at rest when the list changed
   queueListWarm();   // the list drawn at rest, after a load or a return (the card list drawn at rest, below)
   if (state.title && document.title !== state.title) document.title = state.title;
   // and the name an iPhone offers when the page is added to the home screen:
@@ -5099,12 +5102,16 @@ function apply(state: PhoneBoard){
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
 const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
-let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
-for (const type of ["touchstart", "touchend", "touchcancel"])
-  document.addEventListener(type, e => { listWarmFingers = (e as TouchEvent).touches.length; }, { capture: true, passive: true });
+let listWarmFingers = 0, listWarmTouched = -Infinity;    // fingers down, and the time of the last touch event: a press is never kept waiting by this
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"])
+  window.addEventListener(type, e => {
+    listWarmTouched = performance.now();
+    if (type !== "touchmove") listWarmFingers = (e as TouchEvent).touches.length;
+  }, { capture: true, passive: true });
 function listWarmStill(){
   return !document.hidden && !window.macPhoneInactive && !!lastState && menuAvailable(tickets) &&
-    !curtain.isConnected && !listWarmFingers && !pullGoing() && !listMoving() && !cardsMoving();
+    !curtain.isConnected && !listWarmFingers && performance.now() - listWarmTouched > 100 && !pullGoing() && !listMoving() && !cardsMoving() &&
+    !document.body.classList.contains("obstructed");   // the keyboard is up: its touches never reach the page
 }
 function queueListWarm(ms = LIST_WARM_MS){
   if (!listWarm.due) return;
@@ -5115,15 +5122,27 @@ function warmList(){
   listWarm.timer = 0;
   if (!listWarm.due || !listWarmStill()) return;   // still due: the next reading or return asks again
   listWarm.due = false;
-  // a list already out was drawn by its open; a box face lays no list out (display:none)
-  if (ticketsShown() || tickets.classList.contains("boxface")) return;
+  // a list already out was drawn by its open
+  if (ticketsShown()) return;
+  // a box face lays no list out (display:none), but its fit lays the list out to be read
+  // (listFoot), 10 to 13ms with 530 cards, inside the first frame of a pull: so it is read here,
+  // at rest, and the pull reads it again only if what it stands on has changed (fitList, below)
+  const box = tickets.classList.contains("boxface");
   renderTickets(lastState!, "warm", true);
   // the open's reads come after the frame that lays the new rows out, so they find it done
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (ticketsShown() || !lastState) return;
-    fitList(true);
-    centreShownTicket();
+    if (!listWarmStill()){ listWarm.due = true; queueListWarm(); return; }   // a finger or the keyboard came in these two frames
+    fitList(true, box && tickets.classList.contains("boxface"));
+    if (!box) centreShownTicket();
   }));
+}
+// the box face's fit read at rest again: after the list or the window changed while the drawer
+// is shut, once the page is still (warmList)
+function warmBoxFit(){
+  if (!tickets.classList.contains("boxface") || ticketsShown()) return;
+  listWarm.due = true;
+  queueListWarm();
 }
 // back at the front: drawn again at rest once the fresh reading is in (apply asks too)
 document.addEventListener("visibilitychange", () => { if (!document.hidden){ listWarm.due = true; queueListWarm(); } });
