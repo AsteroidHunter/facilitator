@@ -714,6 +714,9 @@ interface MagicBody {
   // kept of itself last time (the page store, _get_magic_body)
   width?: number;
   store?: MagicStore;
+  // the cards its words or page name, by title, as the board found them (server.py, _refs_out): the
+  // card's id, or "" for a title no card has yet; absent when it names none
+  refs?: CardRefs;
 }
 
 // a widget's record, for the page showing it (_get_magic_widget): the card, the widget's

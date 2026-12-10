@@ -349,7 +349,7 @@ let cardLinkPressed = null;
 function cardLinkPressReport(id, press){
   if (!/^(?:[mt]?\d+(?:\.\d+)*|q)$/.test(id) || id.length > 32) return null;
   return { kind: "linkpress", box: id, open: press.opened ? "yes" : "no", why: press.why || "none",
-    keys: press.keys || "none", finger: press.finger ? "yes" : "no" };
+    keys: press.keys || "none", finger: press.finger ? "yes" : "no", ...(press.from === "box" ? { from: "box" } : {}) };
 }
 // the cards the list may offer, where a page narrows them; its reading of the board otherwise
 let cardLinkCards = null;
@@ -16226,7 +16226,7 @@ function magicView(el, hooks = {}){
     if (box.kind === "text" || box.kind === "markdown"){
       const prose = h("div", "mbtext cardmd" + (box.kind === "text" ? " plain" : ""));
       if (box.kind === "text") prose.textContent = box.text || "";
-      else prose.innerHTML = fmt(box.text || "");
+      else prose.innerHTML = fmt(box.text || "", box.refs || null);
       view.body.appendChild(prose);
       if (sized) sized.observe(prose);
       bands();
@@ -16324,7 +16324,8 @@ function magicView(el, hooks = {}){
     const run = { frame, cover: h("div", "mbcover"), box: box ? box.box : null, key: keyOf(box), widget,
       word: "magic-" + Math.random().toString(36).slice(2), loads: 0, said: 0, tries, height: 0,
       seen: { top: 0, whole: 0, client: 0 }, sent: 0, ready: false, wrev: null, sends: [], save: null,
-      design, rev: box && box.rev != null ? box.rev : null, storing: null, storeAt: storeKey(box), copies: 0 };
+      design, rev: box && box.rev != null ? box.rev : null, storing: null, storeAt: storeKey(box), copies: 0,
+      refs: box && box.refs && Object.keys(box.refs).length ? box.refs : null };
     run.loaded = () => {
       run.loads++;
       // the word is posted from the page's own load, so it lands about when
@@ -16335,7 +16336,14 @@ function magicView(el, hooks = {}){
         else drop(run);
       }, 500);
     };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget, { store: storeOf(box) }));
+    // the cards the page names, told by title: the card's title now, or 0 for a title no card has yet. never an id
+    // (the board keeps those in run.refs, which a press is looked up in, pageOpen)
+    let links = null;
+    if (run.refs){
+      links = Object.create(null);
+      for (const [title, id] of Object.entries(run.refs)) links[title] = id ? { now: cardTitleNow(id) || title } : 0;
+    }
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget, { store: storeOf(box), links }));
     run.since = Date.now();
     return run;
   };
@@ -16585,7 +16593,29 @@ function magicView(el, hooks = {}){
     const p = m.params && typeof m.params === "object" ? m.params : {};
     if (m.method === "page/store" && m.id === undefined) return pageStore(run, p);
     if (m.method === "page/copy" && typeof m.id === "string" && WIDGET_ID.test(m.id)) return pageCopy(run, m.id, p);
+    if (m.method === "page/open" && typeof m.id === "string" && WIDGET_ID.test(m.id)) return pageOpen(run, m.id, p);
     widgetNote(run, m);
+  }
+  // a card's title in a page, pressed (MagicBox.PAGE_LINKS): the card opens as a link in a reply opens
+  // it (cardLinkOpen), so the board moves to it and the box goes back with its own card. Only for a
+  // title this revision of the box named that has a card now (run.refs, the board's own copy: the
+  // page is never told an id and cannot name one), from the page shown (never a kept page out of
+  // sight, a check copy or the Mac's measuring copy), while the window shows the person's fresh
+  // activation (a click, tap or key in the frame, which no script can make) and they are at the box,
+  // and never twice in half a second. A title no card has yet opens nothing (it waits on the card
+  // that makes one from it)
+  function pageOpen(run, id, p){
+    const ua = navigator.userActivation;
+    if (run !== view.page || !ua || !ua.isActive || !hooks.atBox || !hooks.atBox()) return widgetFail(run, id, -32001, "needs a click or key in the box");
+    const now = Date.now();
+    if (now - (run.opened || 0) < 500) return widgetFail(run, id, -32002, "too many opens");
+    run.opened = now;
+    const title = p.title;
+    const card = typeof title === "string" && run.refs && Object.prototype.hasOwnProperty.call(run.refs, title) ? run.refs[title] : "";
+    if (!card || typeof card !== "string") return widgetFail(run, id, -32602, "no card by that title in this page");
+    const opened = !!cardLinkOpen && !!cardLinkOpen(card);
+    widgetPost(run, { id, result: { opened } });
+    try { if (cardLinkPressed) cardLinkPressed(card, { opened, why: opened ? "" : "page", keys: "", finger: false, from: "box" }); } catch (_) {}
   }
   // a page with a design width is drawn as it would be laid out there, shrunk to the box
   // (MagicBox.designScale; MagicBox.DESIGN_FIT turns it to true size, the box then scrolling

@@ -2006,7 +2006,8 @@ Endpoints:
                                opened (open), why not (keys, picked or page),
                                the keys held (one of ctrl, meta, shift, alt,
                                several or none) and whether a finger made it
-                               (finger). A phone that shows the board's
+                               (finger); a press in a page of a card's magic
+                               box adds from: box. A phone that shows the board's
                                declarative push itself (iOS 18.4 and later)
                                runs no worker for the push or its tap, so it
                                sends no pushreceived and no notifytap. A
@@ -3494,8 +3495,9 @@ NOTICE_FIELDS = {
     "notifyarrive": ("tap", "box", "via", "reading", "found", "visible", "menu", "home", "hist"),
     "notifyresult": ("tap", "box", "shown", "covered", "pending"),
     "downscreen": ("event", "face", "tries", "span", "first", "last", "error", "stood"),
-    # one press on a card's title in a message (card-logic.js installCardLinks)
-    "linkpress": ("box", "open", "why", "keys", "finger"),
+    # one press on a card's title in a message (card-logic.js installCardLinks), or in a
+    # page of the card's magic box (from: "box", which a press in a message leaves out)
+    "linkpress": ("box", "open", "why", "keys", "finger", "from"),
 }
 NOTICE_CHOICES = {
     "stage": ("received", "ready"),
@@ -3519,6 +3521,7 @@ NOTICE_CHOICES = {
     "error": ("fetch", "timeout", "status"),
     "open": ("yes", "no"), "why": ("none", "keys", "picked", "page"),
     "keys": ("none", "ctrl", "meta", "shift", "alt", "several"), "finger": ("yes", "no"),
+    "from": ("box",),
 }
 NOTICE_NUMBERS = {"ms": 600000, "status": 599, "ago": 7776000, "n": 1000000000000,
                   "windows": 1000, "age": 7776000, "at": 10000000000000,
@@ -3548,6 +3551,8 @@ def _notice_valid(page: str, report: dict) -> bool:
             wanted.discard("reason")
         elif report.get("outcome") != "skipped":
             return False
+    if report["kind"] == "linkpress" and "from" not in report:
+        wanted.discard("from")
     if report["kind"] == "notifytap":
         if report.get("route") != "open":
             wanted.discard("opened")

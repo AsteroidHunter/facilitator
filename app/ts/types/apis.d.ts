@@ -242,13 +242,27 @@ interface MagicBoxApi {
   designLaid(design: number, room: number): number;
   designScale(design: number, room: number): number;
   judge(reports: Record<string, MagicCheckReport | null | undefined>, design?: number): MagicVerdict;
+  PAGE_LINKS: string;
+  readTitles(text: string, has?: ((title: string) => boolean) | null): MagicTitleRead[];
   pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean, options?: MagicPageOptions): string;
   holderDoc(page: unknown): string;
   SITE_SANDBOX: string;
 }
 // pageDoc's options: what the board kept of a page ({local: its localStorage, fields: its
 // fields by id or place}), and whether it is a hidden copy for the check
+// a card title read in a page's text (MagicBox.readTitles)
+interface MagicTitleRead {
+  from: number;
+  start: number;
+  end: number;
+  title: string;
+  label: string;
+  marked: boolean;
+}
 interface MagicPageOptions {
+  // the cards a page names, by title: {now: the card's title now} for a card, 0 for a title no
+  // card has yet (MagicBox.PAGE_LINKS); never an id
+  links?: Record<string, { now: string } | 0> | null;
   store?: MagicStore | null;
   check?: boolean;
 }
