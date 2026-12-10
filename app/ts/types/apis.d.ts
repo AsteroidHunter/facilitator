@@ -676,11 +676,11 @@ interface CueNote {
   len: number;
 }
 // the page's two sounds' stand (cues): a sound for the microphone, which is dropped when
-// its context could not start in time; prime starts the context inside a press (idle: no
-// listening is on, so the phone's audio may be set to playback); settle puts the page's
-// own context to rest once nothing plays
+// its context could not start in time, and answered once it is over (or at once where none is
+// made); prime starts the context inside a press (idle: no listening is on, so the phone's
+// audio may be set to playback); settle puts the page's own context to rest once nothing plays
 interface DictationCues {
-  play(kind: DictationCue): void;
+  play(kind: DictationCue): Promise<void>;
   prime(): void;
   settle(): void;
 }
@@ -737,10 +737,12 @@ interface DictationMic {
   // denied or unknown (a page that cannot say, the Mac's own, the phone app's)
   ask?: string;
   // a microphone the page opened for a hold that waited for the last listening to end (wire's
-  // early): early, the page has already shown its record button and made its on sound; over,
+  // early): early, the page has already shown its record button and made its on sound; cued, it has
+  // made its on sound already, ahead of asking for this microphone (wire's leadCue); over,
   // the hold was let go of (or stopped: the why) while it waited, its microphone closed then
   // and its button and sounds over, and what it heard is still to go
   early?: boolean;
+  cued?: boolean;
   over?: string;
   // where the page stood as the microphone was asked for (front, blurred or hidden), for the report
   doc?: string;
@@ -900,6 +902,10 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  // the page's on sound made ahead of the microphone (a phone's: its audio session would mute it
+  // once it records): a promise answered once the sound is over, whereupon beforeMic is taken and
+  // the microphone asked for; null where the page makes the sound as the microphone answers
+  lead?(): Promise<void> | null;
   // the microphone refused without the browser's question (refused): true when the page takes it
   // in hand, loading itself again, and then the refusal's own line is not said
   unasked?(target: DictationTarget): boolean;
@@ -1034,8 +1040,8 @@ interface SpaceKeys {
 // a hold made while the last listening was still ending, which waits for it (wire): the box and
 // the way it was pressed (space, finger or clip), when, its microphone opening at once (opening)
 // and once open (mic), the sound it heard while it waited (kept) and the listening's own taker of
-// it once handed over (take), what the page showed of it (shown: its record button and on sound),
-// what ended it if it was let go of with something heard (over), whether its microphone failed
+// it once handed over (take), what the page showed of it (shown: its record button and on sound;
+// cued: its on sound made ahead of its microphone, wire's leadCue), what ended it if it was let go of with something heard (over), whether its microphone failed
 // (failed) or was closed (closed), and whether a listening has taken it (handed)
 interface DictationWaiting {
   to: DictationTarget;
@@ -1046,6 +1052,7 @@ interface DictationWaiting {
   kept: [Int16Array, number][];
   take: ((pcm: Int16Array, level: number) => void) | null;
   shown: boolean;
+  cued: boolean;
   over: string;
   failed: unknown;
   closed: boolean;
@@ -1144,7 +1151,9 @@ interface DictationRun {
   ask: string;
   // where the page stood as the microphone was asked for (the report's doc), "" until known
   doc: string;
-  // for the hold's report (holdReport): when it began, when the microphone answered, when and
+  // for the hold's report (holdReport): when it began, when the microphone was asked for (micAskedAt,
+  // the start unless the page's on sound went first), whether that sound was made ahead of it (cued),
+  // when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
   // whether the page had been idle before it; and what the report adds to say why a hold
   // heard nothing: what the microphone read of its hold (stats, null where it has none), the ms
@@ -1153,6 +1162,8 @@ interface DictationRun {
   // packets it gave once it was taken, not the warm-up's (encOut), and the finished phrases
   // put in the box or handed to a send (phrases)
   startedAt: number;
+  micAskedAt: number;
+  cued: boolean;
   micAt: number;
   endedAt: number;
   endBy: string;
@@ -1206,6 +1217,9 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  // the page's step before the on sound it makes ahead of the microphone (a phone's): it reads what
+  // its sound switch says, and answers once it has, which is waited for a moment (wire's leadCue)
+  beforeCue?(): Promise<unknown> | void;
   // the page loads itself again, keeping what is typed and the card that is open: true once it is
   // reloading, false when it could not (the phone page's own, not the Mac's narrow view's: wire,
   // unasked). still says whether the load is still wanted, and is looked at the moment the page
