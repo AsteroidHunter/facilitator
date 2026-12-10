@@ -33,7 +33,7 @@ HEAD_MAX = 16 * 1024  # bytes of an answer's head read before the body is sent
 
 MAGIC_KINDS = ("text", "markdown", "html", "image", "url")
 MAGIC_ACTIONS = ("close", "reopen", "show", "widget")
-MAGIC_HELP = """usage: magic.py CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME] [--anyway REASON]
+MAGIC_HELP = """usage: magic.py CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME] [--anyway REASON] [--agent NAME]
        magic.py CARD check (--file PATH | -)
        magic.py CARD close|reopen|show
        magic.py CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
@@ -63,6 +63,16 @@ and keeps the reason with the box. check draws a page and prints what the
 check found without posting it. With no board page open the page is posted
 unchecked, and the answer says ran false.
 
+A card's title written as [[Exact title]] (or [[Exact title|short words]]) in a
+markdown box or an html page links the box's card to that card, and opens it
+when the person clicks it. Fill the box with --agent and your code name: the
+board finds each card, refuses a title that names no card but is close to one
+(the refusal names the close titles; mark a card still to be made with
+new:: before its title), and keeps the links under your name. In a page write
+each title plainly in its words or its script, never in an attribute, and put
+data-box-links="off" on a part, a script included, whose [[ ]] are no titles;
+inside code and pre they stay as typed.
+
 Every page also gets working localStorage and sessionStorage, its fields kept
 as they change, and a copy the board does (navigator.clipboard.writeText).
 
@@ -70,9 +80,9 @@ as they change, and a copy the board does (navigator.clipboard.writeText).
 the person's messages typed in it reach you in /wait and /fresh as
 widget_messages, and never on the card. answer puts your answer about ABOUT,
 one of the page's own ids ("" for none), into the open widget, never on the
-card; --agent names you. widget prints the widget's messages, answers and
-memory. Prints the board's answer as one JSON line; exits 1 with the board's
-words when it refuses."""
+card; --agent names you, with answer and with every post. widget prints the
+widget's messages, answers and memory. Prints the board's answer as one JSON
+line; exits 1 with the board's words when it refuses."""
 
 
 class LinkDown(Exception):
@@ -262,8 +272,6 @@ def main(argv):
                                       {"show": "/magic", "widget": "/magic/widget"}.get(what, "/magic/" + what),
                                       None if what in ("show", "widget") else b"", {"box": card})
     elif what in MAGIC_KINDS:
-        if agent is not None:
-            sys.exit("magic: --agent goes with answer")
         if anyway is not None and what != "html":
             sys.exit("magic: --anyway goes with an html page, which is the one thing that is checked")
         if anyway is not None and not anyway.strip():
@@ -276,6 +284,8 @@ def main(argv):
             query["widget"] = widget
         if anyway is not None:
             query["anyway"] = anyway
+        if agent is not None:
+            query["agent"] = agent
     else:
         sys.exit("magic: " + what + " is not one of " + ", ".join(MAGIC_KINDS) + ", " + ", ".join(MAGIC_ACTIONS) + ", answer, check")
     rec = remote_record()

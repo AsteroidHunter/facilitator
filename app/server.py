@@ -7648,6 +7648,109 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
     return titles, kinds, marked, asked
 
 
+# Card titles in a magic box's page (D4 of the box card links plan). The page's own
+# drawing (magic-box.ts, the card links script) is this reader's twin: both skip the
+# same elements and read [[ ]] by the same rule as a reply's.
+_PAGE_REF_SKIP = frozenset(("code", "pre", "textarea", "style", "title", "svg", "math"))
+_PAGE_REF_VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+                            "param", "source", "track", "wbr"))
+_PAGE_REF_LETTER = re.compile(r"[^\W\d_]")
+
+
+class _PageRefReader(HTMLParser):
+    """The titles written as [[Title]] in a page's text and in its scripts, left out
+    inside code, pre, textarea, style, title, svg and math and inside any element
+    marked data-box-links="off" (a script included), never in a comment or in an
+    attribute's value. Text is read as it is drawn (entities decoded); a script as
+    it was written, and a title in a script counts only when it holds a letter, so
+    data such as [[1, 2]] is never a title. A backslash before [[ is no escape here,
+    since HTML has none."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.titles: list = []
+        self.marked: set = set()
+        self._open: list = []         # (tag, skipped) for each element open so far
+        self._skipped = 0
+        self._run: list = []          # the text node being read, in chunks
+
+    def _flush(self):
+        text, self._run = "".join(self._run), []
+        if not text or self._skipped or len(self.titles) >= CARD_REFS_MAX:
+            return
+        script = bool(self._open) and self._open[-1][0] == "script"
+        for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            self._read_line(line, script)
+
+    def _read_line(self, line: str, script: bool):
+        i, n = 0, len(line)
+        while i < n and len(self.titles) < CARD_REFS_MAX:
+            c = line[i]
+            if c in "nN" and not (i and re.match(r"[^\W_]", line[i - 1])):
+                form = _card_ref_read(_CARD_REF_FORM.match(line, i), 2, line)
+                if form and form.group(1).lower() == "new":
+                    self._keep(_card_ref_title(form.group(2)), script, True)
+                    i = form.end()
+                    continue
+            if c == "[" and line.startswith("[[", i):
+                found = _card_ref_read(_CARD_REF.match(line, i), 1, line)
+                if found:
+                    self._keep(_card_ref_title(found.group(1)), script, False)
+                    i = found.end()
+                    continue
+            i += 1
+
+    def _keep(self, title: str, script: bool, marked: bool):
+        if not title.strip() or title == "…" or (script and not _PAGE_REF_LETTER.search(title)):
+            return
+        if title not in self.titles:
+            self.titles.append(title)
+        if marked:
+            self.marked.add(title)
+
+    def handle_starttag(self, tag, attrs):
+        self._flush()
+        if tag in _PAGE_REF_VOID:
+            return
+        skipped = tag in _PAGE_REF_SKIP or any(
+            k == "data-box-links" and (v or "").strip().lower() == "off" for k, v in attrs)
+        self._open.append((tag, skipped))
+        self._skipped += skipped
+
+    def handle_endtag(self, tag):
+        self._flush()
+        for at in range(len(self._open) - 1, -1, -1):
+            if self._open[at][0] == tag:
+                self._skipped -= sum(1 for _, skip in self._open[at:] if skip)
+                del self._open[at:]
+                return
+
+    def handle_data(self, data):
+        self._run.append(data)
+
+    def handle_comment(self, data):
+        self._flush()
+
+    def close(self):
+        super().close()
+        self._flush()
+
+
+def _page_ref_scan(html: str) -> tuple:
+    """(titles, marked): the distinct card titles a magic box's page names, in the
+    order they first appear and no more than CARD_REFS_MAX of them, and the ones
+    written directly after new:: (_PageRefReader). Only new:: is a form in a page:
+    the title after continues::, split from::, merged into:: or asks for:: is a
+    plain link and the word stays as typed."""
+    reader = _PageRefReader()
+    try:
+        reader.feed(html or "")
+        reader.close()
+    except Exception:       # a page the parser cannot finish keeps the titles read so far
+        pass
+    return reader.titles[:CARD_REFS_MAX], reader.marked & set(reader.titles[:CARD_REFS_MAX])
+
+
 def _card_id_for_title(title: str, project: str | None = None) -> str:
     """The id of the card on the board whose title is exactly title and that is
     on the same machine as `project`: both on this Mac, or both in projects on
@@ -7738,10 +7841,17 @@ def _card_refs(box: dict, *texts: str) -> dict:
         for title in _card_ref_titles(text):
             if title not in titles and len(titles) < CARD_REFS_MAX:
                 titles.append(title)
+    marked = _card_ref_new(*texts) if titles and _lane_server(box.get("project", "facilitator")) is None else set()
+    return _card_refs_titles(box, titles, marked)
+
+
+def _card_refs_titles(box: dict, titles: list, marked: set) -> dict:
+    """_card_refs for titles already read out of some words (a reply's, or a
+    magic box's page: _page_ref_scan), `marked` being the ones written after
+    new::. Same answer, same rules. Caller holds _lock."""
     refs: dict = {}
     project = box.get("project", "facilitator")
     on_mac = _lane_server(project) is None
-    marked = _card_ref_new(*texts) if on_mac and titles else set()
     for title in titles:
         if not title.strip() or title == "…":    # a card not yet named reads …
             continue
@@ -8309,7 +8419,7 @@ def _close_titles(title: str, cards: list) -> list:
     return sorted(close, key=lambda t: -close[t])[:TITLE_CLOSE_MAX]
 
 
-def _unsure_titles(q: Query, refs: dict, *texts: str, box: dict | None = None) -> str:
+def _unsure_titles(q: Query, refs: dict, *texts: str, box: dict | None = None, marked: set | None = None) -> str:
     """The words a 409 refuses an agent's words with when a title in them names
     no card and is close to one (see checked titles), or "" when the words may
     be kept: the person's, and every title that names a card, is marked with
@@ -8318,11 +8428,14 @@ def _unsure_titles(q: Query, refs: dict, *texts: str, box: dict | None = None) -
     its title is close to, for a title that names no card for want of a choice
     the writer can make: two or more cards on servers have it and no card on this
     Mac does (on a card on this Mac), or only a card on this Mac has it (on a card
-    on a server; _cross_machine_refusal). Caller holds _lock."""
+    on a server; _cross_machine_refusal). `marked`, when given, is the set of titles
+    written after new:: in place of what the texts say (a page's: _page_ref_scan).
+    Caller holds _lock."""
     waiting = [t for t, found in refs.items() if not found]
     if not q.agent or not waiting:
         return ""
-    marked = _card_ref_new(*texts)
+    if marked is None:
+        marked = _card_ref_new(*texts)
     cards = _lane_cards(q.remote_lane)
     exact = {c["title"] for c in cards}
     said, across_said = [], []
@@ -14069,11 +14182,17 @@ def _magic_one_address(body: bytes) -> str | None:
 
 
 def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes | None, note: dict,
-                 widget: str | None = None):
+                 widget: str | None = None, titles: list | None = None, marked: set | None = None,
+                 agent: str = ""):
     """The box's new content written and the card naming it, saved as one
     change. Run through _run_state_request, so a failure puts the board back.
     widget: the name of the widget an html page is, whose record (messages,
-    answers, memory) the same name finds again on the page that replaces it."""
+    answers, memory) the same name finds again on the page that replaces it.
+    titles, marked: the card titles a markdown box's words or an html page names
+    and the ones written after new:: (_post_magic read them). They are looked up
+    again here, since the board may have changed while the page was checked; the
+    box's card is linked to each card named under `agent` ("box" when none was
+    given), and the {title: id} is kept with this revision as refs."""
     with _lock:
         box = _box(bid)
         if box is None:
@@ -14081,8 +14200,9 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
         rev = int((box.get("magic") or {}).get("rev", 0)) + 1
         wrev = int((box.get("magic") or {}).get("wrev", 0))
         now = time.time()
+        refs = _card_refs_titles(box, titles, marked or set()) if titles else {}
         record = {"box": bid, "kind": kind, "title": title, "rev": rev, "ts": now, **record,
-                  **({"widget": widget} if widget else {})}
+                  **({"widget": widget} if widget else {}), **({"refs": refs} if refs else {})}
         try:
             if picture is not None:
                 _magic_write(_magic_file(bid, rev, record["ext"]), picture)
@@ -14092,6 +14212,8 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
             return 500, {"error": "the box could not be written"}
         box["magic"] = {"open": True, "kind": kind, "rev": rev, "ts": now,
                         **({"widget": widget, "wrev": wrev} if widget else {})}
+        if refs:
+            _link_refs(box, refs, agent or "box", now)
         _magic_sweep_due.append(bid)
         # the transcript keeps that a box was opened and what kind, never what
         # it holds. The log line leaves out the host as well: which site
@@ -14125,6 +14247,7 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": f"title over {MAGIC_TITLE_MAX} characters"}
     if not body.strip():
         return 400, {"error": "the box would be empty"}
+    agent = _agent_cut(q.one("agent"))
     anyway = " ".join(q.one("anyway").split())
     if "anyway" in q and kind != "html":
         return 400, {"error": "only an html page is checked, so only an html page can be posted anyway"}
@@ -14159,6 +14282,24 @@ def _post_magic(q: Query, body: bytes):
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
+    # the cards a markdown box's words or a page names by [[title]], read from what
+    # the agent sent (see card links in boxes): an agent's title that names no card
+    # but is close to one is refused here, before the page check, which takes
+    # seconds, and before anything is kept
+    titles, marked = [], set()
+    if kind == "markdown":
+        titles, marked = _card_ref_titles(words), _card_ref_new(words)
+    elif kind == "html":
+        titles, marked = _page_ref_scan(words)
+    if titles and q.agent:
+        with _lock:
+            box = _box(bid)
+            if box is None:
+                return 400, {"error": "bad box"}
+            unsure = _unsure_titles(q, _card_refs_titles(box, titles, marked), words, box=box, marked=marked)
+        if unsure:
+            return 409, {"error": unsure + (" A script whose [[ ]] name no card takes data-box-links=\"off\"."
+                                            if kind == "html" else "")}
     if kind == "html":
         # an open board page draws the page at the widths it is shown at and
         # says what is wrong with it; the wait is outside the board's lock
@@ -14173,7 +14314,7 @@ def _post_magic(q: Query, body: bytes):
     # the host of a website or a web picture, never the rest of its address
     note = {"action": "open", "magic": kind, "bytes": len(body), "title_chars": len(title),
             **({"host": host} if host else {})}
-    return _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget)
+    return _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget, titles, marked, agent)
 
 
 def _magic_flag(q: Query, opened: bool):
@@ -14223,6 +14364,19 @@ def _magic_missing(status: int):
     return status, {"error": "bad box" if status == 400 else "this card has no magic box"}
 
 
+def _magic_refs_out(bid: str, record: dict) -> dict:
+    """{title: id} for the cards a markdown box or an html page names, read live
+    as a reply's are (_refs_out): a waiting title reads the card that has it now.
+    {} for a box that names none, and for every other kind."""
+    if record.get("kind") not in ("markdown", "html") or not record.get("refs"):
+        return {}
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return {}
+        return _refs_out(record, "refs", box.get("project", "facilitator"), _linked_ids(box))
+
+
 def _get_magic(q: Query, _):
     """What an agent may read back about a box: never what a website said."""
     bid = q.one("box")
@@ -14234,6 +14388,9 @@ def _get_magic(q: Query, _):
     for key in ("reason", "url", "widget", "width", "check"):
         if record.get(key):
             out[key] = record[key]
+    refs = _magic_refs_out(bid, record)
+    if refs:
+        out["refs"] = refs        # which titles linked a card and which wait, as a reply's refs
     return 200, out
 
 
@@ -14255,6 +14412,9 @@ def _get_magic_body(q: Query, _):
         store = _store_read(bid, record.get("widget") or STORE_PAGE)
         if store["local"] or store["fields"]:
             out["store"] = store
+    refs = _magic_refs_out(bid, record)
+    if refs:
+        out["refs"] = refs        # read live: a waiting title reads the card that has it now
     body = json.dumps(out).encode()
     # X-Magic-Size is the text's own size, which a page that reads it as it comes
     # counts against (the box's loading ring): a compressed answer's length is not
