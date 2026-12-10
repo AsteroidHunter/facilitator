@@ -3,7 +3,7 @@
 // title, 27px, the block stands 3.4px above the capitals' top and a fifth of the size (5.4px)
 // below the line, so the tails of g, j, p, q and y sit inside it, and it is as tall on every
 // letter. Every other field keeps at least the reach over the capitals it had on premain (0.24 of its
-// text size, 3.4px in the typing box) and takes the same fifth below, and the stage's scale carries through. Browser free: it runs the page's own blockBox and the page's own
+// text size, 4.08px in the 17px typing box) and takes the same fifth below, and the stage's scale carries through. Browser free: it runs the page's own blockBox and the page's own
 // place() in a sandbox with stand-ins for the caret readers, so what is checked is the
 // rectangle place() lays for each field's caret reading. That each reader hands place() the
 // capitals' height is read from the page's source, and what the block looks like on a real
