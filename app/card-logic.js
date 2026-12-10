@@ -2008,7 +2008,7 @@ function ticketGreen(b){
 // a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
 // conversation, which takes the work up by itself. the card stays green, the board holds its work clock
 // still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
-// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a double arrow
 // (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
 function ticketPaused(b){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
 
