@@ -33,7 +33,8 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
   const logs = path.join(outer, "logs");
   await mkdir(app);
   await mkdir(data, { mode: 0o700 });
-  const port = await freePortPair();
+  // a test that must stand on a given port (a worker's own range) names it; the bridge takes the next
+  const port = Number(process.env.FACILITATOR_FIXTURE_PORT) || await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   if (patched === source) throw new Error("test server port was not patched");

@@ -140,6 +140,8 @@ test("a press is put in the words the board's log takes, and an id it would refu
     { kind: "linkpress", box: "m12", open: "yes", why: "none", keys: "none", finger: "yes" });
   assert.deepEqual(report("1.1", { opened: true, why: "", keys: "several", finger: true }),
     { kind: "linkpress", box: "1.1", open: "yes", why: "none", keys: "several", finger: "yes" });
+  assert.deepEqual(report("m12", { opened: true, why: "", keys: "", finger: false, from: "box" }),
+    { kind: "linkpress", box: "m12", open: "yes", why: "none", keys: "none", finger: "no", from: "box" });
   assert.equal(report("m1\" onclick", { opened: true, why: "", keys: "", finger: true }), null);
   assert.equal(report("https://example.org", { opened: true, why: "", keys: "", finger: true }), null);
   assert.equal(report("m" + "1".repeat(40), { opened: true, why: "", keys: "", finger: true }), null);

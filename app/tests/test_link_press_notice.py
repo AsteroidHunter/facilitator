@@ -36,7 +36,7 @@ def report(**changes):
 class LinkPressNotice(unittest.TestCase):
     def test_kind_is_taken(self):
         self.assertIn("linkpress", SERVER.CLIENT_KINDS)
-        self.assertEqual(SERVER.NOTICE_FIELDS["linkpress"], ("box", "open", "why", "keys", "finger"))
+        self.assertEqual(SERVER.NOTICE_FIELDS["linkpress"], ("box", "open", "why", "keys", "finger", "from"))
 
     def test_each_word_is_valid(self):
         for opened in ("yes", "no"):
@@ -63,6 +63,13 @@ class LinkPressNotice(unittest.TestCase):
 
     def test_a_press_is_written_with_its_card_beside_the_kind(self):
         self.assertEqual(SERVER._client_fields(report()), {"open": "no", "why": "keys", "keys": "ctrl", "finger": "no"})
+
+    def test_a_press_in_a_box_page_says_so(self):
+        self.assertTrue(SERVER._notice_valid("phone", report(**{"from": "box"})))
+        self.assertFalse(SERVER._notice_valid("phone", report(**{"from": "page"})))
+        self.assertFalse(SERVER._notice_valid("phone", report(**{"from": ""})))
+        self.assertEqual(SERVER._client_fields(report(**{"from": "box"})),
+                         {"open": "no", "why": "keys", "keys": "ctrl", "finger": "no", "from": "box"})
 
 
 if __name__ == "__main__":

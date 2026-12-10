@@ -29,10 +29,10 @@ const SEED = { title: "typing box fixture", items: [
 const settle = (ms = 120) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 // formatted: whether the board turns the typed formatting on for its rows
-async function start({ formatted = false }: { formatted?: boolean } = {}): Promise<BoxTypingFixture> {
+async function start({ formatted = false, seed = SEED }: { formatted?: boolean; seed?: typeof SEED } = {}): Promise<BoxTypingFixture> {
   // a home of its own, so nothing the server reads or writes is the machine's
   const home = await mkdtemp(path.join(tmpdir(), "facilitator-box-home-"));
-  const board = await startBoard({ seed: SEED, config: { compose_format_default: !!formatted },
+  const board = await startBoard({ seed, config: { compose_format_default: !!formatted },
     env: { HOME: home } });
   const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
   const session = await browser.target().createCDPSession();

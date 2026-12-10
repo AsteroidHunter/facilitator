@@ -1499,7 +1499,7 @@ test("an agent's page gets the sealing policy first, before anything it wrote", 
 test("the shared view builds its frames from those lists, and a site's frame carries no logins", () => {
   const view = read("card-logic.js");
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\)/);
-  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget, \{ store: storeOf\(box\) \}\)\)/);
+  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget, \{ store: storeOf\(box\), links \}\)\)/);
   assert.match(view, /frame\.setAttribute\("credentialless", ""\)/);
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.SITE_SANDBOX\)/);
   // the page's frame, a site's, and the hidden copy the check draws a page in (magicCheck), each sealed and never sent a referrer
@@ -5586,4 +5586,69 @@ test("the Mac's page says when it has drawn itself at a new size, the phone's do
   assert.match(routed, /else if \(hooks\.sized && e\.data\.startsWith\(run\.word \+ " drawn "\)\)\{[\s\S]*?if \(hooks\.drawn && w > 0 && h > 0\) hooks\.drawn\(w, h\);/);
   assert.match(read("index.html"), /drawn: \(w, h\) => magicDrawn\(w, h\),/);
   assert.ok(!read("m.html").includes("drawn: ("), "the phone's view has no such hook");
+});
+
+// ---- card titles in a page (MagicBox.readTitles, PAGE_LINKS, pageDoc's links) ---------------------
+
+test("a page that names no card is the document it always was, character for character", () => {
+  // sha256 (first 16 hex) of what premain's pageDoc gave for these calls
+  const html = "<p>x</p><script>var a=1</script>";
+  const { pageDoc } = api();
+  const crypto: typeof import("node:crypto") = require("node:crypto");
+  const sum = (doc: string) => crypto.createHash("sha256").update(doc).digest("hex").slice(0, 16);
+  const calls: [unknown[], string][] = [
+    [[html], "2be9f0db9c9271a7"], [[html, "w"], "07f855705de35093"], [[html, "w", true], "05eac6f950942112"],
+    [[html, "w", false, true], "a528c27b34e593e0"], [[html, "w", false, false, true], "319b0d2cda55ba80"],
+    [[html, "w", true, false, false, { store: { local: { a: "1" } } }], "a5aa0c7d7226c99c"],
+    [[html, "w", false, false, false, { check: true }], "48b8b17d97d0fb97"],
+  ];
+  for (const [args, want] of calls) {
+    assert.equal(sum((pageDoc as (...a: unknown[]) => string)(...args)), want, JSON.stringify(args).slice(0, 60));
+  }
+  // an empty links, no links and no word are the same document
+  assert.equal(pageDoc(html, "w", true, false, false, { links: {} }), pageDoc(html, "w", true));
+  assert.equal(pageDoc(html, "w", true, false, false, { links: null }), pageDoc(html, "w", true));
+  assert.equal(pageDoc(html, undefined, true, false, false, { links: { A: { now: "A" } } }), pageDoc(html, undefined, true));
+});
+
+test("a page that names cards gets the links script after the kit and before its own words, with titles and no id", () => {
+  const { pageDoc, PAGE_LINKS, readTitles } = api();
+  const links = { "Beta card": { now: "Beta card renamed" }, "Delta card": 0, "</script><b>": { now: "x" } };
+  const doc = pageDoc("<p>[[Beta card]]</p>", "w", true, false, false, { links });
+  const at = doc.indexOf("const LINKS = ");
+  assert.ok(at > 0 && doc.indexOf("const KEPT = ") < at && at < doc.indexOf("<p>[[Beta card]]</p>"), "kit, then links, then the page");
+  assert.ok(doc.includes(PAGE_LINKS) && doc.includes(readTitles.toString()), "the page runs the tested reader");
+  const given = doc.slice(at + "const LINKS = ".length, doc.indexOf("; function readTitles"));
+  assert.deepEqual(JSON.parse(given), links);
+  assert.ok(!doc.includes("</script><b>"), "a title cannot close the script");
+  assert.ok(!/"[mt]?\d+"/.test(given), "no id");
+  assert.equal(doc.split("<script>").length - 1, pageDoc("<p>x</p>", "w", true).split("<script>").length, "one more script");
+});
+
+test("readTitles reads a title as a reply does, and new:: before it", () => {
+  const { readTitles } = api();
+  const one = (text: string, has?: (t: string) => boolean) => JSON.parse(JSON.stringify(readTitles(text, has).map(m => [m.title, m.label, m.marked])));
+  assert.deepEqual(one("see [[Beta card]] now"), [["Beta card", "", false]]);
+  assert.deepEqual(one("[[Gamma card|the other one]] and [[A|b|c]]"), [["Gamma card", "the other one", false], ["A", "b|c", false]]);
+  assert.deepEqual(one("[[A \\| words]]"), [["A", "words", false]], "a backslash and spaces before the bar go");
+  assert.deepEqual(one("[[name[bot]]]"), [["name[bot]", "", false]], "brackets in pairs");
+  assert.deepEqual(one("[[a [ b]] [[|x]] [[]]"), [], "a lone bracket and an empty title name no card");
+  assert.deepEqual(one("[[ ]]"), [[" ", "", false]], "a title of spaces is read as a reply reads it (no card has it)");
+  assert.deepEqual(one("[[[Title]]]"), [["Title", "", false]], "[[[Title]]] is Title with a [ and a ] round it");
+  assert.deepEqual(one("[[[Title]]]", t => t === "[Title]"), [["[Title]", "", false]], "unless a card has that title");
+  const marked = readTitles("a new:: [[Delta card]] and renew:: [[Eps]] and NEW::[[Zed]]");
+  assert.deepEqual(JSON.parse(JSON.stringify(marked.map(m => [m.title, m.marked]))), [["Delta card", true], ["Eps", false], ["Zed", true]]);
+  assert.equal("a new:: [[Delta card]]".slice(marked[0].from, marked[0].end), "new:: [[Delta card]]");
+  assert.equal("a new:: [[Delta card]]".slice(marked[0].start, marked[0].end), "[[Delta card]]");
+  for (const form of ["continues", "split from", "merged into", "asks for"]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(readTitles(form + ":: [[Beta card]]").map(m => [m.title, m.marked, m.from]))), [["Beta card", false, form.length + 3]], form);
+  }
+  assert.deepEqual(one("\\[[Beta card]]"), [["Beta card", "", false]], "a page has no backslash escape");
+});
+
+test("readTitles runs the same as the page's copy of it", () => {
+  const { readTitles } = api();
+  const copy = new Function("return " + readTitles.toString())() as typeof readTitles;
+  for (const text of ["[[A]] new:: [[B|c]] [[[D]]]", "plain", "[[x"]) assert.deepEqual(JSON.parse(JSON.stringify(copy(text))), JSON.parse(JSON.stringify(readTitles(text))));
+  assert.ok(!/\b(?:MagicBox|root|globalThis)\b/.test(readTitles.toString()), "it uses nothing outside itself");
 });
