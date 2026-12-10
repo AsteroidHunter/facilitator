@@ -3170,7 +3170,7 @@ const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
-const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a double arrow
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -3330,7 +3330,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    // a question card under a pinned card is a short row like the pinned card, whatever state it is in
     const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
     return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
@@ -7927,7 +7927,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
   // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
   // "playback" while a card's audio or video plays), and again once the off sound that took the
-  // phone's audio for a moment is over (soundOver)
+  // phone's audio for a moment is over (soundOver). on the phone the on sound is made first, before
+  // the audio goes to recording, so the switch is read before it (beforeCue)
+  beforeCue: () => soundRead(),
   beforeMic: () => {
     soundRead();
     phoneAudio.record();

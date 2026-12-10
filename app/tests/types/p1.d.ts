@@ -13,10 +13,11 @@ interface PhoneBoxCrossKeysButton {
   addEventListener(type: string, fn: (e?: any) => void): void;
 }
 // the fake document of phone-box-cross-keys.test.cts: the element the keys are on, and
-// the box's face by its id
+// the box's face by its id, and the page's elements by selector
 interface PhoneBoxCrossKeysDocument {
   activeElement: object;
   getElementById?: (id: string) => object | null;
+  querySelectorAll: (selector: string) => object[];
 }
 
 // a class list of the fake code blocks in phone-code-reveal.test.cts

@@ -83,10 +83,10 @@ import acp  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import ScratchBoard  # noqa: E402
+from scratch_board import CLAUDE_PRIVACY_ENV, ScratchBoard  # noqa: E402
 
 TIME_LIMIT = 180
-WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": []}}}
+WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": [], "env": dict(CLAUDE_PRIVACY_ENV)}}}
 GUARD = TESTS.parent.parent / "desktop" / "shared" / "board_guard.py"
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")     # lowest first
 NAME_SHAPE = r"^%s-%s-\d{8}_\d{6}Z$"

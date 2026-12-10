@@ -497,7 +497,7 @@ interface LimitsFixtureBoard {
 // node and npm, a step that hangs, a step that fails, and a fake Homebrew
 interface InstallerSandboxOptions {
   // what the stand-in for the operator's agent download does (see sandbox)
-  download?: "ready" | "fails" | "unsigned";
+  download?: "ready" | "fails" | "unsigned" | "counts";
   python?: "system" | "missing" | "old" | "apple";
   uv?: "present" | "curl" | "curl-tampered" | "curl-fails" | "curl-empty" | "absent";
   venvPython?: string;

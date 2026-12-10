@@ -1695,9 +1695,10 @@
   #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
-  /* a short row: a pinned ticket in the strip above, and a question card in its group that does not wait on the reader
-     (answered or settled). it keeps the height it had, 62 percent of the old full row; every other ticket,
-     a settled one too, is the full row (--tik-row), and a question card waiting on the reader is full as it was */
+  /* a short row: a pinned ticket in the strip above with the question cards under it there (whatever their state),
+     and, in the sections, a question card in its group that does not wait on the reader (answered or settled).
+     it keeps the height it had, 62 percent of the old full row; every other ticket, a settled one too, is the
+     full row (--tik-row), and a question card in a section waiting on the reader is full as it was */
   .trow.short{height:calc(var(--ch)*0.072*.62)}
   .tikpane.allpinned .tempty{display:none}
   /* the garbage can (binCanAt below): in the paper left of the ticket the
@@ -5002,7 +5003,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.372</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.384</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -10683,15 +10684,17 @@ function magicMove(from, to, land){
   if (!from) return;
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
-  const parts = magicParts();
+  const parts = magicParts(), glides = magicGlides(parts);
   let move;
-  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (glides) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
     // no strength in the last frame: the box's own (held or not, .big), which the veil draws on the way
     move = MB.el.animate([{ ...from.at, opacity: 1 }, { left: s.left, top: s.top, width: s.width, height: s.height, opacity: 1 }], time);
     MB.moveParts = MB.veil ? [MB.veil.animate([{ opacity: 1 - +from.at.opacity }, { opacity: 1 - magicRest() }], { ...time, fill: "forwards" })] : [];
   }
   MB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, MB.view.big ? "open" : "close", glides ? "glides" : "words");
   if (magicPageOn()) magicSwapStart(move, time, land || null);
   else magicSwapOff();
   move.onfinish = () => {
@@ -10781,7 +10784,7 @@ function magicTimeAt(easing, y){
 function magicSwapStart(move, time, land){
   const b = MB.body, expanding = !!MB.view.big, loading = MB.el.classList.contains("loading");
   const sw = MB.swap = { move, time, expanding, land: land || { w: b.style.width, h: b.style.height }, word: !!MB.view.page && !loading,
-    swapped: false, said: false, landed: false, shown: false, timer: 0, never: 0, fades: [] };
+    swapped: false, said: false, landed: false, shown: false, timer: 0, frame: 0, never: 0, fades: [] };
   if (loading || !b.style.width){
     // on its way, or never held: hidden on the way and shown as the box lands
     b.style.opacity = "0";
@@ -10802,9 +10805,13 @@ function magicSwapRun(sw, at){
   if (MB.swap !== sw || sw.swapped) return;
   const left = at === undefined ? 0 : at - Number(sw.move.currentTime || 0);
   // the move's clock goes on by whole frames: within one of the time, the swap is in the next
-  // frame, not after a run of short timers on a busy page thread
+  // frame, not after a run of short timers on a busy page thread. a frame's number is kept apart
+  // from a timer's (sw.frame): the two are counted apart, so one let go as a timer let go of
+  // whichever timer had the same number, the one that takes the stage down off the bar after
+  // the box (magicSmall) among them
   if (left > 1 && sw.move.playState !== "finished" && !sw.landed){
-    sw.timer = left > 17 ? window.setTimeout(() => magicSwapRun(sw, at), left) : requestAnimationFrame(() => magicSwapRun(sw, at));
+    if (left > 17) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), left);
+    else sw.frame = requestAnimationFrame(() => magicSwapRun(sw, at));
     return;
   }
   const b = MB.body;
@@ -10878,7 +10885,7 @@ function magicSwapStop(){
   if (!b) return;
   const op = sw ? +getComputedStyle(b).opacity : 1;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
     MB.swap = null;
   }
@@ -10889,7 +10896,7 @@ function magicSwapOff(){
   const sw = MB.swap, b = MB.body;
   MB.swap = null;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
   }
   if (b && (b.style.flex || b.style.opacity)) Object.assign(b.style, { flex: "", width: "", height: "", opacity: "" });

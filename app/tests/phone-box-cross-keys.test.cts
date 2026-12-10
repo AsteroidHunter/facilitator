@@ -25,7 +25,7 @@ const between = (from: string, to: string) => {
 // green button that expands the box are the only controls on show
 function page(){
   const body = { tagName: "BODY" };
-  const doc: PhoneBoxCrossKeysDocument = { activeElement: body };
+  const doc: PhoneBoxCrossKeysDocument = { activeElement: body, querySelectorAll: () => [] };
   const closes: number[] = [];
   const button = () => {
     const b: PhoneBoxCrossKeysButton = {

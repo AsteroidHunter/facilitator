@@ -5616,15 +5616,17 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   if (!from) return;
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
-  const parts = magicParts();
+  const parts = magicParts(), glides = magicGlides(parts);
   let move: Animation;
-  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (glides) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
     // no strength in the last frame: the box's own (held or not, .big), which the veil draws on the way
     move = MB.el.animate([{ ...from.at, opacity: 1 }, { left: s.left, top: s.top, width: s.width, height: s.height, opacity: 1 }], time);
     MB.moveParts = MB.veil ? [MB.veil.animate([{ opacity: 1 - +from.at.opacity }, { opacity: 1 - magicRest() }], { ...time, fill: "forwards" })] : [];
   }
   MB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, MB.view!.big ? "open" : "close", glides ? "glides" : "words");
   if (magicPageOn()) magicSwapStart(move, time, land || null);
   else magicSwapOff();
   move.onfinish = () => {
@@ -5714,7 +5716,7 @@ function magicTimeAt(easing: string, y: number){
 function magicSwapStart(move: Animation, time: { duration: number; easing: string }, land: { w: string; h: string } | null){
   const b = MB.body!, expanding = !!MB.view!.big, loading = MB.el.classList.contains("loading");
   const sw: MacPageSwap = MB.swap = { move, time, expanding, land: land || { w: b.style.width, h: b.style.height }, word: !!MB.view!.page && !loading,
-    swapped: false, said: false, landed: false, shown: false, timer: 0, never: 0, fades: [] };
+    swapped: false, said: false, landed: false, shown: false, timer: 0, frame: 0, never: 0, fades: [] };
   if (loading || !b.style.width){
     // on its way, or never held: hidden on the way and shown as the box lands
     b.style.opacity = "0";
@@ -5735,9 +5737,13 @@ function magicSwapRun(sw: MacPageSwap, at?: number){
   if (MB.swap !== sw || sw.swapped) return;
   const left = at === undefined ? 0 : at - Number(sw.move.currentTime || 0);
   // the move's clock goes on by whole frames: within one of the time, the swap is in the next
-  // frame, not after a run of short timers on a busy page thread
+  // frame, not after a run of short timers on a busy page thread. a frame's number is kept apart
+  // from a timer's (sw.frame): the two are counted apart, so one let go as a timer let go of
+  // whichever timer had the same number, the one that takes the stage down off the bar after
+  // the box (magicSmall) among them
   if (left > 1 && sw.move.playState !== "finished" && !sw.landed){
-    sw.timer = left > 17 ? window.setTimeout(() => magicSwapRun(sw, at), left) : requestAnimationFrame(() => magicSwapRun(sw, at));
+    if (left > 17) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), left);
+    else sw.frame = requestAnimationFrame(() => magicSwapRun(sw, at));
     return;
   }
   const b = MB.body!;
@@ -5811,7 +5817,7 @@ function magicSwapStop(){
   if (!b) return;
   const op = sw ? +getComputedStyle(b).opacity : 1;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
     MB.swap = null;
   }
@@ -5822,7 +5828,7 @@ function magicSwapOff(){
   const sw = MB.swap, b = MB.body;
   MB.swap = null;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
   }
   if (b && (b.style.flex || b.style.opacity)) Object.assign(b.style, { flex: "", width: "", height: "", opacity: "" });

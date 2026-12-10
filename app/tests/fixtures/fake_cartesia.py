@@ -37,10 +37,21 @@ What it does on the socket, each set by a test before it connects:
                 come, then the socket closed, as Cartesia ends a session on an error
   down(), up()  stop listening (the board's connection is refused) and listen
                 again on the same port
+  hear          hears words in the audio itself (heard_words.py) in place of
+                the script: a turn.update for each word heard (the phrase so
+                far), a turn.end when the query's turn_end_timeout_ms of silence
+                ends the phrase, and on {"type": "close"} the phrase being heard
+                as a turn.end; on ink-preview each word with its start and end in
+                seconds from the start of the audio on that socket, as Cartesia
+                gives them there, and on ink-2 no words, as there
+  on_text       called with (the socket's record, the message, parsed) for each
+                text message, before it is answered (a test that cuts the line
+                there)
 
 What it saw is in checks (one dict per token call: key_ok, version, asked) and
 sessions (one dict per socket: token_ok, key_header, query without the token,
-audio as received, closed_by_client, close_command, texts, hint_refused); minted is every token
+audio as received, closed_by_client, close_command, texts, hint_refused, and with hear
+the turn.ends it sent, as lists of word numbers); minted is every token
 it made, {token: {made, life}}, and expire_tokens() ends them all at once.
 
     fake = FakeCartesia("test-key-...")
@@ -60,6 +71,7 @@ import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
+import heard_words
 from wsproto import ConnectionType, WSConnection
 from wsproto.connection import ConnectionState
 from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Ping, RejectConnection,
@@ -107,6 +119,8 @@ class FakeCartesia:
         self.accept_delay = 0.0
         self.drop_after: int | None = None
         self.error_after: tuple[int, dict] | None = None
+        self.hear = False
+        self.on_text = None
         self.checks.clear()
         self.sessions.clear()
         self.minted.clear()
@@ -218,6 +232,20 @@ class FakeCartesia:
                      f"\r\n{moved}connection: close\r\n\r\n".encode() + payload)
         await writer.drain()
 
+    @staticmethod
+    def _turn(record: dict, phrase: dict, timed: bool) -> dict:
+        """A turn event for a phrase heard (hear): turn.update with the phrase so
+        far, turn.end once it has ended, with its words timed in seconds on
+        ink-preview."""
+        if phrase["end"]:
+            record["finals"].append([number for number, _, _ in phrase["words"]])
+        turn = {"type": "turn.end" if phrase["end"] else "turn.update",
+                "transcript": heard_words.text_of(phrase["words"])}
+        if timed:
+            turn["words"] = [{"word": "w%d" % number, "start": start / 1000, "end": stop / 1000}
+                             for number, start, stop in phrase["words"]]
+        return turn
+
     async def _socket(self, head: bytes, target: str, reader, writer) -> None:
         ws = WSConnection(ConnectionType.SERVER)
         ws.receive_data(head)
@@ -227,7 +255,7 @@ class FakeCartesia:
         token = query.pop(TOKEN_QUERY, [None])[0]
         record = {"token_ok": self._alive(token), "key_header": "x-api-key" in headers or "authorization" in headers,
                   "query": query, "audio": bytearray(), "closed_by_client": False, "close_command": False,
-                  "texts": [], "ended": False, "hint_refused": False}
+                  "texts": [], "ended": False, "hint_refused": False, "finals": []}
         self.sessions.append(record)
         if self.accept_delay:
             await asyncio.sleep(self.accept_delay)
@@ -263,6 +291,8 @@ class FakeCartesia:
         script = list(self.script)
         error_after = self.error_after
         drop_after = self.drop_after
+        ear = heard_words.Ear(int(record["query"].get("turn_end_timeout_ms", ["2000"])[0])) if self.hear else None
+        timed = asked == "ink-preview"
         try:
             while ws.state is not ConnectionState.CLOSED:
                 data = await reader.read(65536)
@@ -284,10 +314,21 @@ class FakeCartesia:
                             await writer.drain()
                             record["ended"] = True
                             return
+                        if ear is not None:
+                            for phrase in ear.feed(event.data):
+                                out += ws.send(TextMessage(data=json.dumps(
+                                    {**self._turn(record, phrase, timed), "request_id": request_id})))
                         while script and heard >= script[0][0]:
                             out += ws.send(TextMessage(data=json.dumps({**script.pop(0)[1], "request_id": request_id})))
                     elif isinstance(event, TextMessage):
                         record["texts"].append(event.data)
+                        if self.on_text is not None:
+                            self.on_text(record, json.loads(event.data))
+                        if ear is not None and json.loads(event.data).get("type") == "close":
+                            phrase = ear.flush()
+                            if phrase is not None:
+                                out += ws.send(TextMessage(data=json.dumps(
+                                    {**self._turn(record, phrase, timed), "request_id": request_id})))
                         if json.loads(event.data).get("type") == "close":
                             record["close_command"] = True
                             if out:
