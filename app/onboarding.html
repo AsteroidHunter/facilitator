@@ -175,11 +175,12 @@
     --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.252);
     /* the list's seat is the board's (seatTicketBox in index.html): from 12.5 to 87.5
        percent of the window's height, its top never above the stage bar and the
-       clear air under it (41 + 16) and its height never under 120 */
+       clear air under it (41 + 16) and its height never under 120; its foot is also held at the
+       card's bottom less 36.4 (PLUS_FOOT), as the board holds it for a card at its own place */
     --st-s:1; --st-tx:0px; --st-ty:0px;
     --tik-head-win:max(12.5vh, 57px);
     --tik-head:calc((var(--tik-head-win) - var(--bar-h) - var(--st-ty)) / var(--st-s));
-    --tik-tall:calc(max(calc(87.5vh - var(--tik-head-win)), 120px) / var(--st-s));
+    --tik-tall:calc(max(calc(min(87.5vh, var(--bar-h) + var(--st-ty) + (var(--ch) * (var(--frame-y) + var(--frame-h)) - 36.4px) * var(--st-s)) - var(--tik-head-win)), 120px) / var(--st-s));
     --frame-x:calc(var(--ox) + var(--cw)*0.32);    --frame-w:calc(var(--cw)*0.36);
     --frame-y:0.0576; --frame-h:0.8512;
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;

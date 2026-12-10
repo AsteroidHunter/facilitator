@@ -56,12 +56,14 @@ test("the ticket list stands where the board's seat puts it", () => {
   const bar = Number(/STAGE_BAR = (\d+)/.exec(BOARD)![1]);
   const clear = Number(/FRAME_CLEAR = (\d+)/.exec(BOARD)![1]);
   const min = Number(/MIN_TICKET_BOX = (\d+)/.exec(BOARD)![1]);
-  const seat = /--tik-head-win:max\(([\d.]+)vh, (\d+)px\);\s+--tik-head:[^;]+;\s+--tik-tall:calc\(max\(calc\(([\d.]+)vh - var\(--tik-head-win\)\), (\d+)px\) \/ var\(--st-s\)\)/.exec(OB);
+  const plus = Number(/PLUS_FOOT = ([\d.]+)/.exec(BOARD)![1]);
+  const seat = /--tik-head-win:max\(([\d.]+)vh, (\d+)px\);\s+--tik-head:[^;]+;\s+--tik-tall:calc\(max\(calc\(min\(([\d.]+)vh, var\(--bar-h\) \+ var\(--st-ty\) \+ \(var\(--ch\) \* \(var\(--frame-y\) \+ var\(--frame-h\)\) - ([\d.]+)px\) \* var\(--st-s\)\) - var\(--tik-head-win\)\), (\d+)px\) \/ var\(--st-s\)\)/.exec(OB);
   assert.ok(seat, "the onboarding's seat is written");
   assert.equal(Number(seat![1]), head * 100);
   assert.equal(Number(seat![2]), bar + clear);
   assert.equal(Number(seat![3]), foot * 100);
-  assert.equal(Number(seat![4]), min);
+  assert.equal(Number(seat![4]), plus, "the foot is held at the card's bottom less the board's PLUS_FOOT");
+  assert.equal(Number(seat![5]), min);
   assert.match(OB, /top:var\(--tik-head\);\s+height:var\(--tik-tall\);/);
   const pane = /--pane-top:(calc\([^;]+\));/.exec(BOARD)![1];
   assert.ok(OB.includes("--pane-top:" + pane));
