@@ -2,7 +2,8 @@
 // spinner (SPIN_FRAMES in card-logic.js), drawn one after another. The restart cover and the
 // update panel step them from script, the page's loading veil from a keyframes list (.pv-sp), and
 // the phone's server-down screen from its own copy of that list (m.html and the worker's
-// DOWN_STYLE); none of them draws a single bar turned by a rotation. No browser, no server.
+// DOWN_STYLE), and Home's small refresh marker from that same list (home-widgets.css); none of them
+// draws a single bar turned by a rotation. No browser, no server.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -46,4 +47,11 @@ test("the phone's server-down screen draws the same four frames, in the page and
     assert.match(css, /#serverdown \.spin::before\{content:"\|"; display:block; font:600 1em\/1em var\(--mono\); text-align:center;\s*animation:downturn \.8s steps\(1\) infinite\}/, `${name}: the spinner is not stepped in four frames`);
     assert.equal(/@keyframes downturn\{[^@]*transform/.test(css), false, `${name}: a bar is turned by a rotation`);
   }
+});
+
+test("Home's refresh marker steps the same four frames from the shared list", () => {
+  const home = read("home-widgets.css");
+  assert.match(home, /\.tk-refresh\.on::before\{animation:pv-spin \.8s steps\(1\) infinite\}/);
+  assert.equal(/tk-refresh-turn/.test(home), false, "Home's marker is turned by a rotation");
+  assert.deepEqual(listed(SHEET, "pv-spin"), FRAMES);
 });
