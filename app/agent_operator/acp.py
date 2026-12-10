@@ -187,7 +187,9 @@ tasks' cycle, did not take the prompt in, and finds that turn holding words
 and no result of its own, takes those words back, and the cycle goes to
 on_cycle with them, taken by no turn. A result whose origin names no run, a
 placeholder's included, attributes nothing to any run; one whose model call
-failed names no run, and leaves none over.
+failed names no run, and leaves none over (failed_result: a result flagged an
+error only because auto mode refused actions it could not check, and ran to
+its end, is no failed call).
 
 A worker that Claude Code reports completed while its list of live tasks holds a task
 below it (parent_task_id) only waits on that work: its end is told to on_worker_end as
@@ -428,18 +430,18 @@ def sign_in_refused(error):
 
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
-# sessionFailure capability. Claude Code's (claude-agent-acp 0.113.0): code -32603 and the message
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.116.0): code -32603 and the message
 # "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
-# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10843 of claude-agent-sdk 0.3.331), copied exactly below;
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 11129 of claude-agent-sdk 0.3.337), copied exactly below;
 # a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
 # pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
 # of the list. Its errorKind "rate_limit" alone is not
-# definite, since a passing 429 gives it too. Codex's (codex-acp 2.12.1): code -32603 and, in the error's
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.13.0): code -32603 and, in the error's
 # data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
 INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
-CLAUDE_LIMIT_PREFIXES_CHECKED_SDK = "0.3.331"   # the claude-agent-sdk version the list below was last checked against
+CLAUDE_LIMIT_PREFIXES_CHECKED_SDK = "0.3.337"   # the claude-agent-sdk version the list below was last checked against
 CLAUDE_LIMIT_PREFIXES = (
     "You've hit your",
     "You've reached your",
@@ -478,7 +480,7 @@ def plan_used_up(kind, error):
 # 10 times over about 3 minutes and then answers the prompt with code -32603 and "Internal error: " followed by
 # its own words, so the words are matched after that start, anywhere in the message, once a usage limit's have
 # been ruled out. Only connection words are here: a certificate, a malformed answer and a passing 429 are not a
-# dropped network. Codex (codex-acp 2.10.0 to 2.12.1, same code; @openai/codex 0.172.0) mostly never fails a
+# dropped network. Codex (codex-acp 2.10.0 to 2.13.0, same code; @openai/codex 0.172.0) mostly never fails a
 # turn on a dead network: a connection it cannot make is retried with no end (feature
 # unbounded_connection_retries, on by default). A retryable error that outlasts its five retries ends the turn
 # differently: the adapter sends a retry notice per retry (session_info_update, _meta.codex.error.willRetry,
@@ -495,8 +497,8 @@ def plan_used_up(kind, error):
 # then the same API words (task_updated's error, task_notification's summary, which also holds the worker's name
 # before them, so the words are looked for only after WORKER_API_ERROR). That start was checked against the same
 # pinned SDK (CLAUDE_NETWORK_WORDS_CHECKED_SDK), so a pin change re-checks it with the words.
-CODEX_CUT_OFF_CHECKED_ACP = "2.12.1"
-CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.331"
+CODEX_CUT_OFF_CHECKED_ACP = "2.13.0"
+CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.337"
 CLAUDE_NETWORK_WORDS = (
     "Unable to connect to API",
     "Connection refused",
@@ -1109,6 +1111,22 @@ def handed_back(message):
     if origin.get("kind") != HANDBACK_ORIGIN or origin.get("handback") is not True:
         return None
     return task if isinstance(task, str) and task else None
+
+
+def failed_result(message):
+    """Whether a result message says its model call failed: its is_error flag,
+    but not on a success result that ran to its end (terminal_reason completed)
+    and holds a permission denial with auto_mode_unchecked, which Claude Code
+    2.1.337 flags when auto mode refused actions it could not check: the call
+    did not fail, and its last words are Claude's own. The Claude agent's
+    isFailedResult (result-end.js) reads a result the same way; an API error
+    that ends such a turn has another terminal_reason and still fails it."""
+    if message.get("is_error") is not True:
+        return False
+    denials = message.get("permission_denials")
+    unchecked = isinstance(denials, list) and any(
+        isinstance(one, dict) and "auto_mode_unchecked" in one for one in denials)
+    return not (message.get("subtype") == "success" and message.get("terminal_reason") == "completed" and unchecked)
 
 
 def took_prompt(message):
@@ -2596,8 +2614,10 @@ class Client:
         when that turn holds words and no result of its own yet, and the result
         did not take its prompt in, those words are the cycle's (_taken_in):
         they leave the turn, and the cycle goes to on_cycle with them, taken by
-        no turn. A result whose model call failed ends the cycle with no runs,
-        and takes the runs kept, so nothing is taken as answered. A result of
+        no turn. A result whose model call failed (failed_result: its is_error
+        flag, unless auto mode only refused actions it could not check and the
+        call ran to its end) ends the cycle with no runs, and takes the runs
+        kept, so nothing is taken as answered. A result of
         another origin with no turn open ends the cycle open now with no
         runs. A hand-back that comes before Claude Code says its worker ended
         is that worker's end: the worker ends here (a pause when a task of its
@@ -2630,7 +2650,7 @@ class Client:
         no placeholder (_resulted_at)."""
         ends, run = task_runs(message)
         back = handed_back(message)
-        failed = message.get("is_error") is True
+        failed = failed_result(message)
         took = took_prompt(message)
         placeholder = message.get("num_turns") == 0 and not failed
         with self._lock:

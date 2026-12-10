@@ -13078,7 +13078,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
                      - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
-             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
+             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD, capH: m.capH,
              width, scaleX: fieldScaleX, clip: r };
   }
 
@@ -13399,6 +13399,19 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
              width: generatedFirstAdvance(el, scaleX), scaleX, clip };
   }
 
+  // how far the block reaches, the "taller at the top" shape. in a card's title, 27px, it stands 3.4px
+  // above the capitals' top and a fifth of the size (5.4px) below the line, so the tails of g, j, p, q and y sit
+  // inside it, and it is as tall on every letter. every other field keeps at least the reach it had above the
+  // capitals (about 0.24 of its text size, 4.08px in the 17px typing box) and takes the same fifth below. up is how far
+  // it stands above the baseline (the capitals, then the reach over them), down how far below it, both in the
+  // pixels the fixed overlay is laid in, which is the stage's scale
+  const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_ABOVE_FIELD_EM = 0.24, BLOCK_BELOW_EM = 0.2;
+  function blockBox(fs: number, capH: number | undefined, scale: number, title: boolean){
+    const caps = capH && capH > 0 ? capH : fs * 0.7;
+    const up = (caps + fs * (title ? BLOCK_ABOVE_EM : BLOCK_ABOVE_FIELD_EM)) * scale, down = fs * BLOCK_BELOW_EM * scale;
+    return { up, down, height: up + down };
+  }
+
   let raf = 0, px = 0, py = 0;
   function place(){
     raf = 0;
@@ -13432,17 +13445,9 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     const sx = c.scaleX || 1;
     const bw = Number.isFinite(c.width) && c.width! > 0
       ? c.width! : c.fs * 0.5 * sx;
-    let bh, y;
-    if (!isField && cur.classList.contains("title")){
-      bh = c.capH! * sx + 1;   // one pixel of optical overshoot above the caps
-      y = c.base - bh;
-    } else {
-      // text boxes: 1.1em centered on the glyph band, the accepted look;
-      // the font's full bounding cell read too tall here
-      bh = c.fs * 1.1 * sx;
-      const fbA = c.fbA! * sx, fbD = c.fbD! * sx;
-      y = c.base - fbA + (fbA + fbD - bh) / 2;
-    }
+    // one reach in every field, the title and the typing box alike (blockBox, above)
+    const box = blockBox(c.fs, c.capH, sx, !isField && cur.classList.contains("title"));
+    const bh = box.height, y = c.base - box.up;
     // a caret scrolled out of the field's box must not hover over other ui
     if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||
         c.x + bw < c.clip.left - 1 || c.x > c.clip.right + 5){

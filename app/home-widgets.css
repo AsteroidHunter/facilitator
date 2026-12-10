@@ -203,10 +203,16 @@
    without moving its left edge and takes no space while idle. */
 .tk-status{flex:none; display:flex; align-items:center; gap:calc(6 * var(--u, 1px));
   min-height:14px; margin-top:calc(8 * var(--u, 1px)); color:var(--sub)}
-.tk-refresh{flex:none; display:inline-flex; width:var(--cardspin-s, 11px); height:var(--cardspin-s, 11px)}
+.tk-refresh{flex:none; display:inline-flex; width:var(--cardspin-s, 11px); height:14px}
 .tk-refresh[hidden]{display:none}
-.tk-refresh.on::before{animation:tk-refresh-turn .8s steps(4) infinite}
-@keyframes tk-refresh-turn{to{transform:rotate(180deg)}}
+/* The marker is the board's one spinner: the card spinner's four frames | / - \ in turn (SPIN_FRAMES in
+   card-logic.js; pv-spin in card-tokens.css lists them, and both pages load that sheet), each drawn in
+   the same cell, so nothing is turned about a point of its own. It is set as the "Last updated" line
+   is: that line's face, size, line height and ink (the same font and color as .tk-updated, a few
+   lines down), in a box as tall as the line, so its frames stand on the line's own baseline. */
+.tk-status .tk-refresh{color:var(--sub)}
+.tk-status .tk-refresh::before{height:14px; font:400 calc(11 * var(--u, 1px))/14px var(--sans)}
+.tk-refresh.on::before{animation:pv-spin .8s steps(1) infinite}
 .tk-updated, .lm-updated{font:400 calc(11 * var(--u, 1px))/14px var(--sans); color:var(--sub); white-space:nowrap}
 .tk-updated:empty, .lm-updated:empty{display:none}
 @media (prefers-reduced-motion: reduce){ .tk-refresh.on::before{animation:none} }
