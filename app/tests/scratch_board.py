@@ -37,6 +37,12 @@ APP = Path(__file__).resolve().parent.parent
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 REAL_PORTS = (8877, 8878)
 
+# Claude Code's five privacy settings, all on: a live test hands them to the Claude agent
+# it starts (_meta.claudeCode.options.env), since its sessions read no user settings and the operator's clean
+# environment keeps none of the person's own
+CLAUDE_PRIVACY_ENV = {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1",
+                      "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+
 # what a card's message says about time on the card (agent_operator/cards.py: catch_up_line under the card's
 # first line, and when each message was sent), which test_catch_up_facts.py reads word for word
 TIMED_LINE = re.compile(r"^(Card [^\n]*)\n(?:Before these messages, |The last reply on this card |"
