@@ -10892,7 +10892,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
   // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
   // "playback" while a card's audio or video plays), and again once the off sound that took the
-  // phone's audio for a moment is over (soundOver)
+  // phone's audio for a moment is over (soundOver). on the phone the on sound is made first, before
+  // the audio goes to recording, so the switch is read before it (beforeCue)
+  beforeCue: () => soundRead(),
   beforeMic: () => {
     soundRead();
     phoneAudio.record();
