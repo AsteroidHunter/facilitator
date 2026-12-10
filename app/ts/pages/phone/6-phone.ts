@@ -650,10 +650,14 @@ function makeBox(b: PhoneBox){
   const tick: RowTick = typed => {
     const grew = fitRow(ta, twin);
     if (ComposeFormat.focused(ta) && (grew || (typed && document.body.classList.contains("obstructed")))) blinkRow(ta);
-    revealCaret(ta, twin);
+    // while words are being dictated the row follows them itself, unless the reader has
+    // scrolled up (ComposeFormat.dictating); typing keeps the caret's line in view
+    if (!ComposeFormat.dictating(ta)) revealCaret(ta, twin);
     seatSquare(ta, send);
+    dropBand(ta);
     send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || phoneArrowAgainFor(b.id));
   };
+  armDropBand(ta);
   ta.addEventListener("input", () => {
     clearPhoneEnterAgain();
     tick(true);

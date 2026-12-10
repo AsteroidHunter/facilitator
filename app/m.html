@@ -1792,6 +1792,27 @@
     max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
   body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
+  /* the foot of the typing row fades out while text is hidden below it (.downfade,
+     which dropBand in card-logic.js hangs on the row while any can still be scrolled
+     down to), the way the Mac's row does, so the bottom edge no longer slices a line.
+     --downband is the room left below, capped at the ramp and its clear strip; with none
+     left the class is off and the row wears no mask at all */
+  .compose :is(textarea:not(.twin), .cffield .cm-scroller).downfade{
+    --dnair:clamp(0px, calc(var(--downband, 0px) - var(--replyfade)), var(--replyair));
+    --dnramp:min(var(--downband, 0px), var(--replyfade));
+    -webkit-mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+  }
   textarea::placeholder{color:#B4AA99}
   /* a card's empty typing box shows its own line (composeLine in card-logic.js)
      in a light grey, #F0F0F0, on one line and cut with an ellipsis where the
@@ -3629,10 +3650,14 @@ function makeBox(b){
   const tick = typed => {
     const grew = fitRow(ta, twin);
     if (ComposeFormat.focused(ta) && (grew || (typed && document.body.classList.contains("obstructed")))) blinkRow(ta);
-    revealCaret(ta, twin);
+    // while words are being dictated the row follows them itself, unless the reader has
+    // scrolled up (ComposeFormat.dictating); typing keeps the caret's line in view
+    if (!ComposeFormat.dictating(ta)) revealCaret(ta, twin);
     seatSquare(ta, send);
+    dropBand(ta);
     send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || phoneArrowAgainFor(b.id));
   };
+  armDropBand(ta);
   ta.addEventListener("input", () => {
     clearPhoneEnterAgain();
     tick(true);
