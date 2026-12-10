@@ -311,8 +311,9 @@ test("the Mac's line is set against its own row, in the editor and in the plain 
   assert.ok(holder, "the editor's line holder is not the container its size is read from");
   const span = /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder > span\{font-size:(min\([^}]*\))\}/.exec(css);
   assert.ok(span, "the editor's line has no size rule against its row");
-  const plain = /body\.focus \.box\.sel \.compose textarea::placeholder\{\s*font:400 (min\(1em, calc\(100cqw \/ [\d.]+\)\))\/calc\(1\.5 \* 17px \* var\(--ts\)\) var\(--mono\)\}/.exec(css);
+  const plain = /body\.focus \.box\.sel \.compose textarea::placeholder\{\s*font:400 (min\(1em, calc\(100cqw \/ [\d.]+\)\))\/calc\(1\.5 \* 17px \* var\(--ts\)\) var\(--mono\);\s*transform:translateY\(calc\(\.375 \* \(17px \* var\(--ts\) - min\(17px \* var\(--ts\), 100cqw \/ ([\d.]+)\)\)\)\)\}/.exec(css);
   assert.ok(plain, "the plain field's line has no size rule against its row, with the typed words' line height");
+  assert.ok(plain![2] === ROW_RULE.exec(plain![1]!)![1], "the plain field's drop to the typed baseline is not measured against the same row");
   assert.match(css, /body\.focus \.box\.sel \.compose textarea\{container-type:inline-size\}/);
   for (const rule of [span![1]!, plain![1]!]) {
     const ems = Number(ROW_RULE.exec(rule)![1]);

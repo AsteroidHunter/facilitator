@@ -319,10 +319,12 @@
     container-type:inline-size; vertical-align:top}
   :is(.compose, .mcompose) .cffield .cm-placeholder > span{font-size:min(1em, calc(100cqw / 20.6))}
   /* the big card's plain field: the line keeps the typed words' line height, so a
-     smaller line stands on the same baseline */
+     smaller line sits higher in it; it is moved down by half Plex Mono's ascent less
+     descent for each pixel of size lost, so it stands on the typed words' baseline */
   body.focus .box.sel .compose textarea{container-type:inline-size}
   body.focus .box.sel .compose textarea::placeholder{
-    font:400 min(1em, calc(100cqw / 20.6))/calc(1.5 * 17px * var(--ts)) var(--mono)}
+    font:400 min(1em, calc(100cqw / 20.6))/calc(1.5 * 17px * var(--ts)) var(--mono);
+    transform:translateY(calc(.375 * (17px * var(--ts) - min(17px * var(--ts), 100cqw / 20.6))))}
   .sendbtn{
     flex:none; font:600 13px var(--sans); color:#fff; background:var(--accent);
     border:none; border-radius:9px; padding:9px 16px; cursor:pointer;
