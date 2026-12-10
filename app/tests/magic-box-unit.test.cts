@@ -4828,12 +4828,12 @@ test("on the phone a picture's glide out waits for its first frames to be drawn,
   Object.assign(box, { showPopover() {}, hidePopover() {}, setAttribute() {}, removeAttribute() {}, matches: () => false,
     getBoundingClientRect: () => ({ left: 28, top: 140, width: 346, height: 220 }) } satisfies MagicBoxUnitStandIn);
   // an animation as the page gets it: its timing, which a hold changes, and its start on the timeline
-  type Held = { part: string; opts: Record<string, unknown>; startTime: number | null; cancelled: boolean;
+  type Held = { part: string; opts: Record<string, unknown>; startTime: number | null; cancelled: boolean; playState: string;
     effect: { getTiming: () => { fill: unknown }; updateTiming: (t: object) => void }; cancel: () => void; onfinish?: () => void };
   const made: Held[] = [];
   const held = (part: string, opts: Record<string, unknown>): Held => {
-    const a: Held = { part, opts: { ...opts }, startTime: null, cancelled: false,
-      effect: { getTiming: () => ({ fill: a.opts.fill ?? "auto" }), updateTiming: t => { Object.assign(a.opts, t); } }, cancel() { a.cancelled = true; } };
+    const a: Held = { part, opts: { ...opts }, startTime: null, cancelled: false, playState: "running",
+      effect: { getTiming: () => ({ fill: a.opts.fill ?? "auto" }), updateTiming: t => { Object.assign(a.opts, t); } }, cancel() { a.cancelled = true; a.playState = "idle"; } };
     made.push(a);
     return a;
   };
@@ -4898,6 +4898,17 @@ test("on the phone a picture's glide out waits for its first frames to be drawn,
   for (let i = 0; i < 3; i++) frames.splice(0).forEach(f => f());
   assert.deepEqual(third.map(a => a.startTime), [61500, 61500, 61500], "and left as it was, never started");
   assert.equal(frames.length, 0, "nor waited on any longer");
+  // stopped inside the first frames by something that does not cancel the shade's fade: what was
+  // held ahead starts at once, so the shade does not stay dark until its timer
+  ctx.document.timeline.currentTime = 2100;
+  ctx.phoneMagicBig(null);
+  const fade = shadeFades[shadeFades.length - 1];
+  assert.ok(fade.startTime! > 2100 && !fade.cancelled, "the new fade is held ahead");
+  PB.move = null;
+  ctx.document.timeline.currentTime = 2150;
+  frames.splice(0).forEach(f => f());
+  assert.equal(fade.startTime, 2150, "stopped in its first frames, the held fade starts now");
+  assert.equal(frames.length, 0);
   // the wiring as the page has it
   const page = read("m.html");
   assert.match(page, /if \(\(glides && PB\.view\.big\) \|\| pageHeld\) phoneMagicFirstFrame\(move, \[move, \.\.\.parts, \.\.\.PB\.shade \? PB\.shade\.getAnimations\(\) : \[\]\]\);/);

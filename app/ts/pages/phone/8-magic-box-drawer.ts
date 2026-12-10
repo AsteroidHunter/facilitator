@@ -667,7 +667,12 @@ function phoneMagicFirstFrame(move: Animation, playing: Animation[]){
     a.startTime = now + 60000;
   }
   const wait = (frames: number) => requestAnimationFrame(() => {
-    if (PB.move !== move) return;
+    if (PB.move !== move){
+      // stopped before it began: what was held ahead starts now, so a shade does not stay dark
+      const t = document.timeline.currentTime as number | null;
+      if (t != null) for (const a of playing) if (a.playState !== "idle" && (a.startTime as number) > t) a.startTime = t;
+      return;
+    }
     if (frames > 1){ wait(frames - 1); return; }
     const at = document.timeline.currentTime as number | null;
     if (at != null) for (const a of playing) a.startTime = at;
@@ -1227,7 +1232,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   const fitStands = () => {
     const pane = drawerPane(), strip = document.getElementById("tikpins");
     return [tickets.clientWidth, document.body.clientHeight, pane?.dataset?.view, pane ? pane.children.length : -1, strip?.dataset.ids || "",
-      PB.el.style.width, PB.el.style.height, PB.view.big].join("|");
+      PB.el.style.width, PB.el.style.height, PB.view.big, appliedTop].join("|");
   };
   fitList = function(now, idle){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;

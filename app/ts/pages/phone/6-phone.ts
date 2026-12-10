@@ -5102,12 +5102,16 @@ function apply(state: PhoneBoard){
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
 const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
-let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
-for (const type of ["touchstart", "touchend", "touchcancel"])
-  document.addEventListener(type, e => { listWarmFingers = (e as TouchEvent).touches.length; }, { capture: true, passive: true });
+let listWarmFingers = 0, listWarmTouched = -Infinity;    // fingers down, and the time of the last touch event: a press is never kept waiting by this
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"])
+  window.addEventListener(type, e => {
+    listWarmTouched = performance.now();
+    if (type !== "touchmove") listWarmFingers = (e as TouchEvent).touches.length;
+  }, { capture: true, passive: true });
 function listWarmStill(){
   return !document.hidden && !window.macPhoneInactive && !!lastState && menuAvailable(tickets) &&
-    !curtain.isConnected && !listWarmFingers && !pullGoing() && !listMoving() && !cardsMoving();
+    !curtain.isConnected && !listWarmFingers && performance.now() - listWarmTouched > 100 && !pullGoing() && !listMoving() && !cardsMoving() &&
+    !document.body.classList.contains("obstructed");   // the keyboard is up: its touches never reach the page
 }
 function queueListWarm(ms = LIST_WARM_MS){
   if (!listWarm.due) return;
@@ -5128,6 +5132,7 @@ function warmList(){
   // the open's reads come after the frame that lays the new rows out, so they find it done
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (ticketsShown() || !lastState) return;
+    if (!listWarmStill()){ listWarm.due = true; queueListWarm(); return; }   // a finger or the keyboard came in these two frames
     fitList(true, box && tickets.classList.contains("boxface"));
     if (!box) centreShownTicket();
   }));

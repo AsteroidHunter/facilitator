@@ -76,3 +76,54 @@ test("the built page carries all of it", () => {
     "fitList = function(now, idle){", "PB_SHADE_SLACK_MS = 400"])
     assert.ok(built.includes(part), part);
 });
+
+test("the warm fit never runs under a finger or while the keyboard is up", () => {
+  const still = body(phone, "function listWarmStill(){", "function queueListWarm(");
+  assert.match(still, /!document\.body\.classList\.contains\("obstructed"\)/);
+  const warm = body(phone, "function warmList(){", "// the box face's fit read at rest again");
+  // the fit two frames on checks again, and puts the warm back as due if the page is not still
+  assert.match(warm, /if \(ticketsShown\(\) \|\| !lastState\) return;\s*if \(!listWarmStill\(\)\)\{ listWarm\.due = true; queueListWarm\(\); return; \}[^\n]*\n\s*fitList\(true/);
+});
+
+test("the drawer's fit key includes the keyboard's page shift", () => {
+  const stands = body(drawer, "  const fitStands = () => {", "  fitList = function");
+  assert.match(stands, /PB\.view\.big, appliedTop\]\.join/);
+});
+
+test("a move stopped in its first frames starts what was held ahead", () => {
+  const first = body(drawer, "function phoneMagicFirstFrame(", "// a move and its parts' moves let go");
+  assert.match(first, /if \(PB\.move !== move\)\{[^}]*for \(const a of playing\) if \(a\.playState !== "idle" && \(a\.startTime as number\) > t\) a\.startTime = t;[^}]*return;\s*\}/s);
+});
+
+test("a touch move blocks the warm fit for 100 ms, whatever the finger count says", () => {
+  // the listeners and the still check, run as written (types stripped) with a fake window and clock
+  const code = body(phone, "let listWarmFingers = 0", "function queueListWarm(").replace(/ as TouchEvent/g, "").replace(/ as HTMLElement/g, "");
+  assert.match(code, /window\.addEventListener\(type/);
+  assert.match(code, /"touchstart", "touchmove", "touchend", "touchcancel"/);
+  const listeners: Record<string, Array<(e: unknown) => void>> = {};
+  let now = 1000;
+  const body_ = { classList: { contains: () => false } };
+  const make = new Function("window", "document", "performance", "lastState", "menuAvailable", "tickets", "curtain", "pullGoing", "listMoving", "cardsMoving",
+    code + "; return { still: listWarmStill, setFingers(n){ listWarmFingers = n; } };") as (...a: unknown[]) => { still(): boolean; setFingers(n: number): void };
+  const win = { macPhoneInactive: false, addEventListener(type: string, fn: (e: unknown) => void){ (listeners[type] ||= []).push(fn); } };
+  const page = make(win, { hidden: false, body: body_ }, { now: () => now }, {}, () => true, {}, { isConnected: false }, () => false, () => false, () => false);
+  const fire = (type: string, touches: number) => { for (const fn of listeners[type] || []) fn({ touches: { length: touches } }); };
+  assert.equal(page.still(), true, "no touch yet: still");
+  fire("touchstart", 1);
+  now += 50;
+  assert.equal(page.still(), false, "a finger is down");
+  // the count read 0 under a moving finger once in 32 flicks: a touch move alone must block
+  page.setFingers(0);
+  fire("touchmove", 1);
+  now += 50;
+  assert.equal(page.still(), false, "a move 50 ms ago blocks, count or no count");
+  now += 60;
+  assert.equal(page.still(), true, "110 ms after the last move: still");
+  fire("touchmove", 1);
+  fire("touchend", 0);
+  now += 50;
+  assert.equal(page.still(), false, "a lift 50 ms ago still blocks");
+  now += 60;
+  assert.equal(page.still(), true, "110 ms after the lift: still");
+  assert.equal(Object.keys(listeners).sort().join(), "touchcancel,touchend,touchmove,touchstart");
+});
