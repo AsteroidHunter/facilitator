@@ -1023,8 +1023,8 @@
      half there at 32 and whole at 42; written from the hidden edge, which stands --replyair over the line, so
      28.5 and 38.5 */
   body.focus .box.sel{
-    --foot-above:19px; --foot-below:14px; --foot-under:20px;
-    --foot-fade-half:28.5px; --foot-fade-top:38.5px;
+    --foot-above:calc(19px * var(--ts) / 1.1); --foot-below:calc(14px * var(--ts) / 1.1); --foot-under:calc(20px * var(--ts) / 1.1);
+    --foot-fade-half:calc(28.5px * var(--ts) / 1.1); --foot-fade-top:calc(38.5px * var(--ts) / 1.1);
     /* the lowest ink of the answer's last line stands this far over the foot of its box (the face's own
        measure, read off the pixels), and the word under a waiting message this far over its seat's foot */
     --reply-ink-low:calc(var(--reply-size) * .384); --mark-foot:2.95px;
@@ -1044,7 +1044,7 @@
      line: its reach is held to the room the last line leaves, plus what is left to scroll (--foot-left,
      written by the script, nothing while the answer is far from its end) */
   body.focus .box.sel .replyview{
-    --fd-cap:calc(var(--foot-above) - var(--replyair) + var(--foot-left, 999px));
+    --fd-cap:calc(var(--foot-above) - var(--replyair) - var(--reply-size) * .18 + var(--foot-left, 999px));
     --fd-half:min(var(--foot-fade-half), var(--fd-cap));
     --fd-top:min(var(--foot-fade-top), var(--fd-cap));
     --fd-35:calc(var(--fd-half) * .77027);

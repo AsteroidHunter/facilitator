@@ -129,12 +129,40 @@ test("the tokens are the export's numbers, written once on each page", () => {
     ["Mac", MAC(1.1), { above: 19, below: 14, under: 20, half: 28.5, top: 38.5 }],
     ["iPhone", PHN(1.1, 1), { above: 15, below: 14, under: 14, half: 22 - 3.5, top: 35 - 3.5 }],
   ] as const) {
-    assert.equal(px(vars, "--foot-above"), want.above, `${name}: --foot-above`);
-    assert.equal(px(vars, "--foot-below"), want.below, `${name}: --foot-below`);
-    assert.equal(px(vars, "--foot-under"), want.under, `${name}: --foot-under`);
-    assert.equal(px(vars, "--foot-fade-half"), want.half, `${name}: the half fade, from the hidden edge`);
-    assert.equal(px(vars, "--foot-fade-top"), want.top, `${name}: the whole of the fade, from the hidden edge`);
+    near(px(vars, "--foot-above"), want.above, 1e-9, `${name}: --foot-above`);
+    near(px(vars, "--foot-below"), want.below, 1e-9, `${name}: --foot-below`);
+    near(px(vars, "--foot-under"), want.under, 1e-9, `${name}: --foot-under`);
+    near(px(vars, "--foot-fade-half"), want.half, 1e-9, `${name}: the half fade, from the hidden edge`);
+    near(px(vars, "--foot-fade-top"), want.top, 1e-9, `${name}: the whole of the fade, from the hidden edge`);
   }
+});
+
+test("the gaps and the fade follow the text size: at any size they are the 110 numbers in proportion", () => {
+  for (const ts of [0.85, 1, 1.3]) {
+    const k = ts / 1.1;
+    for (const [name, vars, want] of [
+      ["Mac", MAC(ts), { above: 19, below: 14, under: 20, half: 28.5, top: 38.5 }],
+      ["iPhone", PHN(ts, 1), { above: 15, below: 14, under: 14, half: 22 - 3.5, top: 35 - 3.5 }],
+    ] as const) {
+      near(px(vars, "--foot-above"), want.above * k, 1e-9, `${name} at ${ts}: --foot-above`);
+      near(px(vars, "--foot-below"), want.below * k, 1e-9, `${name} at ${ts}: --foot-below`);
+      near(px(vars, "--foot-under"), want.under * k, 1e-9, `${name} at ${ts}: --foot-under`);
+      near(px(vars, "--foot-fade-half"), want.half * k, 1e-9, `${name} at ${ts}: the half fade`);
+      near(px(vars, "--foot-fade-top"), want.top * k, 1e-9, `${name} at ${ts}: the whole of the fade`);
+    }
+  }
+});
+
+test("the iPhone's tap floor leaves no spare under the typed words: the spare is padding taken back by a negative margin", () => {
+  for (const ts of [0.85, 1, 1.1, 1.3]) {
+    const v = PHN(ts, 1);
+    // the floor is 43.3 on the phone: one line, the two paddings and the spare fill it exactly, or the line alone fills it
+    v["--row-min"] = "43.3px";
+    const sp = px(v, "--row-spare"), one = 1.5 * px(v, "--reply-size") + px(v, "--row-pt") + px(v, "--row-pb");
+    near(Math.max(one, 43.3), one + sp, 1e-6, `at ${ts}: one line, its paddings and the spare make the 43.3 floor`);
+  }
+  assert.match(PHONE, /padding:var\(--row-pt, var\(--sp-s\)\) calc\(4 \* var\(--u\)\) calc\(var\(--row-pb, var\(--sp-s\)\) \+ var\(--row-spare, 0px\)\); margin:0 calc\(-4 \* var\(--u\)\) calc\(-1 \* var\(--row-spare, 0px\)\)/, "the field keeps the spare as padding");
+  assert.match(PHONE, /height:var\(--row-min\); margin-bottom:calc\(-1 \* var\(--row-spare, 0px\)\)/, "the plus keeps its tap height");
 });
 
 // ---- the fade's mask: the three heights, the two quarter points between them, and the end of the scroll -------------------
@@ -160,7 +188,8 @@ test("the fade's stops follow the three heights, and close to the answer's end i
       assert.ok(f.q35 < f.half && f.half < f.q80 && f.q80 < f.top, `${name}: the quarter points are out of order`);
     }
     // at the very end the reach is the gap above, and so the last line's lowest ink stands on the top of the fade
-    const g = px(vars, "--foot-above");
+    // (held over the baseline by the face's descent, .18 of the answer's size, so a last line with descenders is whole)
+    const g = px(vars, "--foot-above") - 0.18 * px(vars, "--reply-size");
     const end = fd(0);
     near(end.top, g, 0.01, `${name}: the fade's reach at the end of the scroll is the gap above`);
     near(end.half, g, 0.01, `${name}: the half fade at the end of the scroll is the gap above`);
@@ -173,8 +202,8 @@ test("the run-out under the answer, the seat of a waiting message and the typing
   for (const [name, page] of [["Mac", HTML], ["iPhone", PHONE]] as const) {
     assert.match(page, /\.replyview::after\{content:""; flex:none; height:calc\(var\(--answ-slack, 0px\) \+ var\(--boxband, 0px\) \+ var\(--foot-end, var\(--replyfade, 0px\)\)\)\}/, `${name}: the run-out`);
     assert.match(page, /\.sentwrap\{\n\s+display:flex; flex-direction:column; flex:0 1 auto; min-height:0;\n\s+padding:0 calc\(var\(--pad-x\)\*5\/3 - var\(--sbar\)\) var\(--seat-foot, var\(--sp-s\)\) calc\(var\(--pad-x\)\*2\/3\);/, `${name}: the seat's foot`);
-    assert.match(page, /padding:var\(--row-pt(, var\(--sp-s\))?\) (4px|calc\(4 \* var\(--u\)\)) var\(--row-pb(, var\(--sp-s\))?\)/, `${name}: the typing box's paddings`);
-    assert.match(page, /\.cm-scroller\{[^}]*padding:var\(--row-pt(, var\(--sp-s\))?\) (4px|calc\(4 \* var\(--u\)\)) var\(--row-pb/, `${name}: the formatted typing box's paddings`);
+    assert.match(page, /padding:var\(--row-pt(, var\(--sp-s\))?\) (4px|calc\(4 \* var\(--u\)\)) (calc\()?var\(--row-pb(, var\(--sp-s\))?\)/, `${name}: the typing box's paddings`);
+    assert.match(page, /\.cm-scroller\{[^}]*padding:var\(--row-pt(, var\(--sp-s\))?\) (4px|calc\(4 \* var\(--u\)\)) (calc\()?var\(--row-pb/, `${name}: the formatted typing box's paddings`);
   }
   assert.match(TOKENS, /\.sentsign\{[^}]*margin:calc\(var\(--sign-under\) - var\(--answ-tag\)\) 0 calc\(var\(--sign-over\) - var\(--seat-foot, var\(--sp-s, 0px\)\)\) var\(--sign-in\);/s, "the sign's room under the seat's foot follows the seat");
   assert.match(TOKENS, /\.pendwrap > \.sentwrap\.scrolls, body\.focus \.box\.sel \.pendwrap > \.sentwrap\.scrolls\{\n\s+padding-bottom:calc\(var\(--seat-foot, var\(--sp-s\)\) \+ var\(--seat-tail, 0px\)\);/, "a seat that scrolls keeps the foot");

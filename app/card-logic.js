@@ -5791,7 +5791,9 @@ function seatSquare(ta, square){
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
   if (!lh || !ta.getBoundingClientRect().height) return;
-  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
+  // the row's spare under its letters (the floor's, --row-spare) is padding taken back by a negative margin
+  const back = -(parseFloat(cs.marginBottom) || 0);
+  square.style.marginBottom = (pb - back + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
@@ -10768,6 +10770,8 @@ function footRun(panel, on, from, to, k, m){
   const band = m.band;
   const low = Math.floor(Math.min(band, band + (to - from) / k));
   wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");
+  wrap.style.setProperty("--foot-fade-top", getComputedStyle(view).getPropertyValue("--fd-top"));
+  wrap.style.setProperty("--foot-fade-half", getComputedStyle(view).getPropertyValue("--fd-half"));
   view.style.setProperty("--foot-cut", Math.max(0, low) + "px");
   box.footRun = { band, end: m.end };
   panel.footBox = box;
@@ -10778,7 +10782,11 @@ function footEnd(box){
   box.footRun = null;
   box.classList.remove("footrun");
   const wrap = box.querySelector(".pendwrap"), view = box.querySelector(".replyview");
-  if (wrap) wrap.style.removeProperty("--foot-air");
+  if (wrap){
+    wrap.style.removeProperty("--foot-air");
+    wrap.style.removeProperty("--foot-fade-top");
+    wrap.style.removeProperty("--foot-fade-half");
+  }
   if (view) view.style.removeProperty("--foot-cut");
 }
 // a reader at the very end of the answer comes down with a bubble being cut back, as the browser

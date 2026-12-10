@@ -1239,16 +1239,22 @@
      so a phone of another width keeps their proportions; the fade's two heights are the reader's numbers
      as set */
   .box.sel, .box.cardswipe{
-    --foot-above:calc(15 * var(--u)); --foot-below:calc(14 * var(--u)); --foot-under:calc(14 * var(--u));
-    --foot-fade-half:calc(22px - var(--replyair)); --foot-fade-top:calc(35px - var(--replyair));
+    --foot-above:calc(15 * var(--u) * var(--ts) / 1.1); --foot-below:calc(14 * var(--u) * var(--ts) / 1.1); --foot-under:calc(14 * var(--u) * var(--ts) / 1.1);
+    --foot-fade-half:calc((22px - var(--replyair)) * var(--ts) / 1.1); --foot-fade-top:calc((35px - var(--replyair)) * var(--ts) / 1.1);
     --reply-ink-low:calc(var(--reply-size) * .41); --mark-foot:calc(3.8 * var(--u));
     --foot-end:calc(var(--foot-above) - var(--replyair) - var(--reply-ink-low));
     --seat-foot:calc(var(--foot-above) - var(--mark-foot));
     --row-pt:max(0px, calc(var(--foot-below) - .332em));
     --row-pb:max(0px, calc(var(--foot-under) - .314em));
+    /* the row's floor (--row-min, the tap height) is taller than one typed line and its two paddings once the text
+       is small: the spare is written as --row-spare, drawn as bottom padding on the field (so the whole row stays
+       tappable) and taken back out of the row's layout by an equal negative bottom margin, so it never opens the
+       white under the letters. one line is 1.5 of the type's size, the paddings are the foot's two measures less
+       .332 and .314 of it */
+    --row-spare:max(0px, calc(var(--row-min) - var(--reply-size) * .854 - var(--foot-below) - var(--foot-under)));
   }
   .box.sel .replyview, .box.cardswipe .replyview{
-    --fd-cap:calc(var(--foot-above) - var(--replyair) + var(--foot-left, 999px));
+    --fd-cap:calc(var(--foot-above) - var(--replyair) - var(--reply-size) * .18 + var(--foot-left, 999px));
     --fd-half:min(var(--foot-fade-half), var(--fd-cap));
     --fd-top:min(var(--foot-fade-top), var(--fd-cap));
     --fd-35:calc(var(--fd-half) * .77027);
@@ -1679,7 +1685,7 @@
     --widen:calc(28 * var(--u) + var(--sp-s));
   }
   .clipbtn{
-    flex:none; width:calc(28 * var(--u)); height:var(--row-min); padding:0; border:none;
+    flex:none; width:calc(28 * var(--u)); height:var(--row-min); margin-bottom:calc(-1 * var(--row-spare, 0px)); padding:0; border:none;
     background:none; border-radius:var(--card-corner); color:var(--ink);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     position:relative; isolation:isolate; transition:transform .11s var(--gentle), opacity .3s var(--gentle);
@@ -1801,10 +1807,10 @@
   textarea{
     flex:1; min-width:0; resize:none; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
     background:transparent; border:none; outline:none;
-    padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) var(--row-pb, var(--sp-s)); margin:0 calc(-4 * var(--u));
+    padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) calc(var(--row-pb, var(--sp-s)) + var(--row-spare, 0px)); margin:0 calc(-4 * var(--u)) calc(-1 * var(--row-spare, 0px));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb textarea{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)))}
+  body.kb textarea{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)) + var(--row-spare, 0px))}
   /* the same row with its typed formatting on. the editor is the vendored
      codemirror bundle and its scroller stands in for the field, so every rule
      the row had is written on that one element and its box, its scroll and its
@@ -1812,11 +1818,11 @@
      the seat the row keeps in the bar */
   .cffield{flex:1; min-width:0; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink)}
   .compose .cffield .cm-scroller{
-    background:transparent; border:none; padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) var(--row-pb, var(--sp-s)); margin:0 calc(-4 * var(--u));
+    background:transparent; border:none; padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) calc(var(--row-pb, var(--sp-s)) + var(--row-spare, 0px)); margin:0 calc(-4 * var(--u)) calc(-1 * var(--row-spare, 0px));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest));
     max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)))}
+  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)) + var(--row-spare, 0px))}
   textarea::placeholder{color:#B4AA99}
   /* a card's empty typing box shows its own line (composeLine in card-logic.js)
      in a light grey, #F0F0F0, on one line and cut with an ellipsis where the
