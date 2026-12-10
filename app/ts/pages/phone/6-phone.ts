@@ -5203,6 +5203,8 @@ function openCardLink(id: string){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // each press on a title goes in the board's log (linkpress): the card, whether it opened, why
 // not, the keys held and whether a finger made it, so a press that opened nothing is on record
 cardLinkPressed = (id, press) => {

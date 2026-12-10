@@ -12568,6 +12568,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
