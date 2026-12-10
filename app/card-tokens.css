@@ -168,9 +168,10 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. a working card shows no | / - \ frame, since its clock
    ("0:00" from the moment it turns green) takes the place of the frame's
-   ::before (.timed, below). the restart cover's spinner, the update panel's and
-   Home's refresh marker still turn that frame, drawn in the title's ink in the
-   board's mono at the box's size, --cardspin-s.
+   ::before (.timed, below). the restart cover's spinner and the update panel's
+   still turn that frame, drawn in the title's ink in the board's mono at the
+   box's size, --cardspin-s. Home's refresh marker turns the same shared frames
+   in the "Last updated" line's own font, size and colour.
    in doing, where the sun is off, the clock of a green card takes the sun's
    place on both pages: it stands in the sun's own cell of the bar's grid,
    centred, so it shares the centre of the sun's mark by construction, and the
