@@ -1231,6 +1231,29 @@
      at whatever size the page stands */
   @property --replyfade{syntax:"<length>"; inherits:true; initial-value:0px}
   .box.sel{display:flex; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3)}
+  /* the white at the foot of the card, set by the reader (the Export of Dec 10, the iPhone's own column), the
+     desktop's names and the same rules (index.html): from the lowest letters you can see down to the bar's
+     line, from the line down to the tops of the typed letters, and from the typed letters' lowest ink down to
+     the card's edge, and the answer's fade at its foot, the words gone at --replyair, half there at 22 and
+     whole at 35 over the line, written from the hidden edge. the three gaps are in --u, the page's own pixel,
+     so a phone of another width keeps their proportions; the fade's two heights are the reader's numbers
+     as set */
+  .box.sel, .box.cardswipe{
+    --foot-above:calc(15 * var(--u)); --foot-below:calc(14 * var(--u)); --foot-under:calc(14 * var(--u));
+    --foot-fade-half:calc(22px - var(--replyair)); --foot-fade-top:calc(35px - var(--replyair));
+    --reply-ink-low:calc(var(--reply-size) * .41); --mark-foot:calc(3.8 * var(--u));
+    --foot-end:calc(var(--foot-above) - var(--replyair) - var(--reply-ink-low));
+    --seat-foot:calc(var(--foot-above) - var(--mark-foot));
+    --row-pt:max(0px, calc(var(--foot-below) - .332em));
+    --row-pb:max(0px, calc(var(--foot-under) - .314em));
+  }
+  .box.sel .replyview, .box.cardswipe .replyview{
+    --fd-cap:calc(var(--foot-above) - var(--replyair) + var(--foot-left, 999px));
+    --fd-half:min(var(--foot-fade-half), var(--fd-cap));
+    --fd-top:min(var(--foot-fade-top), var(--fd-cap));
+    --fd-35:calc(var(--fd-half) * .77027);
+    --fd-80:calc(var(--fd-half) + (var(--fd-top) - var(--fd-half)) * .44737);
+  }
   /* While swiping, the complete card surfaces move. The stationary pane keeps
      its layout but gives up its fill and outline, exposing paper between the
      two independently clipped cards. Their borders replace the pane's border
@@ -1506,9 +1529,10 @@
         rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
         rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
         rgba(0,0,0,1) var(--upband, 0px),
-        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--replyfade)),
-        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--replyfade)*.72),
-        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--replyfade)*.38),
+        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--fd-top)),
+        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--fd-80)),
+        rgba(0,0,0,.5) calc(100% - var(--boxband, 0px) - var(--fd-half)),
+        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--fd-35)),
         rgba(0,0,0,0) calc(100% - var(--boxband, 0px))),
       linear-gradient(to right,
         rgba(0,0,0,1) calc(var(--boxleft) - var(--replyfade)),
@@ -1525,9 +1549,10 @@
         rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
         rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
         rgba(0,0,0,1) var(--upband, 0px),
-        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--replyfade)),
-        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--replyfade)*.72),
-        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--replyfade)*.38),
+        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--fd-top)),
+        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--fd-80)),
+        rgba(0,0,0,.5) calc(100% - var(--boxband, 0px) - var(--fd-half)),
+        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--fd-35)),
         rgba(0,0,0,0) calc(100% - var(--boxband, 0px))),
       linear-gradient(to right,
         rgba(0,0,0,1) calc(var(--boxleft) - var(--replyfade)),
@@ -1555,7 +1580,7 @@
      padding, so room held there once pushed the scroller down past the card,
      and --boxband, read off the scroller's foot, grew with it and masked the
      answer out */
-  .replyview::after{content:""; flex:none; height:calc(var(--answ-slack, 0px) + var(--boxband, 0px) + var(--replyfade, 0px))}
+  .replyview::after{content:""; flex:none; height:calc(var(--answ-slack, 0px) + var(--boxband, 0px) + var(--foot-end, var(--replyfade, 0px)))}
   /* a waiting bubble opening or cut back in the card's foot: the foot draws the answer's fade for the
      run (card-tokens.css, .footrun), so the answer keeps its head fade and is cut hard under the
      foot, and nothing on it changes on a frame of the run */
@@ -1601,7 +1626,7 @@
      scrolls inside, ending on a whole line under the board's fades */
   .sentwrap{
     display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
-    padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
+    padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--seat-foot, var(--sp-s)) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
   .sentwrap > :not(.open){flex:none}
@@ -1776,10 +1801,10 @@
   textarea{
     flex:1; min-width:0; resize:none; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
     background:transparent; border:none; outline:none;
-    padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
+    padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) var(--row-pb, var(--sp-s)); margin:0 calc(-4 * var(--u));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb textarea{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
+  body.kb textarea{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)))}
   /* the same row with its typed formatting on. the editor is the vendored
      codemirror bundle and its scroller stands in for the field, so every rule
      the row had is written on that one element and its box, its scroll and its
@@ -1787,11 +1812,11 @@
      the seat the row keeps in the bar */
   .cffield{flex:1; min-width:0; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink)}
   .compose .cffield .cm-scroller{
-    background:transparent; border:none; padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
+    background:transparent; border:none; padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) var(--row-pb, var(--sp-s)); margin:0 calc(-4 * var(--u));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest));
     max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
+  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)))}
   textarea::placeholder{color:#B4AA99}
   /* a card's empty typing box shows its own line (composeLine in card-logic.js)
      in a light grey, #F0F0F0, on one line and cut with an ellipsis where the
@@ -3377,6 +3402,7 @@ function watchBand(el){
   // once it stops
   let lastBand = null;
   const write = () => {
+    footLeft(el.replyview);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap));
     if (band !== lastBand){ lastBand = band; el.box.style.setProperty("--boxband", band + "px"); }
   };
@@ -3410,7 +3436,19 @@ function watchBand(el){
 // the read is kept on the node once it lands, but never an empty read: the value
 // is written on the shown card and a card is built before it is shown, so the
 // first read on a fresh card comes back with nothing and has to be taken again
+// how much of the answer is left to scroll, written back on its scroller as --foot-left, whole pixels and held
+// at 120: the fade at the answer's foot may not reach over the last line (the ramp's cap in this sheet,
+// --fd-cap), and the last line is only on its resting place once nothing is left to scroll, so close to the
+// end the fade shortens with what is left, a pixel for a pixel (the desktop's rule, index.html footLeft)
+function footLeft(node){
+  if (!node.classList.contains("replyview")) return;
+  const left = Math.min(120, Math.max(0, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)));
+  if (left === node._left) return;
+  node._left = left;
+  node.style.setProperty("--foot-left", left + "px");
+}
 function riseBand(node){
+  footLeft(node);
   if (!node._fade){
     const fade = parseFloat(getComputedStyle(node).getPropertyValue("--replyfade")) || 0;
     if (fade) node._fade = fade;

@@ -444,8 +444,9 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     vm.runInContext("snapCard()", context);
     written.push(view.style.marginBottom);
   }
-  assert.ok(written[0], "the snap wrote nothing");
-  assert.deepEqual(written, [written[0], written[0], written[0]], `the answer was snapped to another place for each seat: ${written.join(", ")}`);
+  // the snap no longer spends a remainder of the room at the answer's foot (the reader's foot measures place the last
+  // line), so a seat of any height leaves the scroller's own foot margin exactly as the sheet has it
+  assert.deepEqual(written, ["", "", ""], `the snap wrote a foot margin for a seat: ${written.join(", ")}`);
 });
 
 // ---- 4. the fade over the answer does not jump once a bubble stands open ----------------

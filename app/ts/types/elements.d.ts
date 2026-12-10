@@ -29,6 +29,8 @@ interface HTMLElement {
   _fade?: number;
   _air?: number;
   _up?: number;
+  // the answer's scroll left to its end, written as --foot-left (footLeft, index.html, m.html)
+  _left?: number;
   // and on the phone's card list, how far a section can still scroll down (tickBands,
   // m.html)
   _down?: number;
