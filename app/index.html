@@ -1270,21 +1270,50 @@
      outside this mask, and a line the ramp has taken nearly all the way out is
      still marked at full strength. the native caret is already put out by that
      same trick, so there is no second one left for the ramp to dim */
-  body.focus .box.sel :is(textarea, .cffield .cm-scroller).upfade{
+  /* the foot of the same row, the mirror of its head, worn only while text is
+     hidden below (.downfade, which dropBand in card-logic.js hangs on the field
+     while any of it can still be scrolled down to, and takes off again when none
+     can). the field's bottom edge sliced a line the way the top edge once did,
+     so the same four stops are laid the other way up from the foot: nothing
+     for --dnair at the edge, then the ramp --dnramp deep, full ink at its far
+     end. --downband is written on the field by dropBand off its own scroll, the
+     way --upband is, and spends only the room that is really left below, the
+     clear strip after the ramp's full depth, so at the end of the text the stops
+     collapse onto the edge and the last line is at full ink. the two layers are
+     intersected, so a row hidden above and below wears both, and a row with one
+     of the classes is masked by one real ramp and one that collapsed to full ink.
+     the same safety rule holds: no class, no mask */
+  body.focus .box.sel :is(textarea, .cffield .cm-scroller):is(.upfade, .downfade){
     --upair:clamp(0px, calc(var(--upband, 0px) - var(--replyfade)), var(--replyair));
     --upramp:min(var(--upband, 0px), var(--replyfade));
+    --dnair:clamp(0px, calc(var(--downband, 0px) - var(--replyfade)), var(--replyair));
+    --dnramp:min(var(--downband, 0px), var(--replyfade));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,0) var(--upair),
       rgba(0,0,0,.35) calc(var(--upair) + var(--upramp)*.38),
       rgba(0,0,0,.80) calc(var(--upair) + var(--upramp)*.72),
-      rgba(0,0,0,1) calc(var(--upair) + var(--upramp)));
+      rgba(0,0,0,1) calc(var(--upair) + var(--upramp))),
+    linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,0) var(--upair),
       rgba(0,0,0,.35) calc(var(--upair) + var(--upramp)*.38),
       rgba(0,0,0,.80) calc(var(--upair) + var(--upramp)*.72),
-      rgba(0,0,0,1) calc(var(--upair) + var(--upramp)));
+      rgba(0,0,0,1) calc(var(--upair) + var(--upramp))),
+    linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+    -webkit-mask-composite:source-in;
+    mask-composite:intersect;
   }
   /* the send control. the enclosure is a rounded square on the card's own
      corner, the same --card-corner the chips in the bar wear, over the card's
@@ -7995,11 +8024,14 @@ function makeBox(b, i, state){
       // stops at the caret's line and leaves the bottom padding out of sight,
       // the line pressed on the card's edge and the square, which is seated for
       // a row at its foot, standing a padding above it
+      // while words are being dictated the box follows them itself, wherever the caret
+      // is and unless the reader has scrolled up (ComposeFormat.dictating)
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
-          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+          ComposeFormat.focused(ta) && !ComposeFormat.dictating(ta)) ta.scrollTop = ta.scrollHeight;
       pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
+      pageStep("dropBand", () => dropBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
@@ -8111,6 +8143,7 @@ function makeBox(b, i, state){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
+    armDropBand(ta);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a

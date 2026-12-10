@@ -6207,6 +6207,36 @@ function sentBands(panel: AnsweredPanel){
   laneBands(clip);
 }
 
+// the typing row's foot: the mirror of riseBand's head. --downband is how far the row can still
+// scroll down, in whole pixels, capped at the ramp's depth and the clear strip after it
+// (--replyfade, --replyair, read once and kept on the node), and the class downfade is on the row
+// only while any is left, so a row with nothing hidden below has no mask at all, which is a
+// safety rule (the css says why) and not a tidiness one. a pixel or less is none: the phone's
+// heights are fractional. this feeds a mask and nothing else
+function dropBand(node: HTMLElement){
+  if (!node._dfade || node._dair == null){
+    const cs = getComputedStyle(node);
+    const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
+    if (fade){
+      node._dfade = fade;
+      node._dair = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
+    }
+  }
+  const rest = node.scrollHeight - node.clientHeight - node.scrollTop;
+  const down = rest > 1 ? Math.min(Math.round(rest), (node._dfade || 0) + (node._dair || 0)) : 0;
+  if (down === node._down2) return;
+  node._down2 = down;
+  node.style.setProperty("--downband", down + "px");
+  node.classList.toggle("downfade", down > 0);
+}
+// armed on the row's scroll, and on its box (a row growing or being cut back moves how far it can
+// still scroll with no scroll event), and once at the start
+function armDropBand(node: HTMLElement){
+  node.addEventListener("scroll", () => dropBand(node), { passive: true });
+  if (typeof ResizeObserver === "function" && node.parentElement) new ResizeObserver(() => dropBand(node)).observe(node.parentElement);
+  dropBand(node);
+}
+
 // the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
 // scrolled and --downband how far it still can, each in whole pixels and capped at one line of the
 // panel's type (--answ-line), written on the lane itself, only when it changes. a remainder of a
