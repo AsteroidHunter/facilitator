@@ -1797,10 +1797,24 @@
      in a light grey, #F0F0F0, on one line and cut with an ellipsis where the
      row is too narrow, so the row never grows for it. the editor's line takes
      the line's width and lends the editor none of its own, or the editor would
-     widen to the words and its scroller would slice them */
+     widen to the words and its scroller would slice them.
+     the line is set in the board's typewriter face, IBM Plex Mono (the one
+     Delivered uses), as the Mac board's is, so the same line looks the same on
+     both; the typed words keep their own face */
   .compose textarea::placeholder, .compose .cffield .cm-placeholder{color:#F0F0F0; opacity:1;
+    font-family:var(--mono);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .compose .cffield .cm-placeholder{width:100%; box-sizing:border-box; contain:inline-size; vertical-align:top}
+  /* the typewriter face is about a fifth wider than the system face the lines
+     were cut for, so the longest of the twenty (34 letters, 20.4 ems in it)
+     would run past the row on a phone: the row is the window less 116 pixels.
+     the line is set as large as lets that one in whole, at most the typed
+     words' size: at 390 wide 13.2 pixels, from about 460 wide the full size.
+     the editor's line is set small on the words inside it, so its row keeps the
+     line box of the typed words and the line stands on the same baseline; the
+     plain field's keeps the typed words' line height */
+  .compose .cffield .cm-placeholder > span{font-size:min(1em, calc((100vw - 120px) / 20.4))}
+  .compose textarea::placeholder{font:400 min(1em, calc((100vw - 120px) / 20.4))/calc(1.5 * 17 * var(--u) * var(--ts)) var(--mono)}
   /* the phone skips its caret reveal, the scroll of the whole page that
      brings a freshly focused field into view, when the field is at opacity 0
      on that frame: one fiftieth of a second blink on focus, a frame the eye
@@ -1987,16 +2001,30 @@
   #mbface:is(.big, .moving){position:fixed; inset:auto; margin:0; padding:0; color:inherit; max-width:none; max-height:none}
   #mbshade{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;
     background:color-mix(in srgb, var(--ink) 24%, transparent); -webkit-tap-highlight-color:transparent}
-  /* a box showing a picture glides (boxGlide, card-logic.js) cut out of the
-     whole screen's layout, its own edge line and shadow cut away with the
-     rest, and its cast draws them round it on the way: in the top layer with
-     it, just under it and over the shade, the whole screen's size, its copy
-     laid out where the box is, given the box's moves and face, and its outline
-     drawn round that copy by the filter the move gives the cast. the copy is
-     seen only on the way, and the filter comes off as the box lands */
-  #mbcast{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0; background:none;
-    overflow:visible; pointer-events:none}
-  #mbcast > div{position:absolute; background:var(--card); opacity:0}
+  /* the box goes up over the page in the outermost of the four boxes round
+     it (.mbcut, phoneMagicLift), which are no boxes at all in the drawer.
+     lifted, that one is a clear layer over the whole screen that takes no
+     tap, the browser's own look for the layer set aside, and the box in it
+     stands where its own place puts it on the screen, as it stood when it
+     went up itself.
+     a box showing a picture glides (boxGlide, card-logic.js) cut out of the
+     whole screen's layout by the four, each cutting one corner of the
+     rectangle on its way and rounded as its inside is. they are only slid,
+     so the cut moves on the same frame as the box and its buttons: a clip
+     eased on the compositor waited on the page, a frame or more behind, and
+     a Chromium (the Mac app's narrow view, Android) drew the box cut short
+     with its bar and buttons missing as it opened. the box stands still in
+     the innermost, its inside's top left corner on that box's (the place the
+     move gives it, --mbcut-at), and the outermost draws its outline round
+     what they cut (the filter the move gives it). the four, the filter and
+     the box's place in them come off as it lands */
+  .mbcut{display:contents}
+  .mbcut:popover-open{display:block; position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;
+    background:none; color:inherit; overflow:visible; max-width:none; max-height:none; pointer-events:none}
+  .mbcut:popover-open #mbface{pointer-events:auto}
+  .mbcut.gliding, .mbcut.gliding .mbcut{display:block; position:absolute; left:0; top:0; overflow:hidden; pointer-events:none}
+  .mbcut.gliding{position:fixed; right:auto; bottom:auto}
+  .mbcut.gliding #mbface{position:absolute; translate:var(--mbcut-at)}
   /* on its way out and back (phoneMagicMove) the box is laid out inside as it
      is in the drawer, and what it holds is cut to its own corners (.magicbox's
      overflow), so its corners alone ease to square */
@@ -2039,19 +2067,19 @@
   #mbface.loading .mbbody[data-kind="html"]{margin:0}
   #mbface.full.loading .mbbody[data-kind="html"]{margin-top:env(safe-area-inset-top, 0px)}
   #tickets.boxface > #tikhead, #tickets.boxface > #tiklist{display:none}
-  #tickets.boxface > #mbface{display:flex; flex:none; align-self:center}
+  #tickets.boxface #mbface{display:flex; flex:none; align-self:center}
   /* a page in the box stays laid out at the box's width, unseen and taking no
      touch, while the drawer wears the list's face, laid over the drawer's top
      as the swap lays it (below). put away, it would be laid out at no width
      at all and say its height for that, and the box, which takes the page's
      own height, would come out at that size and change it on its way */
-  #tickets:not(.boxface, .swapface) > #mbface:has(> .mbbody[data-kind="html"]){display:flex; flex:none; position:absolute;
+  #tickets:not(.boxface, .swapface) #mbface:has(> .mbbody[data-kind="html"]){display:flex; flex:none; position:absolute;
     top:0; left:0; right:0; margin:0 auto; visibility:hidden}
   /* while the drawer changes face (drawerSwapFace) both faces are on show and
      each is moved on its own: the list in its place, and the box laid over it
      from the drawer's top, centred, where it hangs when it is out alone */
   #tickets.swapface > #tikhead, #tickets.swapface > #tiklist{display:flex}
-  #tickets.swapface > #mbface{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto}
+  #tickets.swapface #mbface{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto}
   #tickets[data-side="right"]{
     transform:translate3d(calc((1 - var(--list-v)) * (var(--pg-r) + 100% * (1 + var(--list-share)) / (2 * var(--list-share)))),
       calc(-1 * (var(--list-v) * var(--list-drop, 0px) + var(--tik-lift, 0px))), 0)}
@@ -2357,9 +2385,10 @@
   .pinlayer .pinrow svg{width:calc(18 * var(--u)); height:calc(18 * var(--u))}
   .pinlayer .pinrow:active{background:color-mix(in srgb, var(--ink) 6%, transparent)}
   @media (prefers-reduced-motion: reduce){.pinshade, .pinlift, .pinlayer .pinmenu{transition:none}}
-  /* a short row: a pinned ticket in the strip above, and a question card in its group that does not wait on the reader
-     (answered or settled). every other ticket, a settled one too, is a full row; so is a question card
-     waiting on the reader. the gap between two tickets is 7 (20261130) */
+  /* a short row: a pinned ticket in the strip above with the question cards under it there (whatever their state),
+     and, in the sections, a question card in its group that does not wait on the reader (answered or settled).
+     every other ticket, a settled one too, is a full row; so is a question card in a section waiting on the
+     reader. the gap between two tickets is 7 (20261130) */
   .trow.short{height:calc(52 * var(--u) * .62)}
   .tikpane.allpinned .tempty{display:none}
   /* a ticket far from where its section is scrolled (the page marks it .far, 6-phone.ts) keeps
@@ -2684,7 +2713,10 @@ for (const type of ["gesturestart", "gesturechange"])
     <!-- the card's magic box, which this same drawer brings down in place of the
          list when it is pulled out for the box. its bar comes after what it
          holds, at its foot, with the cross at its left and the button that
-         expands it at its right -->
+         expands it at its right. the four boxes round it are no boxes at rest
+         (.mbcut): the outermost lifts it over the page, and they cut it as it
+         glides (boxGlide) -->
+    <div class="mbcut"><div class="mbcut"><div class="mbcut"><div class="mbcut">
     <section id="mbface" class="magicbox" aria-label="magic box">
       <div class="mbbody"></div>
       <div class="mbbar">
@@ -2692,6 +2724,7 @@ for (const type of ["gesturestart", "gesturechange"])
         <button type="button" class="mbgrow" aria-label="Expand the magic box"></button>
       </div>
     </section>
+    </div></div></div></div>
   </aside></div>
   <!-- the row of buttons along the bottom: the card list, the open project and
        its list, the search, a new card, and the settings -->
@@ -3013,9 +3046,21 @@ if (typeof coverTakes === "function") coverTakes(document.getElementById("server
 function boardDrawn(){
   try { return drewBoard; } catch (_) { return false; }
 }
+// the worker's message listener is added further down too: until the script has got there it
+// is not listening
+function tapListened(){
+  try { return tapListening; } catch (_) { return false; }
+}
 function pageBroken(){
   if (boardDrawn()) return;
   if (!pageRetry){
+    // a tap's card handed to a page that did not start (a shared file that never loaded stops the
+    // script before the listener that takes it) is answered no, so the worker lets the tap's address
+    // load, as it does for a page that cannot take it: a page that said nothing would hold the tap
+    // for good, and the card would never be shown
+    navigator.serviceWorker?.addEventListener("message", e => {
+      if (e.data?.box && !boardDrawn() && !tapListened()) e.ports?.[0]?.postMessage(false);
+    });
     pageRetry = downRetry(document.querySelector("#serverdown .retry"), async () => {
       if (document.hidden) return false;
       try {
@@ -6104,7 +6149,7 @@ const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
-const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a double arrow
 function rowMarks(b, s, busy){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -6264,7 +6309,7 @@ function paintPhoneStrip(state, pool, touch){
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    // a question card under a pinned card is a short row like the pinned card, whatever state it is in
     const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
     return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
@@ -10733,6 +10778,7 @@ listenResponseScroll();
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
+let tapListening = false;
 if (!macHost && "serviceWorker" in navigator){
   const identifyWorker = () => {
     const controller = navigator.serviceWorker.controller;
@@ -10757,6 +10803,7 @@ if (!macHost && "serviceWorker" in navigator){
     tapArrived(e.data.box, e.data.tap, "message");
     e.ports?.[0]?.postMessage(true);
   });
+  tapListening = true;
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
@@ -10861,12 +10908,20 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
   // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
   // "playback" while a card's audio or video plays), and again once the off sound that took the
-  // phone's audio for a moment is over (soundOver)
+  // phone's audio for a moment is over (soundOver). on the phone the on sound is made first, before
+  // the audio goes to recording, so the switch is read before it (beforeCue)
+  beforeCue: () => soundRead(),
   beforeMic: () => {
     soundRead();
     phoneAudio.record();
   },
   afterMic: () => { phoneAudio.recorded(); },
+  // a hold's microphone refused without the question, which an iPhone does to every hold of a page
+  // load after its question was cancelled three times in it: the page loads itself again, once, the
+  // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
+  // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
+  // brings nothing back
+  reload: macHost ? undefined : still => pageReload(still),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place
@@ -11950,6 +12005,9 @@ if (parent === window) {
 const MAGIC_EDGE = 28;   // the pull's own strip, EDGE in the drawer's gesture
 const PB = { el: document.getElementById("mbface"), id: null, rev: 0, asked: 0,
   bodies: new Map(), drawn: false, held: false, after: null };
+// the four boxes round it, the outermost first: the outermost lifts it over the page
+// (phoneMagicLift), and the four cut it to the rectangle on its way as it glides (boxGlide)
+PB.cut = [...document.querySelectorAll(".mbcut")];
 // a tap on a picture in the box expands it as the green button does (expand),
 // and the picture zooms in it once it has landed (moving)
 PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
@@ -12297,12 +12355,16 @@ function phoneMagicHeld(){
 // hidden. a box held for its size comes out once it is fitted
 let phoneMagicCap = () => Infinity;
 // a box on its way between the drawer and its expanded place (phoneMagicMove)
-// is fitted once it lands, so nothing is measured off it as it moves
-function phoneMagicFit(){
+// is fitted once it lands, so nothing is measured off it as it moves. one
+// about to glide back into the drawer (going) is fitted to the cap it last had
+// there, and the drawer is left as it stands: reading the cap and fitting the
+// drawer lay the hidden card list out, which held the box 30 to 50ms on the
+// Simulator before it set off, and both are done again as it lands
+function phoneMagicFit(going){
   phoneMagicLoading();
   if (PB.move) return;
   if (PB.view.big){ phoneMagicPlaceBig(); return; }
-  const cap = phoneMagicCap();
+  const cap = going && PB.cap !== undefined ? PB.cap : phoneMagicCap();
   const room = { width: tickets.clientWidth, height: Math.min(tickets.clientHeight, cap) };
   if (!room.width || !(room.height > 0)) return;
   PB.cap = cap;
@@ -12310,7 +12372,7 @@ function phoneMagicFit(){
   const at = frame ? MagicBox.fit({ width: room.width - frame.across, height: room.height }, frame.want) : MagicBox.fit(room, want);
   Object.assign(PB.el.style, { width: at.width + (frame ? frame.across : 0) + "px", height: at.height + "px",
     visibility: PB.view.waiting() ? "hidden" : "" });
-  if (tickets.classList.contains("boxface")) fitList();
+  if (tickets.classList.contains("boxface") && !going) fitList();
   if (PB.held) phoneMagicHeld();
 }
 addEventListener("resize", () => phoneMagicFit());
@@ -12422,35 +12484,26 @@ function phoneMagicShade(){
   shade.setAttribute("aria-hidden", "true");
   shade.addEventListener("click", () => phoneMagicSmall(true));
   for (const type of ["touchstart", "mousedown"]) shade.addEventListener(type, e => e.stopPropagation(), { passive: true });
-  // and the box's cast, which draws its outline as a picture in it glides
-  // (boxGlide, #mbcast): in the top layer with it, just under it
-  const cast = PB.cast = document.createElement("div");
-  cast.id = "mbcast";
-  cast.setAttribute("popover", "manual");
-  cast.setAttribute("aria-hidden", "true");
-  cast.append(document.createElement("div"));
-  document.body.append(shade, cast);
+  document.body.append(shade);
   return shade;
 }
-// the box lifted into the top layer (on), over the shade, with its cast just under
-// it, or put back out of it with its cast, whose outline comes off. the cast is out
-// of the top layer whenever the box is, so it goes up after the shade and before the
-// box, which is what stands it between them
+// the box lifted into the top layer (on), over the shade, or put back out of it: the
+// outermost of the four boxes round it goes up with the box in it, a clear layer over
+// the whole screen there (.mbcut:popover-open), so a glide's cut is in the top layer
+// with the box and cuts it. it goes up after the shade, which stands it over that
 function phoneMagicLift(on){
-  const cast = PB.cast;
+  const top = PB.cut[0];
   if (on){
-    PB.el.setAttribute("popover", "manual");
-    if (cast && !cast.matches(":popover-open")) cast.showPopover();
-    PB.el.showPopover();
+    top.setAttribute("popover", "manual");
+    if (!top.matches(":popover-open")) top.showPopover();
     return;
   }
-  try { PB.el.hidePopover(); } catch (e) {}
-  PB.el.removeAttribute("popover");
-  if (cast){ try { cast.hidePopover(); } catch (e) {} cast.style.filter = ""; }
+  try { top.hidePopover(); } catch (e) {}
+  top.removeAttribute("popover");
 }
-// the parts of the box that glide with it (the view's parts, boxGlide), and its cast
+// the parts of the box that glide with it (the view's parts, boxGlide), and its cut
 function phoneMagicParts() {
-  return { ...PB.view.parts(), cast: PB.cast };
+  return { ...PB.view.parts(), cut: PB.cut };
 }
 // the box zoomed between its place in the drawer and its expanded one, as the
 // board's is (magicMove, index.html), on a picture's time and curve as it
@@ -12465,10 +12518,22 @@ function phoneMagicParts() {
 // a picture shown alone glides instead, as the board's does (boxGlide,
 // card-logic.js): laid out on the whole screen (.full) both ways, as it lands
 // going out, and drawn out of that one layout by the compositor alone, cut to
-// the rectangle on its path, its corner easing to square, its bar, buttons,
-// picture and save button moved with it and its outline drawn round it by its
-// cast. going back, where it lands is read off its place in the drawer before
-// it is laid out on the whole screen again. the old move eased its own left,
+// the rectangle on its path by the four boxes round it, which are slid on the
+// compositor, their corners eased between the drawer's and the screen's square ones
+// on the page's thread (the corners turn square as the box grows and round as it
+// shrinks, as they always did), its bar, buttons, picture and save button moved with
+// it and its outline drawn round it by the outermost of the four. a clip eased on the
+// compositor cut it before, which a Chromium (the Mac app's narrow view,
+// Android) drew a frame or more behind the box, so the box was cut short as it
+// opened and its bar and buttons went missing. and the box went up into the top
+// layer itself, where an iPhone read it, in the same task, at its size in the
+// drawer at its place on the whole screen, so the clip's shares were worked out
+// on the drawer's rectangle and drawn on the screen's, and the box stood nearly
+// the whole screen from its first frame: the outermost of the four goes up now,
+// and the box in it reads its own size. going out, the glide waits for its first
+// frames to be drawn (phoneMagicFirstFrame). going back, where it lands is read
+// off its place in the drawer before it is laid out on the whole screen again.
+// the old move eased its own left,
 // top, width and height on the page's thread, so where a frame took longer
 // than the screen's the box stood still while the shade went on fading.
 // turned round on its way, it goes back in the time it had spent, as the
@@ -12515,7 +12580,10 @@ function phoneMagicMove(from){
     parts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
   }
   PB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, PB.view.big ? "open" : "close", glides ? "glides" : "words");
   PB.moveParts = parts;
+  if (glides && PB.view.big) phoneMagicFirstFrame(move, [move, ...parts, ...PB.shade ? PB.shade.getAnimations() : []]);
   move.onfinish = () => {
     if (PB.move !== move) return;
     PB.move = null;
@@ -12525,10 +12593,39 @@ function phoneMagicMove(from){
     phoneMagicMoveOff([move, ...parts]);
   };
 }
-// a move and its parts' moves let go, and the cast's outline with them
+// a glide out waits for its first frames to be drawn, as the drawer's runs do
+// (playList): the first lays the box out on the whole screen and draws it there,
+// and on the Simulator the one after it always takes two of the screen's frames,
+// the clock started or not. started at once, the box was first drawn 22 to 74%
+// of the way out; started on the second frame, 51 to 53% (10 of 10); started on
+// the third, 36 to 39%, as the screen first draws it two of its frames on. a
+// clock started a screen's frame after the third had the screen draw the
+// outermost of the four boxes on its way while the rest stood at their start:
+// the box at its size in the drawer, some 100px lower (7 of 10). so it starts
+// on the third (20261208). the way back, which lays nothing out and is not
+// held, is drawn 13 to 28% along. the box, its parts and the shade stand at
+// their start meanwhile, the shade's fade with them, so the two keep one clock
+function phoneMagicFirstFrame(move, playing){
+  const now = document.timeline?.currentTime;
+  if (now == null || typeof requestAnimationFrame !== "function") return;
+  for (const a of playing){
+    const fill = a.effect?.getTiming().fill;
+    a.effect?.updateTiming({ fill: fill === "forwards" || fill === "both" ? "both" : "backwards" });
+    a.startTime = now + 60000;
+  }
+  const wait = (frames) => requestAnimationFrame(() => {
+    if (PB.move !== move) return;
+    if (frames > 1){ wait(frames - 1); return; }
+    const at = document.timeline.currentTime;
+    if (at != null) for (const a of playing) a.startTime = at;
+  });
+  wait(3);
+}
+// a move and its parts' moves let go, and the cut and the outline it draws with them
 function phoneMagicMoveOff(moves){
   for (const a of moves) a.cancel();
-  if (PB.cast) PB.cast.style.filter = "";
+  PB.cut[0].classList.remove("gliding");
+  PB.cut[0].style.filter = "";
 }
 // out of the top layer and back in its place in the drawer, a picture from
 // its words shown alone (view.solo) giving way to the words. one that glided
@@ -12569,7 +12666,6 @@ function phoneMagicBig(from){
   shade.getAnimations().forEach(a => a.cancel());
   shade.style.pointerEvents = "";
   if (!shade.matches(":popover-open")) shade.showPopover();
-  PB.el.setAttribute("popover", "manual");
   PB.view.expand(true);
   phoneMagicLift(true);
   // one that does not travel (reduced motion, or not drawn or not yet seen) is the
@@ -12585,17 +12681,24 @@ function phoneMagicBig(from){
 // shrinks back into its place in it (phoneMagicMove); the drawer going or the
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
-// has been put somewhere else on the page meanwhile
+// has been put somewhere else on the page meanwhile. one that glides back sets
+// off fitted to the cap it had (phoneMagicFit), and the drawer is fitted as it
+// lands, unless that leaves it a size other than the foot it was expanded with
+// (the window or its words changed meanwhile): then it is fitted afresh, with
+// the cap read again and the drawer fitted around it at once, so the card goes
+// down with the box and it lands at the size it glided to; one that does not
+// set off after all is fitted whole at once
 function phoneMagicSmall(glide, faded){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
-  const was = phoneMagicMoveStop();
+  const was = phoneMagicMoveStop(), going = !!glide && !!was;
   PB.view.expand(false);
   PB.el.classList.remove("full");
   phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
-  phoneMagicFit();
+  phoneMagicFit(going);
+  if (going && PB.el.offsetHeight !== PB.foot) phoneMagicFit();
   if (glide) phoneMagicMove(was);
-  if (!PB.move) PB.view.solo(null);
+  if (!PB.move){ if (going) phoneMagicFit(); PB.view.solo(null); }
   // the shade fading out takes no tap: the page under it is the person's again
   const shade = PB.shade, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";

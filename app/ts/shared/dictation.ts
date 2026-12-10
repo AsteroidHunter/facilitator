@@ -186,6 +186,11 @@
   // the storage key an earlier page kept the wall time of a hold's microphone in, for the ask it
   // made as it loaded (gone: a page takes the key away, wire)
   const OLD_MIC_USED_KEY = "facilitator-mic-used";
+  // the session storage key a page sets as it loads itself again for a microphone refused without
+  // the question (wire, unasked), which the page that loads takes away
+  const MIC_RELOAD_KEY = "facilitator-mic-reload";
+  // how often that page looks whether the hold it loads itself again for has been let go of (wire, unasked)
+  const RELOAD_LOOK_MS = 50;
   // what the microphone is asked for, by a hold (openMic)
   const MIC_AUDIO = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   // while the microphone is open, its audio context's clock is looked at this often:
@@ -950,14 +955,14 @@
       else if (!r.spoke) {
         // never listened: a hold that ended while the microphone was not open or the board
         // had not answered, or a listening the board or the link ended
-        end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && questionMet((r.micAt || now) - r.startedAt, r.ask) ? "asked" : "early";
+        end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && questionMet((r.micAt || now) - r.micAskedAt, r.ask) ? "asked" : "early";
       } else if (!r.id && kind) end = "error";
       else end = r.pieces > 0 ? "sent" : "opened";
       try {
         const report: DictationHoldReport = {
           device: "board", end, by: r.endBy, kind, err: r.err,
           held: Math.max(0, Math.round((r.endedAt || now) - r.startedAt)),
-          mic: r.micReady ? Math.max(0, Math.round(r.micAt - r.startedAt)) : -1,
+          mic: r.micReady ? Math.max(0, Math.round(r.micAt - r.micAskedAt)) : -1,
           idle: r.idle, pieces: r.pieces,
         };
         // what is known of why a hold heard nothing, each left out where it is not: how long after the
@@ -1100,11 +1105,14 @@
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
         went: false, goTimer: 0, retrying: false, wantsOpus: false, audio: false, frames: 0, ask: "unknown", doc: "",
-        startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
+        startedAt: o.clock.now(), micAskedAt: 0, micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0, cued: false,
         idle: wall() - lastHold >= IDLE_MS,
         stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
         keys: null,
       };
+      // the microphone's time to answer is counted from when it is asked for, which is the hold's start
+      // unless the page's on sound goes first (lead)
+      r.micAskedAt = r.startedAt;
       // the Space key's trail, when a Space press began this hold
       try { r.keys = o.keys ? o.keys() : null; } catch (error) {}
       // how long before this hold the page's last microphone closed, and the page last came on
@@ -1118,11 +1126,17 @@
       // no encoder is made while a listening is open
       if (o.opus) o.opus.listening(true);
       if (o.listens) o.listens(true);
-      if (o.beforeMic) o.beforeMic();
-      open(r);
+      // A phone makes the on sound before the page's audio goes to recording, which plays a page's
+      // sounds at call volume or from the earpiece (lead), and asks for the microphone once the sound
+      // is over, the page's step before it (beforeMic) with it
+      let led: Promise<void> | null = null;
+      try { led = o.lead ? o.lead() : null; } catch (error) {}
+      r.cued = !!led;
+      if (!led && o.beforeMic) o.beforeMic();
+      open(r, led);
     }
 
-    function open(r: DictationRun) {
+    function open(r: DictationRun, led: Promise<void> | null) {
       // hold=1 says this page keeps every piece until the board has answered it and sends
       // them in order, which a board that holds (a newer one) answers by waiting for them
       // audio=opus says this page can send its audio as Opus (the board answers it, or not)
@@ -1164,9 +1178,21 @@
           });
       };
       go();
-      let heard: Promise<DictationMic>;
-      try { heard = o.mic(); } catch (error) { heard = Promise.reject(error); }
-      heard.then(mic => opened(r, mic), error => refused(r, error));
+      const microphone = () => {
+        let heard: Promise<DictationMic>;
+        try { heard = o.mic(); } catch (error) { heard = Promise.reject(error); }
+        heard.then(mic => opened(r, mic), error => refused(r, error));
+      };
+      if (!led) { microphone(); return; }
+      const after = () => {
+        // the press was closed while the sound played (the board refused it, say): its audio is not
+        // switched to recording and the microphone is not asked for, nothing being left to switch it back
+        if (cur !== r) return;
+        r.micAskedAt = o.clock.now();
+        if (o.beforeMic) o.beforeMic();
+        microphone();
+      };
+      led.then(after, after);
     }
 
     // a press that sent nothing and will send nothing is ended with skip, once, as soon as the page
@@ -1270,8 +1296,13 @@
       const said = error as { ask?: unknown; doc?: unknown } | null;
       if (said && typeof said.ask === "string") r.ask = said.ask;
       if (said && typeof said.doc === "string") r.doc = said.doc;
-      mark(r, "nomic", blocked ? "blocked" : "quiet");
-      close(r, blocked ? "blocked" : "quiet");
+      // refused without the question: in under ASK_MS, the browser saying it would still ask
+      // (prompt), as an iPhone refuses every hold of a page load after its question was
+      // cancelled three times in it. The page may take it in hand, loading itself again
+      // (wire, unasked), and then the line that the microphone is off is not said
+      const unasked = blocked && r.micAt - r.micAskedAt < ASK_MS && r.ask === "prompt" && !!o.unasked && o.unasked(r.target);
+      mark(r, "nomic", unasked ? "unasked" : blocked ? "blocked" : "quiet");
+      close(r, blocked ? "blocked" : "quiet", unasked ? "" : undefined);
     }
 
     // the microphone opened
@@ -1296,7 +1327,7 @@
         // told it is and that the next hold talks, since this one was lost to the question. A hold
         // let go before the microphone was on says so
         const question = (r.endBy === "release" || r.endBy === "blur" || r.endBy === "question") &&
-          questionMet(r.micAt - r.startedAt, r.ask);
+          questionMet(r.micAt - r.micAskedAt, r.ask);
         r.mic = heard;
         closeMic(r);
         close(r, "", question ? "allowed" : r.endBy === "release" ? "early" : "");
@@ -1325,7 +1356,7 @@
       r.rec = !heard.over;
       if (!heard.early && o.recording) o.recording(r.target, true);
       mark(r, "listen");
-      if (!heard.early) cue("on");
+      if (!heard.early && !heard.cued && !r.cued) cue("on");
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.frames++;
@@ -1643,11 +1674,28 @@
   // may become a hold, on the paperclip or the reply box, starts it at once,
   // inside the press, since a phone may refuse to start audio later on a
   // timer; a tap puts it back to rest.
+  //
+  // But not the press after a microphone that closed before any sound came from it, as the
+  // Allow's does: a hold the iPhone's question ended listens for nothing, so the microphone
+  // its Allow opens is closed the moment it arrives (session, opened). The next press then
+  // leaves the context at rest, and the hold's microphone starts it once it is open
+  // (openMic, forMic), which a phone lets happen with no tap while the page records. In the
+  // records, of 1,569 holds that counted their sound up to Dec 8, three heard none for the
+  // whole hold, and each was the hold right after an Allow whose press (or a held Space's
+  // repeats) had started the context before its microphone opened, a few tenths of a second
+  // after the Allow's microphone closed: the context said it ran, its clock never moved and
+  // its audio thread never ran, through 11 to 29 restarts. Of the holds after an Allow whose
+  // context was still at rest as the microphone opened, 16 of 16 heard sound. Which of the
+  // two the phone did not take, the context started so soon after a microphone that was
+  // open for 3 ms or the audio session turned to ambient and back to record under it, the
+  // records cannot tell apart, and the simulator's stand-in microphone does neither.
   function audioPrime(win: Window & typeof globalThis): DictationAudio {
     let context: AudioContext | null = null, loaded: Promise<void> | null = null;
     // the starts asked of the context, and those it answered: every one goes through start, so
     // a hold's report can say that the phone was asked and never answered (openMic, starts)
     let asked = 0, answered = 0;
+    // a microphone closed before any sound came from it: the context is left for the next one
+    let waiting = false;
     const made = () => {
       if (!context) context = new win.AudioContext();
       return context;
@@ -1662,11 +1710,15 @@
     };
     return {
       prime() {
+        if (waiting) return;
         try {
           const c = made();
           if (c.state !== "running") start(c).catch(() => {});
         } catch (error) {}
       },
+      // left for the next microphone to start (true, a microphone that closed before any sound
+      // came from it), or a press may start it again (false, a microphone has opened)
+      forMic(on) { waiting = on; },
       // put to rest whatever its state reads: a start asked for while the microphone
       // was open (openMic) may still be on its way, and the browser takes the two in
       // the order asked
@@ -1707,6 +1759,16 @@
   // needs a tap while the page records (AudioContext.cpp,
   // shouldDocumentAllowWebAudioToAutoPlay).
   //
+  // Stopping and starting the same context never brought one back in the records (the three
+  // holds after an Allow that heard nothing, 11 to 29 times each), while the hold after each,
+  // its microphone closed and a new one opened, was heard. So a context that still reads
+  // running with its clock standing at the look after it was stopped and started again has its
+  // microphone opened anew, once in a hold (renew): the old one's tracks stopped, the context
+  // put to rest, a new microphone asked for, and the context started once it is open, as the
+  // press after an Allow now leaves it (audioPrime). The same node takes its sound, so the
+  // listening goes on as it was. A hold whose report has wakes of 2 or more and woke 1 is one
+  // this brought back.
+  //
   // The cause of a hold that hears nothing is not proved, so the microphone reads what it can
   // of its own hold and hands it over once it has closed (stats), for the hold's report: the
   // context's state and clock, the restarts and the starts the phone answered, the sound
@@ -1719,7 +1781,8 @@
       none.name = "NotFoundError";
       throw none;
     }
-    const stream = await media.getUserMedia({ audio: MIC_AUDIO });
+    // the hold's microphone: a new one in its place once, when the context will not draw (renew)
+    let stream = await media.getUserMedia({ audio: MIC_AUDIO });
     const stopTracks = () => { for (const track of stream.getTracks()) track.stop(); };
     // the listeners the hold's report adds (below), taken off at close, or here when the
     // microphone fails to open, so none is left on the context kept for the next hold
@@ -1748,12 +1811,14 @@
         } catch (error) { return false; }
       };
       let ctxInt: number | undefined, sessInt: number | undefined, mutes: number | undefined, perr = 0;
-      const track = read(() => stream.getAudioTracks()[0]);
+      let track = read(() => stream.getAudioTracks()[0]);
       const trackState = (t: MediaStreamTrack) => (t.readyState === "ended" ? "ended" : t.readyState === "live" ? (t.muted ? "muted" : "live") : undefined);
+      const muted = () => { mutes = (mutes || 0) + 1; };
       if (track) {
-        put("track", word(read(() => trackState(track))));
-        put("mic_rate", whole(read(() => track.getSettings().sampleRate)));
-        if (listen(track, "mute", () => { mutes = (mutes || 0) + 1; })) mutes = 0;
+        const first = track;
+        put("track", word(read(() => trackState(first))));
+        put("mic_rate", whole(read(() => first.getSettings().sampleRate)));
+        if (listen(first, "mute", muted)) mutes = 0;
       }
       const context = audio.context();
       // the state it is in as the microphone answers, before the page asks it to run
@@ -1769,10 +1834,12 @@
         if (said.sess !== undefined && listen(session, "statechange", () => { if (read(() => session.state) === "interrupted") sessInt = (sessInt || 0) + 1; })) sessInt = 0;
       }
       // not waited for: a phone that holds a start back until the next press
-      // would hold this hold back with it (wire starts it again on a repeat)
+      // would hold this hold back with it (wire starts it again on a repeat). A press may start
+      // the context again from here on (audioPrime)
+      audio.forMic(false);
       if (context.state !== "running") audio.resume(context).catch(() => {});
       await audio.worklet(context);
-      const source = context.createMediaStreamSource(stream);
+      let source = context.createMediaStreamSource(stream);
       const node = new win.AudioWorkletNode(context, WORKLET_NAME, {
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
         channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers",
@@ -1825,17 +1892,51 @@
         context.suspend().then(() => (open ? audio.resume(context) : undefined))
           .catch(() => {}).then(() => { restarting = false; });
       };
+      // The microphone opened anew, once in a hold (above): the old one's source taken off the node
+      // and its tracks stopped, the context put to rest, a new microphone asked for, its source put
+      // on the same node and the context started. While that goes on the clock is not looked at, so
+      // nothing starts the context before the new microphone is open. One that does not come leaves
+      // the hold hearing nothing, as it was, until it ends; one that comes after the hold has ended
+      // is closed as it comes
+      let renewed = false, renewing = false, standing = 0;
+      const renew = () => {
+        renewed = renewing = true;
+        try { source.disconnect(); } catch (error) {}
+        stopTracks();
+        Promise.resolve().then(() => context.suspend()).catch(() => {})
+          .then(() => (open ? media.getUserMedia({ audio: MIC_AUDIO }) : null))
+          .then(fresh => {
+            if (!fresh) return undefined;
+            if (!open) { for (const t of fresh.getTracks()) t.stop(); return undefined; }
+            stream = fresh;
+            const now = read(() => fresh.getAudioTracks()[0]);
+            if (now) { track = now; listen(now, "mute", muted); }
+            source = context.createMediaStreamSource(fresh);
+            source.connect(node);
+            return audio.resume(context);
+          })
+          .catch(() => {})
+          .then(() => { renewing = false; });
+      };
       const look = () => {
         watch = 0;
         if (!open) return;
+        if (renewing) { watch = clock.wait(WAKE_MS, look); return; }
         const now = context.currentTime;
         if (now === was) {
           wakes++;
           waking = true;
-          wake();
-        } else if (waking) {
-          woke++;
-          waking = false;
+          // the looks in a row that found the clock standing while the context read running: at the
+          // second, the stop and start the first made has not brought it back
+          standing = context.state === "running" ? standing + 1 : 0;
+          if (standing >= 2 && !renewed && !restarting) renew();
+          else wake();
+        } else {
+          standing = 0;
+          if (waking) {
+            woke++;
+            waking = false;
+          }
         }
         was = now;
         watch = clock.wait(WAKE_MS, look);
@@ -1865,7 +1966,9 @@
         put("calls", calls);
         put("bare", bare);
         put("perr", perr);
-        if (track) put("track_end", word(read(() => trackState(track))));
+        // the track it holds now: a new one once the microphone was opened anew (renew)
+        const last = track;
+        if (last) put("track_end", word(read(() => trackState(last))));
         put("mutes", mutes);
         if (session) put("sess_end", word(read(() => session.state)));
         put("sess_int", sessInt);
@@ -1885,6 +1988,9 @@
           try { node.port.postMessage("stop"); } catch (error) {}
           try { source.disconnect(); node.disconnect(); } catch (error) {}
           stopTracks();
+          // closed before any sound came from it (the Allow's, closed as it arrives): the next press
+          // leaves the context at rest for its microphone to start (audioPrime)
+          if (!frames) audio.forMic(true);
           audio.rest();
         },
       };
@@ -2066,6 +2172,9 @@
   // a sound asked for while its context is still starting is played if the context
   // runs within this long, and dropped after it, never held for later
   const CUE_WAIT_MS = 250;
+  // the phone's sound switch is read before its on sound (wire, leadCue), and waited for this long at
+  // most
+  const CUE_READ_MS = 150;
   // a sound's start is this far ahead of the context's clock, and its context is
   // left running this long past its end before the page puts it to rest
   const CUE_LEAD = 0.01;
@@ -2179,28 +2288,40 @@
         const c = context();
         if (c) started(c);
       },
+      // answers once the sound is over, or at once where none is made or the context did not start in
+      // time (CUE_WAIT_MS): a step that follows the sound waits for it (wire, leadCue)
       play(kind) {
-        if (muted()) return;
+        if (muted()) return Promise.resolve();
         const c = context();
-        if (!c) return;
+        if (!c) return Promise.resolve();
         restAsked = false;
+        let over = () => {};
+        const done = new Promise<void>(resolve => { over = resolve; });
+        let played = false;
         const go = () => {
+          let len = 0;
+          played = true;
           try {
             unrest();
             take();
-            const len = playCue(c, kind, c.currentTime + CUE_LEAD);
+            len = playCue(c, kind, c.currentTime + CUE_LEAD);
             busyUntil = clock.now() + (CUE_LEAD + len + CUE_LINGER) * 1000;
           } catch (error) {}
           handBack();
+          clock.wait(Math.round((CUE_LEAD + len) * 1000), over);
         };
-        if (c.state === "running") { go(); return; }
+        if (c.state === "running") { go(); return done; }
         const asked = clock.now();
         starting++;
+        // a start that is not here by then is too late for the sound (below), and nothing waits for it
+        clock.wait(CUE_WAIT_MS, () => { if (!played) over(); });
         try {
           Promise.resolve(c.resume()).then(() => {
             if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
-          }).catch(() => {}).then(startOver);
-        } catch (error) { startOver(); }
+            else over();
+          }).catch(() => { over(); }).then(startOver);
+        } catch (error) { over(); startOver(); }
+        return done;
       },
       settle,
     };
@@ -2276,9 +2397,94 @@
     // soon after the page came on screen
     let shownAt: number | null = null;
     const sounds = cues(win, clock, page);
+    // The phone's on sound, made before the page's audio goes to recording (beforeMic) and the
+    // microphone is asked for. As the microphone takes the phone's audio it plays a page's sounds at call
+    // volume, or from the earpiece (WebKit bugs 236219 and 218012), so an on sound made as the microphone
+    // answers is not heard; made first, in the session the off sound plays in, it is, and the microphone
+    // is asked for once it is over (session, start; early), about a quarter of a second later. Answers
+    // when the sound is over, or at once where none is made (the page's sounds are muted). A page that
+    // reads its sound switch from the board (beforeCue) has it read first, waited for CUE_READ_MS at
+    // most, so a switch turned a moment ago already counts. Only where the browser has an audio session to
+    // switch (Safari's): the Mac's narrow window and other browsers make the sound as the microphone answers
+    const leadCue = (): Promise<void> | null => {
+      if (page.platform !== "phone") return null;
+      try { if (!win.navigator.audioSession) return null; } catch (error) { return null; }
+      if (!page.beforeCue) return sounds.play("on");
+      let read: Promise<unknown>;
+      try { read = Promise.resolve(page.beforeCue()); } catch (error) { read = Promise.resolve(); }
+      const bound = new Promise<void>(done => { clock.wait(CUE_READ_MS, done); });
+      return Promise.race([read.catch(() => {}), bound]).then(() => sounds.play("on"));
+    };
+    // the page's own sound context rests once no dictation is on: not while a hold waits for the last
+    // listening to end (it listens next, on that context), and not while a press that may become a hold
+    // is down (it started the context itself, in the press)
+    const restSounds = () => {
+      if (pendingHold || (box && box.state() === "armed") || (clip && clip.state() === "armed")) return;
+      sounds.settle();
+    };
     // an earlier page kept the time of its last microphone here, to ask for the microphone as it
     // loaded; this one asks only at a hold, so the key is taken away
     try { win.localStorage.removeItem(OLD_MIC_USED_KEY); } catch (error) {}
+    // A microphone refused without the question (session, refused): an iPhone whose question was
+    // cancelled three times in one page load refuses every hold after them, at once and without
+    // asking, until the page loads again, and then asks again (the simulator, Dec 8; on Dec 5 seven
+    // holds in a row failed so until a reload). A page that can load itself again (reload: the phone
+    // page, not the Mac's narrow view) does so then, once, keeping what is typed and the open card,
+    // so the next hold brings the question back, and says nothing first. Not twice in a row: a page
+    // that has just loaded for it (MIC_RELOAD_KEY) says the refusal's line, as one the person chose
+    // in Settings is, until a microphone of its opens or the question comes back. A reload that
+    // cannot happen says the line too
+    let reloadedForMic = false;
+    try {
+      if (win.sessionStorage.getItem(MIC_RELOAD_KEY)) {
+        reloadedForMic = true;
+        win.sessionStorage.removeItem(MIC_RELOAD_KEY);
+      }
+    } catch (error) {}
+    const unasked = (to: DictationTarget) => {
+      if (!page.reload || reloadedForMic) return false;
+      try { win.sessionStorage.setItem(MIC_RELOAD_KEY, "1"); } catch (error) { return false; }
+      reloadedForMic = true;
+      // nothing held: the box, the paperclip and Space let go of, and the box's quiet over
+      const free = () => !((box && box.state() !== "idle") || (clip && clip.state() !== "idle") || space.state() !== "idle" || quiet);
+      const letGo = (then: () => void) => {
+        if (!free()) {
+          clock.wait(RELOAD_LOOK_MS, () => letGo(then));
+          return;
+        }
+        then();
+      };
+      const failed = () => {
+        reloadedForMic = false;
+        try { win.sessionStorage.removeItem(MIC_RELOAD_KEY); } catch (error) {}
+        page.note(to, line("blocked", page.platform)!);
+      };
+      const load = () => {
+        // The page's load asks the board for the page first, and on a phone away from the Mac that takes
+        // a while, in which a hold can start. The page's reload looks again (still) at the moment it
+        // reloads, and says no while something is held; the page has the fetched page by then, so the
+        // load waits for the hold to be let go and reloads itself at once (win.location.reload), once
+        let held = false;
+        const still = () => {
+          if (free()) return true;
+          held = true;
+          return false;
+        };
+        let going: Promise<boolean>;
+        try { going = Promise.resolve(page.reload!(still)); } catch (error) { going = Promise.resolve(false); }
+        going.then(done => done, () => false).then(done => {
+          if (!done) { failed(); return; }
+          if (held) letGo(() => { try { win.location.reload(); } catch (error) { failed(); } });
+        });
+      };
+      // once the hold has closed and its report has gone, and the finger or key that held it has been
+      // let go of, with the reply box's quiet after it (TAIL_MS). The refusal comes as the hold starts,
+      // with the finger still on the box, and a page loaded under that finger never got its next press:
+      // the iPhone took it for its own long press, picking words and bringing the keyboard up (the
+      // simulator, Dec 8: 20 of 20 next holds started nothing)
+      clock.wait(0, () => letGo(load));
+      return true;
+    };
     // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is
     // idle for making a listening's encoder while none is open and the microphone's audio is at
     // rest, so neither a listening nor a press that may become one has it going
@@ -2314,7 +2520,7 @@
     const begin = (to: DictationTarget, way: string) => {
       if (talk.state() === "idle") { step("held", way); talk.start(to); return; }
       const p: DictationWaiting = { to, way, at: clock.now(), opening: null, mic: null, kept: [], take: null,
-        shown: false, over: "", failed: null, closed: false, handed: false };
+        shown: false, cued: false, over: "", failed: null, closed: false, handed: false };
       pendingHold = p;
       step("held", way, 0, "wait");
       // only once the last listening's own microphone is closed: one still open (another way's hold
@@ -2329,10 +2535,21 @@
     // hears is kept, the record button shows in place of the last listening's ring, and the on
     // sound plays, as for any hold. Put away meanwhile: closed as it comes, with the line a hold let
     // go of before the microphone was on says. Handed to its listening meanwhile: that listening
-    // takes it as it takes any microphone (handOver)
+    // takes it as it takes any microphone (handOver). On a phone with an audio session the on sound is
+    // made first, before the page's audio goes to recording, and the microphone is asked for once it is
+    // over (leadCue), so the sound is not made again as the microphone answers (cued)
     const early = (p: DictationWaiting) => {
-      if (page.beforeMic) page.beforeMic();
-      try { p.opening = openHeard(); } catch (error) { p.opening = Promise.reject(error); }
+      const led = leadCue();
+      p.cued = !!led;
+      const ask = (): Promise<DictationMic> => {
+        // handed to a listening that closed while the sound played (the board refused it, say): nothing
+        // takes this microphone, so the page's audio is not switched to recording and none is asked for,
+        // as nothing would switch it back
+        if (led && p.handed && talk.state() === "idle") return Promise.resolve({ frames() {}, close() {} });
+        if (page.beforeMic) page.beforeMic();
+        return openHeard();
+      };
+      try { p.opening = led ? led.then(ask, ask) : ask(); } catch (error) { p.opening = Promise.reject(error); }
       p.opening.then(mic => {
         if (p.handed) return;
         if (pendingHold !== p) {
@@ -2353,7 +2570,7 @@
         if (el && el === comeButton) unCome();
         record(p.to, true);
         p.shown = true;
-        sounds.play("on");
+        if (!p.cued) sounds.play("on");
       }, error => {
         if (p.handed) return;
         if (pendingHold !== p) {
@@ -2420,7 +2637,7 @@
         // nothing starts after all (put away meanwhile, or speech turned off): the page is told now
         // that nothing listens, as listens held it back
         if (was && !on) forget(was);
-        if (talk.state() === "idle") { caretHome(); if (page.listens) page.listens(false); }
+        if (talk.state() === "idle") { restSounds(); caretHome(); if (page.listens) page.listens(false); }
         return;
       }
       pendingHold = null;
@@ -2438,7 +2655,7 @@
     const handOver = async (p: DictationWaiting): Promise<DictationMic> => {
       const mic = await p.opening!;
       const handed: DictationMic = {
-        ask: mic.ask, early: p.shown,
+        ask: mic.ask, early: p.shown, cued: p.cued,
         frames(fn) {
           if (!p.mic) { mic.frames(fn); return; }
           p.take = fn;
@@ -2484,8 +2701,12 @@
         // a refusal says the same two things, for the hold's report (refused)
         const permission = await answered();
         try { if (error && typeof error === "object") Object.assign(error, { ask: permission, doc: stood }); } catch (failed) {}
+        // the question came back (a refusal that took ASK_MS or more): a load for the next refusal
+        // without it may come again (unasked)
+        if (clock.now() - asked >= ASK_MS) reloadedForMic = false;
         throw error;
       }
+      reloadedForMic = false;
       const permission = await answered();
       heard.ask = permission;
       heard.doc = stood;
@@ -2519,15 +2740,19 @@
       // the page's step before the microphone, taken already for a waiting hold's own (early)
       beforeMic: () => { if (page.beforeMic && !handing) page.beforeMic(); },
       afterMic: () => { if (page.afterMic) page.afterMic(); },
+      unasked,
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
       // the microphone's two sounds; the page's own context rests once a listening is over
       cue: kind => sounds.play(kind),
+      // the on sound made ahead of the microphone, where a phone's audio session would mute it (leadCue):
+      // not for a waiting hold's microphone, which made it at its press (early)
+      lead: () => (handing ? null : leadCue()),
       // the record button's ring, while a piece is stuck and while the last words come
       loading: (to, look) => loading(to, look),
       listens: now => {
         if (!now) {
-          sounds.settle();
+          restSounds();
           // a hold that waited for it starts now, once the listening that closed is wholly done, and the
           // page is not told in between that nothing listens (its caret stays away, a reload of the page
           // waits): resume tells it if nothing starts after all

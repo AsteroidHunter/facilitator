@@ -169,9 +169,10 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. a working card shows no | / - \ frame, since its clock
    ("0:00" from the moment it turns green) takes the place of the frame's
-   ::before (.timed, below). the restart cover's spinner, the update panel's and
-   Home's refresh marker still turn that frame, drawn in the title's ink in the
-   board's mono at the box's size, --cardspin-s.
+   ::before (.timed, below). the restart cover's spinner and the update panel's
+   still turn that frame, drawn in the title's ink in the board's mono at the
+   box's size, --cardspin-s. Home's refresh marker turns the same shared frames
+   in the "Last updated" line's own font, size and colour.
    in doing, where the sun is off, the clock of a green card takes the sun's
    place on both pages: it stands in the sun's own cell of the bar's grid,
    centred, so it shares the centre of the sun's mark by construction, and the
@@ -303,14 +304,15 @@
    conversation, which takes the work up by itself. the card stays green and its work clock
    stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
    white with fine diagonal stripes in the working green, its title and its stopped clock in a
-   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   softer ink, and the clock's own time beside the double arrow in the working green, with no edge,
    frame, ring or shade the other tickets lack, and nothing down its left side. the open card
    has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
    over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
    digits alone show the pause and nothing in the bar moves or changes width. every value of the
    look is here and nowhere else, so the look can be swapped in one place.
-   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
-   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   the ticket's mark is the "relay chevrons" mock's double arrow (two round-capped chevrons, stroke 2.6, in
+   a 12.404 by 11.808 box, the back one at .38 opacity and the front one solid) drawn as a mask in the
+   working green, so the back chevron shows the working green lighter. it is as tall as the digits are drawn: a round digit
    (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
    its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
    (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
@@ -337,8 +339,8 @@
   --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
   --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
   --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
-  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
-  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0.095 0.095 12.404 11.808' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.4 1.4 L6 6 L1.4 10.6' stroke-opacity='.38'/%3E%3Cpath d='M6.6 1.4 L11.2 6 L6.6 10.6'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 12.404 / 11.808); --pause-gap:.32em; --pause-lsb:.06em;
 }
 .trow.working.paused, .trow.working.waking{
   background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
@@ -1004,26 +1006,43 @@
 }
 /* a message the reader sent with words speech to text put in the box still in
    it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
-   small microphone the same way, at the robot's size, room, drop and ink. it
-   stands right before the first word the reader dictated, on the mark
-   card-logic.js puts there (answeredDraw). a message that kept no such place
-   wears it after the quotes and code blocks it opens with (answeredGuess), or
-   else where answeredVia puts it, before the first of the written words, and
-   never before a picture, a player or a document the message starts with,
-   whose line holds the file alone as in any other message; a message with no
-   written words carries none. it is the record button's microphone (index.html,
-   m.html), Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md), one solid
-   shape in the robot's ink, still and with no red, drawn from its own bounds
-   (its 160 by 232 of the 256 it is drawn in) as tall as the line microphone it
-   took over from stood in the box, 20.6 of 24, and centred as that one was. a
-   message spoken on a voice call (via=voice) carries neither, and an agent's
-   wears the robot */
+   small microphone. it stands right before the first word the reader dictated,
+   on the mark card-logic.js puts there (answeredDraw). a message that kept no
+   such place wears it after the quotes and code blocks it opens with
+   (answeredGuess), or else where answeredVia puts it, before the first of the
+   written words, and never before a picture, a player or a document the message
+   starts with, whose line holds the file alone as in any other message; a
+   message with no written words carries none. it is the record button's
+   microphone (index.html, m.html), Phosphor's microphone-fill (MIT,
+   THIRD-PARTY-NOTICES.md), one solid shape in the robot's ink, still and with
+   no red, drawn from its own bounds (its 160 by 232 of the 256 it is drawn in)
+   and cut to them, so the box is the shape and nothing more: as tall as the line
+   microphone it took over from stood in the box, 20.6 of 24, which is 10.3 of the
+   large card's 15px type, written in the words' own type so the phone and the
+   small card carry it at their size. it is one space of the words' own type from
+   the word after it (the space ::after puts in, a no-break one) and from the
+   word before it (the space the reader's words already have there). the mark
+   holds white-space: nowrap, because the no-break space alone does not keep it
+   with its word: a browser still breaks a line between the mark's box and that
+   space, which leaves the mark alone at the end of a line and starts the next
+   one a space in. with nowrap the only place to break is before the mark, so it
+   goes down with its word, and a first word too long for the line stays beside
+   it and breaks at the line's edge. it stands with its bottom on the words'
+   baseline, the line the letters stand on. --mic-h is its height and --mic-rise
+   how far its bottom stands over the baseline; the other places to try are one
+   line each: centred on the lowercase letters, --mic-rise: calc((1ex - var(--mic-h)) / 2),
+   or as tall as the capitals and standing on the baseline, --mic-h: 1cap. a message
+   spoken on a voice call (via=voice) carries neither, and an agent's wears the
+   robot */
 .answmsg.dictated .answvia::before{
-  content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
-  margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 59.2% 85.83%;
+  --mic-h: calc(10.3em / 15); --mic-rise: 0px;
+  content:""; display:inline-block; width:calc(var(--mic-h) * 160 / 232); height:var(--mic-h);
+  vertical-align:var(--mic-rise);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
   pointer-events:none;
 }
+.answvia{white-space:nowrap}
+.answvia::after{content:"\00a0"}
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
    height, taller than the panel's air, with the arrow centred in it so it has
    the same clear room over it as under it. it stands at the foot both ways, cut

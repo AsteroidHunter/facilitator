@@ -422,12 +422,13 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
   for (const [what, source, pattern] of words) assert.ok(pattern.test(source), `${what} does not take the text size`);
   // nothing else does: --ts stands only in a font size or a font shorthand's size, in
   // the title's size each page names for the headings in a card's words to be sized off
-  // (card-tokens.css), and in the one rule that gives it its value
+  // (card-tokens.css), in the one rule that gives it its value, and in the drop that stands
+  // the plain field's smaller grey line on the typed words' baseline (a transform)
   for (const [name, source] of [["index.html", MAC], ["m.html", PHONE], ["card-tokens.css", TOKENS]] as const) {
     for (const line of source.split("\n").filter(text => text.includes("var(--ts)"))) {
       const asked = [...line.matchAll(/([a-z-]+):[^;{}]*var\(--ts\)/g)].map(m => m[1]);
       for (const property of asked)
-        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--reply-size", "--ab-fs", "--ts"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
+        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--reply-size", "--ab-fs", "--ts", "transform"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
     }
   }
 });

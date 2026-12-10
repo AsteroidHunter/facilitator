@@ -34,7 +34,7 @@ type PipedServerChild = import("node:child_process").ChildProcessByStdio<null, i
 type AttachmentsPage = PageErrorWatchedPage & { fixtureErrors: string[] };
 
 // what composer-caret-and-height.test.cts's formatted measure reads at one stage scale:
-// the glyph's row from the editor, the block's and its lift's boxes, the font size
+// the glyph's row from the editor, the block's and its lift's boxes, the font size and the height of its capitals
 interface ComposerCaretScaleRead {
   caretOn: boolean;
   glyphH: number;
@@ -46,9 +46,10 @@ interface ComposerCaretScaleRead {
   liftH: number;
   liftTop: number;
   fontPx: number;
+  capPx: number;
 }
 // what composer-caret-and-height.test.cts's plain measure reads at one stage scale: the
-// block's box against the field's, and the font size
+// block's box against the field's, and the font size and the height of its capitals
 interface ComposerCaretPlainScaleRead {
   caretOn: boolean;
   blockH: number;
@@ -57,6 +58,7 @@ interface ComposerCaretPlainScaleRead {
   fieldTop: number;
   fieldBottom: number;
   fontPx: number;
+  capPx: number;
 }
 
 // a tab a browser test watches for its page's uncaught errors and reads each one's

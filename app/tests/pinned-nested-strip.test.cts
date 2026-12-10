@@ -131,7 +131,7 @@ test("a pinned card goes to the strip followed by its two question cards, marked
   const strip = pinnedStrip(s);
   assert.deepEqual(ids(strip.cards), ["p", "q1", "q2"], "the card, then its question cards");
   assert.deepEqual([...strip.shape.keys()], ["q1", "q2"], "the question cards are the nested ones");
-  assert.deepEqual({ ...strip.shape.get("q1") }, { last: false, short: false }, "the one waiting on the reader is a full ticket, with a card under it");
+  assert.deepEqual({ ...strip.shape.get("q1") }, { last: false, short: true }, "the one waiting on the reader is a short row too, like its pinned card, with a card under it");
   assert.deepEqual({ ...strip.shape.get("q2") }, { last: true, short: true }, "the one the reader answered is a short row, the last under the card");
   assert.equal(strip.shape.get("p"), undefined, "the pinned card itself is not stepped in");
 });
@@ -198,7 +198,7 @@ test("a question card pinned itself is a row of the strip of its own, in its pla
   const strip = pinnedStrip(s);
   assert.deepEqual(ids(strip.cards), ["p", "q2", "q1"], "p with the question card nobody pinned, then the pinned one in its place");
   assert.deepEqual([...strip.shape.keys()], ["q2"], "only the one under the card is stepped in");
-  assert.deepEqual({ ...strip.shape.get("q2") }, { last: true, short: false });
+  assert.deepEqual({ ...strip.shape.get("q2") }, { last: true, short: true });
   assert.deepEqual(ids(unpinnedPool(viewPoolFor(s, "todo"))), []);
 });
 
@@ -330,7 +330,7 @@ for (const [where, make] of Object.entries(SURFACES)) {
     assert.ok(p.classList.contains("short") && p.classList.contains("pinned"), "the pinned card is a short, pinned row, as it was");
     assert.equal(k1.dataset.id, "q1", "the wrapper carries the card's id, which the glide reads");
     const full = k1.children[0], short = k2.children[0];
-    assert.ok(!full.classList.contains("short") && !full.classList.contains("pinned"), "the question waiting on the reader is a full ticket, not a pinned row");
+    assert.ok(full.classList.contains("short") && !full.classList.contains("pinned"), "the question waiting on the reader is a short row like its pinned card, not a pinned row");
     assert.equal(part(full, "teng"), null, "and names no agent: no ticket does");
     assert.ok(short.classList.contains("short") && !short.classList.contains("pinned"), "the answered one is a short row, not a pinned one");
     assert.equal(part(short, "teng"), null);
@@ -370,6 +370,40 @@ for (const [where, make] of Object.entries(SURFACES)) {
     draw([work("p", { pinnedTs: 100 }), answered("q1", "p")]);
     assert.deepEqual(shown(strip), ["p", "qkid qlast[q1>q1]"], "q1 is the last under the card now");
     assert.deepEqual(rowIds(strip), ["p", "q1"]);
+  });
+}
+
+test("every question card under a pinned card is a short row in the strip, whatever its state, and is the Doing rule again once it is unpinned", () => {
+  // yellow (waiting on the reader), grey (answered, not taken up) and green (worked on) under one pinned card
+  const kids = (pin: Partial<BoardBox>) => [work("p", pin), asks("y", "p"), answered("g", "p"), asks("w", "p", { ball: "me", state: "working", bg: true })];
+  const strip = pinnedStrip(read2(kids({ pinnedTs: 100 })));
+  assert.deepEqual(ids(strip.cards).slice(0, 1), ["p"]);
+  assert.deepEqual(new Set(ids(strip.cards).slice(1)), new Set(["y", "g", "w"]), "all three go to the strip with the card");
+  assert.deepEqual([...strip.shape.keys()].sort(), ["g", "w", "y"]);
+  for (const id of ["y", "g", "w"]) assert.equal(strip.shape.get(id)?.short, true, id + " is a short row in the strip, as the pinned card is");
+  assert.equal(strip.shape.get("p"), undefined, "the pinned card itself is not stepped in");
+  assert.equal([...strip.shape.values()].filter(row => row.last).length, 1, "and exactly one is the last under the card");
+  // unpinned, Doing's own rule: only the grey one is short, the yellow and the green stay full tickets
+  const doing = questionRows(viewPoolFor(read2(kids({})), "todo"));
+  assert.deepEqual([...doing].map(([id, row]: [string, { short: boolean }]) => [id, row.short]).sort(), [["g", true], ["w", false], ["y", false]]);
+});
+
+for (const [where, make] of Object.entries(SURFACES)) {
+  test(`${where}: a question card under a pinned card is drawn short in the strip whatever its state, and full again in Doing once the card is unpinned`, () => {
+    const { strip, section, draw } = make();
+    const group = (pin: Partial<BoardBox>): Pool => [work("p", pin), asks("y", "p"), answered("g", "p"), asks("w", "p", { ball: "me", state: "working", bg: true })];
+    draw(group({ pinnedTs: 100 }));
+    const rows = strip.children.filter(c => c.classList.contains("qkid")).map(c => c.children[0]);
+    assert.equal(rows.length, 3, "three question cards under the pinned card");
+    for (const row of rows) {
+      assert.ok(row.classList.contains("short"), row.dataset.id + " is a short row");
+      assert.ok(!row.classList.contains("pinned"), row.dataset.id + " wears no pin: a question card never does");
+    }
+    assert.ok(strip.children[0].classList.contains("short") && strip.children[0].classList.contains("pinned"), "the pinned card is a short, pinned row, as it was");
+    draw(group({}));
+    const back = section.children.filter(c => c.classList.contains("qkid")).map(c => c.children[0]);
+    const byId = Object.fromEntries(back.map(r => [r.dataset.id, r.classList.contains("short")]));
+    assert.deepEqual(byId, { y: false, g: true, w: false }, "unpinned, Doing's rule: only the answered grey one is short");
   });
 }
 

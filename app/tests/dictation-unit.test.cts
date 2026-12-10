@@ -298,7 +298,7 @@ function oneSession(over: any = {}) {
 // and the board
 function fakePage(over: any = {}) {
   const clock = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
-  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [] };
+  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [], locationReloads: [] };
   // the sounds every context of the page is asked for
   const heard = soundRecorder();
   audio.heard = heard;
@@ -413,10 +413,18 @@ function fakePage(over: any = {}) {
     setTimeout: (fn: () => void, ms: number) => clock.wait(ms, fn),
     clearTimeout: (id: number) => clock.cancel(id),
     fetch: board.fetch,
+    // the page's own load of itself (location.reload), each call written down with the page's clock
+    location: { reload: () => { audio.locationReloads.push(clock.now()); } },
     AudioContext: Context, AudioWorkletNode: Node, ComposeFormat: compose,
     // over.opus: the browser's Opus encoder (fakeOpus)
     ...(over.opus ? { AudioEncoder: over.opus.AudioEncoder, AudioData: over.opus.AudioData } : {}),
     ...(over.storage ? { localStorage: storage } : {}),
+    // over.sessionStore: the tab's session storage, a Map a test reads and writes, kept past a reload
+    ...(over.sessionStore ? { sessionStorage: {
+      getItem: (name: string) => (over.sessionStore.has(name) ? over.sessionStore.get(name) : null),
+      setItem: (name: string, value: string) => { over.sessionStore.set(name, String(value)); },
+      removeItem: (name: string) => { over.sessionStore.delete(name); },
+    } } : {}),
     navigator: {
       // over.permissions: the browser's permissions (null: a browser that has none)
       permissions: "permissions" in over ? over.permissions : { query: async () => ({ state: over.permission || "granted" }) },
@@ -6424,7 +6432,9 @@ test("a phone with no reply chime plays them on a context of its own, started in
   assert.equal(page.win.navigator.audioSession.type, "auto", "a press leaves the phone's audio as it was");
   page.clock.advance(D.HOLD_MS);
   await settle();
-  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"]);
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"], "the on sound is made as the hold begins");
+  page.clock.advance(PHONE_LEAD_MS);
+  await settle();
   assert.ok(page.audio.heard.tones.every((t: any) => t.context === own), "on the sounds' own context, not the microphone's");
   assert.equal(own.state, "running", "kept running while it listens");
   // a listening is on record: the audio is not set to playback while it listens
@@ -6817,9 +6827,19 @@ test("a listening takes the phone's audio to record, its off sound plays through
     page.doc.fire("pointerdown", { ...touch(), target: page.field });
     page.clock.advance(D.HOLD_MS);
     await settle();
-    assert.deepEqual(atMic, ["play-and-record"], "the microphone opens on record");
     assert.deepEqual(page.audio.heard.sounds.map(cueKind), muted ? [] : ["on"]);
-    assert.deepEqual(session.sets, ["play-and-record"], "the on sound plays in the recording's session");
+    if (!muted) {
+      // the on sound is made first, in the session the off sound plays in, and the microphone is not
+      // asked for until it is over
+      assert.deepEqual(session.sets, ["playback"], "the on sound plays before the audio goes to recording");
+      assert.deepEqual(atMic, [], "the microphone is not asked for while it plays");
+      page.clock.advance(PHONE_LEAD_MS);
+      await settle();
+    }
+    assert.deepEqual(atMic, ["play-and-record"], "the microphone opens on record");
+    assert.deepEqual(page.audio.heard.sounds.map(cueKind), muted ? [] : ["on"], "and the on sound is not made again as it answers");
+    assert.deepEqual(session.sets, muted ? ["play-and-record"] : ["playback", "play-and-record"],
+      "the audio goes to recording once the on sound is over");
     page.doc.fire("pointerup", touch());
     await settle();
     if (!muted) {
@@ -6829,14 +6849,14 @@ test("a listening takes the phone's audio to record, its off sound plays through
     page.clock.advance(D.END_MS * 2);
     await settle();
     assert.equal(session.type, "ambient", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
-    assert.deepEqual(session.sets, muted ? ["play-and-record", "ambient"] : ["play-and-record", "ambient", "playback", "ambient"]);
+    assert.deepEqual(session.sets, muted ? ["play-and-record", "ambient"] : ["playback", "play-and-record", "ambient", "playback", "ambient"]);
     // and a tap afterwards takes nothing
     page.doc.fire("pointerdown", { ...touch(), target: page.field });
     page.clock.advance(100);
     page.doc.fire("pointerup", touch());
     await settle();
     assert.equal(session.type, "ambient");
-    assert.equal(session.sets.length, muted ? 2 : 4);
+    assert.equal(session.sets.length, muted ? 2 : 5);
   }
 });
 
@@ -6853,7 +6873,7 @@ test("after a dictation the phone's audio is ambient, a later tap sets nothing e
   assert.equal(session.sets.length, 0, "a tap alone sets no type");
   // a dictation: exclusive while it runs
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.type, "play-and-record", "dictating still stops other apps' music");
   page.doc.fire("pointerup", touch());
@@ -6872,7 +6892,7 @@ test("after a dictation the phone's audio is ambient, a later tap sets nothing e
   assert.equal(session.sets.length, before);
   // and a second dictation takes record again
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.type, "play-and-record");
 });
@@ -6973,7 +6993,7 @@ test("a dictation hold during playback keeps its own session, and the right type
   r.play(song);
   assert.equal(session.type, "playback");
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.type, "play-and-record", "the hold takes the session for the recording, as ever");
   // what plays meanwhile never changes it: the hold has the session
@@ -6993,7 +7013,7 @@ test("a dictation hold during playback keeps its own session, and the right type
   assert.equal(session.type, "ambient", "and ambient once it is not");
   // a hold with nothing playing ends on ambient, as it did
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.type, "play-and-record");
   page.doc.fire("pointerup", touch());
@@ -7015,7 +7035,7 @@ test("a clip that ends during a hold is not left holding the phone's audio on pl
   const song = r.clip();
   r.play(song);
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   r.end(song);
   assert.equal(session.type, "play-and-record");
@@ -7054,14 +7074,14 @@ test("a sound's hand back leaves a listening that started meanwhile on record", 
   page.win.navigator.audioSession = session;
   page.wiring.setOn(true);
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   page.doc.fire("pointerup", touch());
   await settle();
   assert.equal(session.type, "playback", "off plays");
   // a new hold while off is still sounding
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
-  page.clock.advance(D.HOLD_MS);
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.type, "play-and-record");
   page.clock.advance(2000);
@@ -7072,6 +7092,303 @@ test("a sound's hand back leaves a listening that started meanwhile on record", 
   page.clock.advance(D.END_MS * 2);
   await settle();
   assert.equal(session.type, "ambient");
+});
+
+// ---- the phone's start sound goes before the audio is switched to recording (irn-09-80) --------
+// On an iPhone the recording session plays a page's sounds at call volume or from the earpiece, so the
+// on sound that was made as the microphone answered was not heard, while the off sound, made once the
+// audio is back on playback, was. The on sound is now made as the hold begins, in the session the off
+// sound plays in, and the microphone is asked for once it is over (about 0.25 s later). Only where the
+// browser has an audio session to switch: the Mac and a phone browser with none make it as the
+// microphone answers, as they did.
+
+// a phone page whose audio session writes down each type set on it with how many tones had been made by
+// then, and whose microphone writes down the type it was asked for under. over.hooks: more page steps
+function phoneSoundPage(over: any = {}) {
+  const log: string[] = [];
+  let type = "ambient";
+  let page: any = null;
+  const stand: any = { get type() { return type; }, set type(value: string) { type = value; log.push(value + " after " + page.audio.heard.tones.length + " tones"); } };
+  const steps = phoneMicSteps(stand);
+  page = fakePage({ platform: "phone", ...over, hooks: { ...steps, ...(over.hooks || {}) }, getUserMedia: async () => {
+    log.push("microphone asked under " + type);
+    page.audio.opened++;
+    return { getTracks: () => [{ stop() {} }] };
+  } });
+  page.win.navigator.audioSession = stand;
+  page.wiring.setOn(true);
+  return { page, log, stand };
+}
+
+test("on the phone the on sound is made as the hold begins, before the audio goes to recording, and the microphone is asked for once it is over", async () => {
+  const { page, log, stand } = phoneSoundPage();
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"], "heard as the hold begins");
+  assert.deepEqual(log, ["playback after 0 tones"], "in the session the off sound plays in, the audio not yet on record");
+  assert.equal(page.audio.opened, 0, "the microphone is not asked for while the sound plays");
+  page.clock.advance(200);
+  await settle();
+  assert.equal(page.audio.opened, 0, "the sound is 0.25 s long: still playing");
+  page.clock.advance(100);
+  await settle();
+  assert.deepEqual(log, ["playback after 0 tones", "play-and-record after 3 tones", "microphone asked under play-and-record"],
+    "the audio goes to recording once the whole sound has been made, and the microphone is asked for on record");
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"], "and the on sound is not made again as the microphone answers");
+  assert.equal(stand.type, "play-and-record");
+  // let go: the off sound, as it was
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"]);
+});
+
+test("a muted phone asks for the microphone at once, and where there is no audio session or no phone nothing waits for the sound", async () => {
+  // the page's sounds muted: no sound, nothing to wait for
+  const muted = phoneSoundPage({ muted: true });
+  muted.page.doc.fire("pointerdown", { ...touch(), target: muted.page.field });
+  muted.page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(muted.page.audio.heard.sounds, []);
+  assert.equal(muted.page.audio.opened, 1, "no sound, so no quarter second");
+  assert.deepEqual(muted.log, ["play-and-record after 0 tones", "microphone asked under play-and-record"]);
+  // a phone browser with no audio session (Chrome on Android, the Mac's narrow window): as the microphone answers
+  const none = fakePage({ platform: "phone" });
+  none.wiring.setOn(true);
+  none.doc.fire("pointerdown", { ...touch(), target: none.field });
+  none.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(none.audio.opened, 1, "the microphone is asked for at once");
+  assert.deepEqual(none.audio.heard.sounds.map(cueKind), ["on"], "and the sound is made as it answers, once");
+  // the Mac, with a space held: the same
+  const mac = await listeningPage();
+  assert.equal(mac.audio.opened, 1);
+  assert.deepEqual(mac.audio.heard.sounds.map(cueKind), ["on"]);
+});
+
+test("the phone's sound switch is read before the on sound, a moment at most, so a switch turned a moment ago counts", async () => {
+  // read, and the switch found muted: no sound, and the microphone is asked for at once
+  for (const found of [true, false]) {
+    const read = deferred();
+    let seen: any = null;
+    const { page } = phoneSoundPage({ hooks: { beforeCue: () => read.promise.then(() => { seen.mute.on = found; }) } });
+    seen = page;
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.deepEqual(page.audio.heard.sounds, [], "nothing is made before the switch has been read");
+    read.resolve(undefined);
+    await settle();
+    assert.deepEqual(page.audio.heard.sounds.map(cueKind), found ? [] : ["on"], "found muted: " + found);
+    page.clock.advance(PHONE_LEAD_MS);
+    await settle();
+    assert.equal(page.audio.opened, 1);
+  }
+  // a read that does not answer is waited for 150 ms, then the sound is made, and the microphone after it
+  const never = phoneSoundPage({ hooks: { beforeCue: () => new Promise(() => {}) } });
+  never.page.doc.fire("pointerdown", { ...touch(), target: never.page.field });
+  never.page.clock.advance(D.HOLD_MS + 140);
+  await settle();
+  assert.deepEqual(never.page.audio.heard.sounds, []);
+  never.page.clock.advance(20);
+  await settle();
+  assert.deepEqual(never.page.audio.heard.sounds.map(cueKind), ["on"]);
+  assert.equal(never.page.audio.opened, 0);
+  never.page.clock.advance(PHONE_LEAD_MS);
+  await settle();
+  assert.equal(never.page.audio.opened, 1);
+  // and one that throws or is refused is let go
+  for (const beforeCue of [() => { throw new Error("no"); }, () => Promise.reject(new Error("no"))]) {
+    const bad = phoneSoundPage({ hooks: { beforeCue } });
+    bad.page.doc.fire("pointerdown", { ...touch(), target: bad.page.field });
+    bad.page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.deepEqual(bad.page.audio.heard.sounds.map(cueKind), ["on"]);
+    bad.page.clock.advance(PHONE_LEAD_MS);
+    await settle();
+    assert.equal(bad.page.audio.opened, 1);
+  }
+  // the phone page hands the sounds the read: its sound switch
+  const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.ok(html.includes("beforeCue: () => soundRead(),"), "the phone page reads its sound switch before the on sound");
+});
+
+test("a sound context that does not start holds the microphone back no longer than a start is waited for", async () => {
+  const { page } = phoneSoundPage({ neverStarts: true });
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(page.audio.opened, 0);
+  page.clock.advance(240);
+  await settle();
+  assert.equal(page.audio.opened, 0, "the start is waited for 250 ms");
+  page.clock.advance(20);
+  await settle();
+  assert.equal(page.audio.opened, 1, "then the microphone is asked for, with no sound: one that came too late is dropped, not held");
+  assert.deepEqual(page.audio.heard.sounds, []);
+});
+
+test("a press the board refused while the on sound played switches nothing to recording and asks for no microphone", async () => {
+  const { page, log, stand } = phoneSoundPage({ reply: (url: string) => (url.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.clock.advance(PHONE_LEAD_MS);
+  await settle();
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS);
+  await settle();
+  assert.equal(page.audio.opened, 0, "no microphone");
+  assert.ok(!log.some(l => l.startsWith("play-and-record")), "the audio was never switched to recording, so nothing is left on record: " + log.join("; "));
+  assert.equal(stand.type, "ambient", "the phone's audio is back where it was");
+});
+
+test("the hold's report counts the microphone's time from when it was asked for, not from the sound before it", async () => {
+  const page = await openHold({ platform: "phone", session: sessionStandIn("ambient") });
+  await letGo(page);
+  const r = reportOf(page);
+  assert.ok(r.mic >= 0 && r.mic < 100, "the microphone took " + r.mic + " ms, the on sound's 250 ms not among them");
+  assert.ok(r.held >= 250, "and the hold's own time still counts from its start, the sound's 250 ms in it");
+});
+
+// a phone whose last dictation's last words are still coming (the ring), and a finger pressed on the reply box
+// meanwhile: the new hold waits for the old one, with its own microphone open (early). wake: how long the
+// phone's own sound context takes to start again once asked, where a test slows it
+async function spinnerPhone(over: any = {}) {
+  const end = deferred();
+  let ends = 0, starts = 0;
+  const made = phoneSoundPage({ ...over, reply: (url: string) => {
+    if (url.startsWith("/speech/start")) { starts++; return over.start ? over.start(starts) : undefined; }
+    if (!url.startsWith("/speech/end")) return undefined;
+    ends++;
+    return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Then this.", n: 1 }], done: true } };
+  } });
+  const { page } = made;
+  const press = () => page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  const lift = () => page.doc.fire("pointerup", touch());
+  press();
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
+  await settle();
+  page.frame();
+  lift();
+  await settle();
+  page.clock.advance(1000);
+  const land = async () => {
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First this.", n: 1 }], done: true } });
+    await settle();
+    page.clock.advance(0);
+    await settle();
+  };
+  return { ...made, press, lift, land, own: page.audio.contexts[1] };
+}
+
+test("a hold pressed during the spinner makes its on sound at its press, ahead of its microphone, and the listening it becomes does not make it again", async () => {
+  const { page, log, press, lift, land } = await spinnerPhone();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "the first dictation's two");
+  const opened = page.audio.opened;
+  press();
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on"], "the waiting hold's on sound is made as it begins");
+  assert.equal(page.audio.opened, opened, "its microphone is not asked for while the sound plays");
+  const before = log.length;
+  page.clock.advance(PHONE_LEAD_MS);
+  await settle();
+  assert.equal(page.audio.opened, opened + 1, "asked for once it is over");
+  assert.deepEqual(log.slice(before), ["play-and-record after 9 tones", "microphone asked under play-and-record"],
+    "the audio goes to recording after the whole on sound (the third sound's tones are the ninth)");
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on"], "and the microphone's answer makes none");
+  page.frame();
+  // the first dictation's last words land, the finger still down: the hold listens, and makes no sound
+  await land();
+  page.clock.advance(1000);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on"], "taking over makes no sound");
+  lift();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on", "off"], "and letting go makes the end sound");
+});
+
+test("a hold pressed during the spinner and held as those words land keeps the phone's sound context awake, so its end sound plays even if the context is slow to start", async () => {
+  const { page, press, lift, land, own } = await spinnerPhone();
+  press();
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(2000);
+  await settle();
+  const suspends = own.suspends;
+  await land();
+  page.clock.advance(1000);
+  await settle();
+  assert.equal(own.state, "running", "the first dictation's end did not put the context to rest under the hold that waited for it");
+  assert.equal(own.suspends, suspends, "nothing suspended it");
+  // the phone is slow to start a context that is at rest: 600 ms, past the 250 ms a sound waits for one
+  const slow = slowStart(own);
+  page.frame();
+  lift();
+  await settle();
+  page.clock.advance(600);
+  await settle();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on", "off"], "the end sound plays");
+  // and once no dictation is on the context is put to rest
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "at rest at the end of the last one");
+});
+
+test("a finger down on the reply box as the last words land keeps the context awake for the hold it may become, and a tap puts it to rest", async () => {
+  const { page, press, lift, land, own } = await spinnerPhone();
+  press();
+  page.clock.advance(150);
+  await settle();
+  const suspends = own.suspends;
+  await land();
+  assert.equal(own.state, "running", "a press that may become a hold started it, and it stays");
+  assert.equal(own.suspends, suspends);
+  // let go before it is a hold: a tap, and nothing is on any more
+  lift();
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "a tap leaves nothing running");
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "and makes no sound");
+});
+
+test("a waiting hold put away before the last listening ends leaves the context to rest, and so does one that never listened", async () => {
+  // the finger lifts before the last words land and nothing was said: put away, so the first dictation's end rests the context
+  const { page, press, lift, land, own } = await spinnerPhone();
+  press();
+  page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
+  await settle();
+  lift();
+  await settle();
+  await land();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "nothing is on any more");
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on", "off"], "the put away hold said so with its own end sound");
+});
+
+test("a waiting hold handed to a listening the board refused while its sound played asks for no microphone and switches nothing to recording", async () => {
+  const { page, log, stand, press, land } = await spinnerPhone({ start: (n: number) => (n === 2 ? { status: 409, data: { kind: "no-key" } } : undefined) });
+  const opened = page.audio.opened;
+  press();
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  const before = log.length;
+  // the last listening's words land, the hold takes over, the board refuses it, all inside the sound
+  await land();
+  page.clock.advance(PHONE_LEAD_MS);
+  await settle();
+  assert.equal(page.audio.opened, opened, "no microphone was asked for: nothing takes it");
+  assert.ok(!log.slice(before).some(l => l.startsWith("play-and-record")), "nothing was switched to recording: " + log.slice(before).join("; "));
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(stand.type, "ambient", "the phone's audio is back where it was");
 });
 
 test("a sound asked for while its context is still starting plays if it runs in time, and is dropped if not", async () => {
@@ -8268,6 +8585,10 @@ test("a page that names its device reports it: the Mac's narrow view is the app,
 
 // ---- what a hold reads of itself, so that a hold that heard nothing says why ---------------
 
+// a phone with an audio session makes the on sound before it asks for the microphone, which is asked
+// for once the sound is over: the sound is 0.25 s long
+const PHONE_LEAD_MS = 300;
+
 // the hold reports a page posted, each as its query: whole numbers as numbers, the rest as words
 const holdPosts = (page: any) => page.board.asked.filter((e: any) => e.url.startsWith("/speech/hold"));
 const queryOf = (url: string) => {
@@ -8288,6 +8609,8 @@ async function openHold(over: any = {}) {
   page.keydown(key(" "));
   page.clock.advance(D.HOLD_MS);
   await settle();
+  // a phone with an audio session makes the on sound first and asks for the microphone once it is over
+  if (session && made.platform === "phone") { page.clock.advance(PHONE_LEAD_MS); await settle(); }
   return page;
 }
 // letting go of the space, and then the KEYS_TAIL_MS a Space hold's report waits for the key's next press
@@ -8455,7 +8778,7 @@ test("on the phone the audio session's type and state at open and close are repo
   phone.wiring.setOn(true);
   await settle();
   phone.keydown(key(" "));
-  phone.clock.advance(D.HOLD_MS);
+  phone.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   assert.equal(session.kept.length, 1, "a listener on the session while the microphone is open");
   phone.clock.advance(100);
@@ -8476,11 +8799,12 @@ test("on the phone the audio session's type and state at open and close are repo
   older.wiring.setOn(true);
   await settle();
   older.keydown(key(" "));
-  older.clock.advance(D.HOLD_MS);
+  older.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
   await settle();
   await letGo(older);
   const o = reportOf(older);
-  assert.equal(o.sess_type, "ambient");
+  // the on sound took the audio for a moment (playback) before the microphone was asked for
+  assert.equal(o.sess_type, "playback");
   for (const name of ["sess", "sess_end", "sess_int"]) assert.ok(!(name in o), name + " is left out where the browser gives no state");
   // the Mac: the chime's context, no audio session
   const mac = await openHold({ platform: "mac" });
@@ -8723,7 +9047,7 @@ test("the listeners a hold adds to the kept context are gone once it closes, hol
   let kept: any = null;
   for (let i = 0; i < 3; i++) {
     page.keydown(key(" "));
-    page.clock.advance(D.HOLD_MS);
+    page.clock.advance(D.HOLD_MS + PHONE_LEAD_MS);
     await settle();
     const own = page.audio.contexts.filter((c: any) => c.kept.length > 0);
     assert.equal(own.length, 1, "hold " + i + ": one context carries the page's listener while the microphone is open");
@@ -10231,4 +10555,459 @@ test("the hold's report says what the browser said it would ask and where the pa
   await settle();
   const [m] = reportsOf(mac);
   assert.deepEqual([m.ask, m.doc], [undefined, "front"]);
+});
+
+// ---- the hold after an Allow ----------------------------------------------------
+// The records up to Dec 8: three holds heard no sound at all, each the hold right after an Allow
+// whose press (or a held Space's repeats) had started the microphone's context before its
+// microphone opened, a few tenths of a second after the Allow's microphone closed. Of the holds
+// after an Allow whose context was still at rest as the microphone opened, 16 of 16 were heard. The
+// press after a microphone that closed before any sound came from it leaves the context at rest,
+// and the hold's microphone starts it once it is open; and a context that still stands once it has
+// been stopped and started again has its microphone opened anew, once (the hold after each of the
+// three, with a new microphone, was heard)
+
+// a microphone's stream as the browser gives it, its one track written down on the page
+function streamFor(page: any) {
+  page.audio.opened++;
+  const track: any = { stopped: false, muted: false, readyState: "live", stop() { track.stopped = true; track.readyState = "ended"; } };
+  page.audio.tracks.push(track);
+  return { getTracks: () => [track], getAudioTracks: () => [track] };
+}
+// a page whose microphones each wait until the test gives one (give): the first is the question's
+function micsByHand(over: any = {}) {
+  const asked: { resolve: (value: any) => void }[] = [];
+  const page: any = fakePage({ permission: "prompt", ...over, getUserMedia: () => {
+    const d = deferred();
+    asked.push(d);
+    return d.promise;
+  } });
+  const give = () => asked.shift()!.resolve(streamFor(page));
+  return Object.assign(page, { asked, give });
+}
+const pressOf = (page: any, by: string) => {
+  if (by === "space") page.keydown(key(" "));
+  else if (by === "box") page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  else page.doc.fire("pointerdown", { ...point(), target: page.clip });
+};
+const liftOf = (page: any, by: string) => {
+  if (by === "space") page.keyup(key(" "));
+  else if (by === "box") { page.doc.fire("pointerup", touch()); page.doc.fire("click", clickEvent(page.field)); }
+  else { page.doc.fire("pointerup", point()); page.doc.fire("click", clickEvent(page.clip)); }
+};
+
+test("the press after an Allow leaves the microphone's context at rest, and the next hold's microphone starts it once it is open (9:47:54 AM, Dec 8)", async () => {
+  for (const [platform, by] of [["phone", "box"], ["phone", "space"], ["mac", "paperclip"], ["mac", "space"]]) {
+    const name = platform + ", " + by;
+    const page = micsByHand({ platform });
+    page.wiring.setOn(true);
+    // the hold that brings the question, ended by it
+    pressOf(page, by);
+    page.clock.advance(D.HOLD_MS);
+    if (by === "box") { page.win.fire("blur", {}); page.doc.fire("pointercancel", touch()); }
+    else liftOf(page, by);
+    await settle();
+    page.clock.advance(D.ASK_MS + 300);
+    page.give();
+    await settle();
+    // the microphone's context, the one its node was made on (a phone's sounds have one of their own)
+    const mic = page.audio.nodes[0].context;
+    assert.deepEqual(page.notes, [DRAFTS.allowed], name + ": the Allow says the microphone is allowed");
+    assert.ok(page.audio.tracks[0].stopped, name + ": its microphone is closed as it arrives");
+    assert.equal(mic.state, "suspended", name + ": and the context is at rest");
+    // the next press, 0.34 s after the Allow's microphone closed
+    page.clock.advance(340);
+    const resumes = mic.resumes;
+    pressOf(page, by);
+    assert.equal(mic.resumes, resumes, name + ": the press does not start the context");
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (by === "space") for (let i = 0; i < 6; i++) { page.keydown(key(" ", { repeat: true })); page.clock.advance(35); }
+    await settle();
+    assert.equal(page.asked.length, 1, name + ": the hold asks for its microphone");
+    assert.equal(mic.state, "suspended", name + ": nor do the hold or a held Space's repeats: it rests until the microphone is open");
+    assert.equal(mic.resumes, resumes, name);
+    page.clock.advance(300);
+    page.give();
+    await settle();
+    assert.equal(mic.state, "running", name + ": the open microphone starts it");
+    assert.equal(mic.resumes, resumes + 1, name + ": once");
+    assert.equal(page.compose.faint().at(-1), "", name + ": the hold listens");
+    assert.ok(page.clip.classList.contains("rec"), name + ": with the record button");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), name + ": and its sound goes to the board");
+    liftOf(page, by);
+    await settle();
+    assert.equal(mic.state, "suspended", name + ": at rest once the hold ends");
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": no microphone is left open");
+    assert.deepEqual(page.notes, [DRAFTS.allowed], name + ": and nothing more is said");
+    // a press after a hold that heard sound is as it always was: it starts the context at once
+    if (by !== "space") {
+      page.clock.advance(D.KEYS_TAIL_MS);
+      pressOf(page, by);
+      assert.equal(mic.state, "running", name + ": the press after a hold that heard sound starts it");
+      liftOf(page, by);
+      await settle();
+      assert.equal(mic.state, "suspended", name + ": and a tap puts it back to rest");
+    }
+  }
+});
+
+test("the Allow's microphone opens nothing: no listening, no record button, no sound and the microphone off, on the phone and the Mac", async () => {
+  for (const [platform, by] of [["phone", "box"], ["phone", "space"], ["mac", "paperclip"]]) {
+    const name = platform + ", " + by;
+    const page = micsByHand({ platform });
+    page.wiring.setOn(true);
+    pressOf(page, by);
+    page.clock.advance(D.HOLD_MS);
+    if (by === "box") { page.win.fire("blur", {}); page.doc.fire("pointercancel", touch()); }
+    else liftOf(page, by);
+    await settle();
+    page.clock.advance(D.ASK_MS + 300);
+    page.give();
+    await settle();
+    page.clock.advance(D.END_MS + D.OPEN_MS);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is off");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": no record button");
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing listened for");
+    assert.deepEqual(page.audio.heard.sounds.map(cueKind), [], name + ": no sound");
+    assert.equal(page.audio.nodes[0].context.state, "suspended", name + ": the microphone's context at rest");
+    assert.equal(page.audio.opened, 1, name + ": no other microphone opened");
+  }
+});
+
+// a context that says it runs and draws nothing however often it is stopped and started, until a new
+// microphone's sound is put on it (the three holds after an Allow, Dec 5, 7 and 8)
+function frozenContext(page: any) {
+  const Made = page.win.AudioContext;
+  page.win.AudioContext = class extends Made {
+    frozen = true;
+    sources = 0;
+    draws() { return !this.frozen && super.draws(); }
+    createMediaStreamSource() {
+      if (this.sources++ > 0) this.frozen = false;
+      return super.createMediaStreamSource();
+    }
+  };
+}
+
+test("a context that still stands after it was stopped and started again has its microphone opened anew, once, and the hold is heard", async () => {
+  const page = fakePage({ platform: "phone" });
+  frozenContext(page);
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  const mic = page.audio.contexts[0];
+  assert.equal(mic.state, "running", "it says it runs");
+  const audioPosts = () => page.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length;
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(), 0, "and hands nothing on");
+  page.clock.advance(D.WAKE_MS - D.PIECE_MS);
+  await settle();
+  assert.equal(mic.suspends, 1, "the first look that finds its clock standing stops and starts it");
+  assert.equal(page.audio.opened, 1, "on the same microphone");
+  page.clock.advance(D.WAKE_MS);
+  await settle();
+  assert.equal(page.audio.opened, 2, "the next, finding it still standing, opens the microphone anew");
+  assert.ok(page.audio.tracks[0].stopped, "the old microphone is stopped");
+  assert.ok(!page.audio.tracks[1].stopped, "the new one is open");
+  assert.equal(mic.suspends, 2, "the context put to rest before the new microphone came");
+  assert.equal(mic.state, "running", "and started once it is open");
+  assert.equal(page.audio.nodes.length, 1, "the same node, on the same context: the listening goes on as it was");
+  assert.equal(page.audio.nodes[0].context, mic);
+  assert.ok(page.clip.classList.contains("rec"), "the record button stays");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(), 1, "the hold's sound reaches the board");
+  page.clock.advance(D.WAKE_MS * 10);
+  await settle();
+  assert.equal(page.audio.opened, 2, "once is all");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "letting go closes it");
+  assert.equal(mic.state, "suspended", "and puts the context to rest");
+  const r = reportOf(page);
+  assert.deepEqual([r.wakes, r.woke, r.track_end], [2, 1, "live"], "the report: two looks found it standing, the next moving, on the new track");
+  assert.ok(Number(r.frames) > 0, "with its sound");
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "one on sound and one off");
+});
+
+test("a context that stands for good is opened anew once, then only stopped and started, and a hold let go of while the new microphone comes closes it as it comes", async () => {
+  // stands for good: the new microphone brings nothing back either
+  const page = fakePage({ platform: "phone" });
+  const Made = page.win.AudioContext;
+  page.win.AudioContext = class extends Made { draws() { return false; } };
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  await passing(page.clock, D.WAKE_MS * 8, D.WAKE_MS);
+  assert.equal(page.audio.opened, 2, "one new microphone in the hold");
+  assert.ok(page.audio.nodes[0].context.suspends >= 6, "and the stops and starts go on");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "no microphone left open");
+  // let go of while the new microphone is still coming
+  const later = deferred();
+  let calls = 0;
+  const slow: any = fakePage({ platform: "phone", getUserMedia: () => (++calls === 1 ? Promise.resolve(streamFor(slow)) : later.promise) });
+  frozenContext(slow);
+  slow.wiring.setOn(true);
+  slow.doc.fire("pointerdown", { ...touch(), target: slow.field });
+  slow.clock.advance(D.HOLD_MS);
+  await settle();
+  slow.clock.advance(D.WAKE_MS);
+  await settle();
+  slow.clock.advance(D.WAKE_MS);
+  await settle();
+  assert.equal(calls, 2, "the new microphone is asked for");
+  slow.doc.fire("pointerup", touch());
+  await settle();
+  const ctx = slow.audio.nodes[0].context, resumes = ctx.resumes;
+  assert.equal(ctx.state, "suspended", "the hold ends at rest");
+  later.resolve(streamFor(slow));
+  await settle();
+  assert.ok(slow.audio.tracks.every((t: any) => t.stopped), "the new microphone is closed as it comes");
+  assert.equal(ctx.state, "suspended", "and starts nothing");
+  assert.equal(ctx.resumes, resumes);
+});
+
+// ---- a refusal without the question ---------------------------------------------
+// An iPhone whose question about the microphone was cancelled three times in one page load refuses
+// every hold after them at once, without asking, until the page loads again (the simulator, Dec 8;
+// on Dec 5 seven holds in a row failed so until a reload). The phone page loads itself again then,
+// once, keeping what is typed and the open card, so the next hold brings the question back
+
+const notAllowed = () => Object.assign(new Error("not allowed"), { name: "NotAllowedError" });
+// a phone page whose microphone is refused, page.after ms after it is asked for (0: at once), with the
+// browser saying it would ask (over.permission, else prompt); its loads of itself written down
+// (over.reloads false: one that cannot happen; over.noReload: a page with no load of its own), and its
+// record's steps
+function refusingPage(store: Map<string, string>, over: any = {}) {
+  const reloads: number[] = [], steps: string[] = [];
+  const page: any = fakePage({ platform: "phone", permission: "prompt", sessionStore: store, ...over,
+    getUserMedia: () => new Promise((_yes, no) => {
+      if (page.after) page.clock.wait(page.after, () => no(notAllowed()));
+      else no(notAllowed());
+    }),
+    hooks: {
+      reload: over.noReload ? undefined : () => { reloads.push(page.clock.now()); return Promise.resolve(over.reloads !== false); },
+      trail: (s: string, _way?: string, _ms?: number, why?: string) => { steps.push(s + (why ? " " + why : "")); },
+      ...over.hooks,
+    } });
+  page.after = over.after || 0;
+  // a finger held on the reply box until the microphone has answered, and lifted, and the box's
+  // quiet after it over
+  const hold = async () => {
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (page.after) { page.clock.advance(page.after); await settle(); }
+    page.clock.advance(0);
+    await settle();
+    page.doc.fire("pointerup", touch());
+    await settle();
+    page.clock.advance(D.TAIL_MS + 100);
+    await settle();
+  };
+  return Object.assign(page, { reloads, steps, hold });
+}
+
+test("on the phone a microphone refused without the question loads the page again once, saying nothing, and a refusal right after that load says the microphone is off", async () => {
+  const store = new Map<string, string>();
+  const page = refusingPage(store);
+  page.wiring.setOn(true);
+  await page.hold();
+  assert.equal(page.reloads.length, 1, "the page loads itself again");
+  assert.deepEqual(page.notes, [], "and says nothing first");
+  assert.equal(store.get("facilitator-mic-reload"), "1", "marked for the page that loads");
+  assert.ok(page.steps.includes("nomic unasked"), "the page's record says it was refused without the question");
+  const r = reportOf(page);
+  assert.deepEqual([r.end, r.err, r.ask], ["denied", "NotAllowedError", "prompt"], "the hold's report is as before");
+  assert.equal(page.audio.tracks.length, 0, "no microphone opened");
+  // the page that loads takes the mark away; refused without the question again, it says so
+  const next = refusingPage(store);
+  assert.equal(store.size, 0, "the mark is taken away as the page loads");
+  next.wiring.setOn(true);
+  await next.hold();
+  assert.equal(next.reloads.length, 0, "it does not load again");
+  assert.deepEqual(next.notes, [DRAFTS.blockedPhone], "it says the microphone is off");
+  await next.hold();
+  assert.equal(next.reloads.length, 0, "nor at the hold after it");
+  assert.deepEqual(next.notes, [DRAFTS.blockedPhone, DRAFTS.blockedPhone]);
+  // the question comes back and is cancelled: a later refusal without it loads the page again
+  next.after = D.ASK_MS + 300;
+  await next.hold();
+  assert.equal(next.reloads.length, 0, "a refusal that took the question loads nothing");
+  assert.equal(next.notes.length, 3, "and says the line");
+  next.after = 0;
+  await next.hold();
+  assert.equal(next.reloads.length, 1, "the next refusal without it loads the page again");
+  assert.equal(next.notes.length, 3, "saying nothing");
+});
+
+// the refusal comes as the hold starts, with the finger still on the box: a page loaded under that
+// finger never got its next press, which the iPhone took for its own long press (the simulator, Dec 8:
+// 20 of 20 next holds started nothing). The page loads itself again once the finger is off the box
+// and the box's quiet after it is over
+test("a refusal without the question loads the page again only once the finger is off the box and its quiet is over", async () => {
+  const store = new Map<string, string>();
+  const page = refusingPage(store);
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.clock.advance(0);
+  await settle();
+  assert.ok(page.steps.includes("nomic unasked"), "refused without the question");
+  page.clock.advance(5000);
+  await settle();
+  assert.equal(page.reloads.length, 0, "no load while the finger is still on the box");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.TAIL_MS - 60);
+  await settle();
+  assert.equal(page.reloads.length, 0, "nor in the box's quiet after it");
+  page.clock.advance(160);
+  await settle();
+  assert.equal(page.reloads.length, 1, "then the page loads itself again");
+  assert.deepEqual(page.notes, [], "saying nothing");
+});
+
+// On the phone the page's load asks the board for the page first (pageReload: the service worker's
+// fetch of the page, over Tailscale, up to 8 seconds), and the check that nothing is held was made
+// before that fetch only, so a hold pressed during the fetch was loaded under the finger, and the hold
+// after it started nothing (the review, Dec 8: the simulator's page is on 127.0.0.1, where the load is
+// at once). The page's load looks again at the moment it reloads
+// A phone page refused without the question whose load of itself is pageReload with its fetch held
+// back until a test lets it through (through()): then, as pageReload does, it reloads only if the
+// still it was given says so, and answers true either way (reloaded, or no longer wanted). asked:
+// the page's clock at each ask for the page; loads: at each reload the page's own fetch made
+function slowFetchPage(store: Map<string, string>) {
+  const asked: number[] = [], loads: number[] = [];
+  const fetch: { through: () => void } = { through: () => {} };
+  const page = refusingPage(store, { hooks: { reload: (still?: () => boolean) => {
+    asked.push(page.clock.now());
+    return new Promise<void>(resolve => { fetch.through = resolve; }).then(() => {
+      if (!still || still()) loads.push(page.clock.now());
+      return true;
+    });
+  } } });
+  return Object.assign(page, { asked, loads, fetch });
+}
+
+for (const way of ["the finger on the reply box", "the Space key"]) {
+  test("a hold pressed while the page is fetched for its load is not loaded under, with " + way + ": the page loads once it is let go of and its quiet is over", async () => {
+    const store = new Map<string, string>();
+    const page = slowFetchPage(store);
+    page.wiring.setOn(true);
+    const space = way === "the Space key";
+    // the first hold is refused without the question and let go of; the page asks for its page
+    await page.hold();
+    assert.equal(page.asked.length, 1, "the page asked for its page");
+    assert.equal(page.loads.length, 0, "and has not loaded: the fetch is held back");
+    // a hold begins in the fetch
+    if (space) page.keydown(key(" ")); else page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.clock.advance(0);
+    await settle();
+    // the fetch ends with the hold still on
+    page.fetch.through();
+    await settle();
+    assert.equal(page.loads.length, 0, "no load under the finger");
+    assert.deepEqual(page.audio.locationReloads, [], "nor the page's own");
+    page.clock.advance(5000);
+    await settle();
+    assert.deepEqual([page.loads.length, page.audio.locationReloads.length], [0, 0], "none while it is held");
+    if (space) page.keyup(key(" ")); else page.doc.fire("pointerup", touch());
+    await settle();
+    if (!space) {
+      page.clock.advance(D.TAIL_MS - 60);
+      await settle();
+      assert.equal(page.audio.locationReloads.length, 0, "nor in the box's quiet after it");
+      page.clock.advance(160);
+    } else {
+      page.clock.advance(100);
+    }
+    await settle();
+    assert.equal(page.audio.locationReloads.length, 1, "then the page loads itself, once");
+    assert.equal(page.loads.length, 0, "the page's own fetch had said no");
+    assert.equal(page.asked.length, 1, "without asking for the page again");
+    page.clock.advance(60000);
+    await settle();
+    assert.equal(page.audio.locationReloads.length, 1, "and no more");
+    assert.equal(store.get("facilitator-mic-reload"), "1", "marked for the page that loads");
+  });
+}
+
+test("a page whose fetch ends with nothing held loads at that moment, and the wire loads nothing more", async () => {
+  const store = new Map<string, string>();
+  const page = slowFetchPage(store);
+  page.wiring.setOn(true);
+  await page.hold();
+  assert.equal(page.asked.length, 1);
+  page.clock.advance(3000);
+  await settle();
+  page.fetch.through();
+  await settle();
+  assert.equal(page.loads.length, 1, "the page loads itself as its fetch ends");
+  page.clock.advance(60000);
+  await settle();
+  assert.deepEqual(page.audio.locationReloads, [], "the wire loads nothing more");
+  assert.equal(page.asked.length, 1, "nor asks again");
+  assert.deepEqual(page.notes, [], "saying nothing");
+});
+
+test("a refusal the person chose, one that took the question, the Mac's narrow view and the Mac's page say the line as before and load nothing", async () => {
+  for (const [name, over] of [
+    ["the browser saying it would not ask (denied)", { permission: "denied" }],
+    ["the browser saying it would ask without being able to (granted)", { permission: "granted" }],
+    ["a refusal that took the question", { after: D.ASK_MS + 300 }],
+    ["a page with no load of its own", { noReload: true }],
+    ["the Mac's narrow view, which reports as the app and asks the browser nothing", { hooks: { device: "app" } }],
+  ] as [string, any][]) {
+    const store = new Map<string, string>();
+    const page = refusingPage(store, over);
+    page.wiring.setOn(true);
+    await page.hold();
+    assert.equal(page.reloads.length, 0, name + ": no load");
+    assert.deepEqual(page.notes, [DRAFTS.blockedPhone], name + ": the line that the microphone is off");
+    assert.equal(store.size, 0, name + ": nothing marked");
+  }
+  // the Mac's page, with a load of its own all the same
+  let loads = 0;
+  const mac = fakePage({ sessionStore: new Map(), getUserMedia: async () => { throw notAllowed(); },
+    hooks: { reload: () => { loads++; return Promise.resolve(true); } } });
+  mac.wiring.setOn(true);
+  mac.keydown(key(" "));
+  mac.clock.advance(D.HOLD_MS);
+  await settle();
+  mac.clock.advance(0);
+  await settle();
+  assert.equal(loads, 0, "the Mac: no load");
+  assert.deepEqual(mac.notes, [DRAFTS.blockedMac], "the Mac: its line");
+});
+
+test("a load of the page that cannot happen says the line, and the next refusal without the question may try again", async () => {
+  const store = new Map<string, string>();
+  const page = refusingPage(store, { reloads: false });
+  page.wiring.setOn(true);
+  await page.hold();
+  assert.equal(page.reloads.length, 1, "it tried");
+  assert.deepEqual(page.notes, [DRAFTS.blockedPhone], "and says the microphone is off once it could not");
+  assert.equal(store.size, 0, "the mark is taken away");
+  await page.hold();
+  assert.equal(page.reloads.length, 2, "the next refusal tries again");
+});
+
+test("the phone page loads itself again for a refusal without the question, and the Mac's narrow view does not", () => {
+  assert.ok(PHONE_PAGE.includes("reload: macHost ? undefined : still => pageReload(still),"), "the phone page hands its own reload, with the look at the moment it reloads");
 });

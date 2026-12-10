@@ -27,6 +27,7 @@
     "drawer-host.d.ts",
     "drawer-page.d.ts",
     "../../types/modules/magic-box.d.ts",
+    "../../types/modules/card-report.d.ts",
     "8-magic-box-drawer.ts"
   ]
 }

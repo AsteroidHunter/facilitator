@@ -67,9 +67,21 @@ if (typeof coverTakes === "function") coverTakes(document.getElementById("server
 function boardDrawn(){
   try { return drewBoard; } catch (_) { return false; }
 }
+// the worker's message listener is added further down too: until the script has got there it
+// is not listening
+function tapListened(){
+  try { return tapListening; } catch (_) { return false; }
+}
 function pageBroken(){
   if (boardDrawn()) return;
   if (!pageRetry){
+    // a tap's card handed to a page that did not start (a shared file that never loaded stops the
+    // script before the listener that takes it) is answered no, so the worker lets the tap's address
+    // load, as it does for a page that cannot take it: a page that said nothing would hold the tap
+    // for good, and the card would never be shown
+    navigator.serviceWorker?.addEventListener("message", e => {
+      if (e.data?.box && !boardDrawn() && !tapListened()) e.ports?.[0]?.postMessage(false);
+    });
     pageRetry = downRetry(document.querySelector("#serverdown .retry")!, async () => {
       if (document.hidden) return false;
       try {
@@ -3158,7 +3170,7 @@ const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
-const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a double arrow
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -3318,7 +3330,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    // a question card under a pinned card is a short row like the pinned card, whatever state it is in
     const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
     return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
@@ -7787,6 +7799,7 @@ listenResponseScroll();
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg: ServiceWorkerRegistration | null = null;
+let tapListening = false;
 if (!macHost && "serviceWorker" in navigator){
   const identifyWorker = () => {
     const controller = navigator.serviceWorker.controller;
@@ -7811,6 +7824,7 @@ if (!macHost && "serviceWorker" in navigator){
     tapArrived(e.data.box, e.data.tap, "message");
     e.ports?.[0]?.postMessage(true);
   });
+  tapListening = true;
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
@@ -7915,12 +7929,20 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
   // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
   // "playback" while a card's audio or video plays), and again once the off sound that took the
-  // phone's audio for a moment is over (soundOver)
+  // phone's audio for a moment is over (soundOver). on the phone the on sound is made first, before
+  // the audio goes to recording, so the switch is read before it (beforeCue)
+  beforeCue: () => soundRead(),
   beforeMic: () => {
     soundRead();
     phoneAudio.record();
   },
   afterMic: () => { phoneAudio.recorded(); },
+  // a hold's microphone refused without the question, which an iPhone does to every hold of a page
+  // load after its question was cancelled three times in it: the page loads itself again, once, the
+  // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
+  // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
+  // brings nothing back
+  reload: macHost ? undefined : still => pageReload(still),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place

@@ -1738,7 +1738,9 @@ Endpoints:
                                and its last words are waited for, up to 3 s (30
                                s for a holding session, which may have been
                                handed a backlog all at once and have a provider
-                               catching up): {events, error, done: true}; for a
+                               catching up; 45 s once the board's line to the
+                               provider was lost and its sound sent again on a
+                               new one): {events, error, done: true}; for a
                                session the board ended for want of audio, the
                                410 above. skip=1, which a page sends when it
                                has given up, says nothing more comes: the

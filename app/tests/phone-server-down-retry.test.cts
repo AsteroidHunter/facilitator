@@ -431,8 +431,8 @@ test("just before zero the count fades and the card spinner fades in, held still
     const frames: string[] = JSON.parse(logic.match(/const SPIN_FRAMES = (\[[^\]]*\])/)![1]);
     frames.forEach((frame, n) => assert.equal(rule(`${n * 25}%`, "@keyframes downturn").get("content"), JSON.stringify(frame), `${name}: frame ${n} is not the card spinner's`));
     assert.equal(rules.some(r => r.within === "@keyframes downturn" && r.decls.has("transform")), false, `${name}: the mark is turned, not drawn in frames`);
-    assert.match(home, /\.tk-refresh\.on::before\{animation:tk-refresh-turn \.8s steps\(4\) infinite\}/, "Home's marker turns differently now");
-    assert.match(home, /@keyframes tk-refresh-turn\{to\{transform:rotate\(180deg\)\}\}/);
+    assert.match(home, /\.tk-refresh\.on::before\{animation:pv-spin \.8s steps\(1\) infinite\}/, "Home's marker does not step the card spinner's frames");
+    assert.equal(/tk-refresh-turn/.test(home), false, "Home's marker is turned by a rotation");
     // reduced motion: a still mark, and the words simply change
     const calm = "@media (prefers-reduced-motion: reduce)";
     assert.equal(rule("#serverdown .spin::before", calm).get("animation"), "none", `${name}: the spinner turns for reduced motion`);
