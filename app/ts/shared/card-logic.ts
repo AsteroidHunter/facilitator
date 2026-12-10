@@ -6223,7 +6223,12 @@ function dropBand(node: HTMLElement){
     }
   }
   const rest = node.scrollHeight - node.clientHeight - node.scrollTop;
-  const down = rest > 1 ? Math.min(Math.round(rest), (node._dfade || 0) + (node._dair || 0)) : 0;
+  // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
+  // fade then only softens the edge, no deeper than the box's own bottom padding
+  let depth = (node._dfade || 0) + (node._dair || 0);
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node))
+    depth = Math.min(depth, parseFloat(getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node).paddingBottom) || 0);
+  const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
   if (down === node._down2) return;
   node._down2 = down;
   node.style.setProperty("--downband", down + "px");
@@ -6233,6 +6238,10 @@ function dropBand(node: HTMLElement){
 // still scroll with no scroll event), and once at the start
 function armDropBand(node: HTMLElement){
   node.addEventListener("scroll", () => dropBand(node), { passive: true });
+  // the cap above follows focus, which changes with no scroll
+  const row = node.parentElement || node;
+  row.addEventListener("focusin", () => dropBand(node));
+  row.addEventListener("focusout", () => dropBand(node));
   if (typeof ResizeObserver === "function" && node.parentElement) new ResizeObserver(() => dropBand(node)).observe(node.parentElement);
   dropBand(node);
 }

@@ -80,7 +80,7 @@ const PAGE = `
   })();
 `;
 
-async function fill(page: BoxTypingPage) {
+async function fill(page: BrowserFixturePage) {
   await page.evaluate(PAGE);
   // the words after the place first, then the ones before it, so the caret stands in the middle,
   // with nothing focused

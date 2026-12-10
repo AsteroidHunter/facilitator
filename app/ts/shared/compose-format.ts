@@ -2910,10 +2910,18 @@
     const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
     const top = sc.scrollTop, height = sc.clientHeight, max = Math.max(0, sc.scrollHeight - height);
     let want = top;
-    // the newest line and the foot padding under it in view; the line's head if it is taller
-    if (band.bottom + pb > top + height) {
-      want = band.bottom + pb - height;
-      if (want < max && max - want <= pb) want = max;
+    // the newest line and the foot padding under it in view; the line's head if it is taller.
+    // While the box can still scroll further down past the line (words below it, the caret
+    // in the middle of a draft), the foot fade's whole depth is kept clear under it instead,
+    // so the line being written is not drawn in the fade
+    let room = pb;
+    if (band.bottom + pb - height < max) {
+      const depth = (parseFloat(cs.getPropertyValue("--replyfade")) || 0) + (parseFloat(cs.getPropertyValue("--replyair")) || 0);
+      room = Math.max(pb, depth);
+    }
+    if (band.bottom + room > top + height) {
+      want = band.bottom + room - height;
+      if (want < max && max - want <= room) want = max;
     }
     if (band.top - pt < want) want = band.top - pt;
     want = Math.min(max, Math.max(0, want));
@@ -2932,13 +2940,21 @@
     const field = fieldOf(ta);
     const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
     let f = el ? follows.get(el) : null;
+    let held: ComposeFollow | null = null;
     if (el && !f) {
       const sc = scrollerOf(el, field);
       const was = sc && sc.clientHeight && String(text == null ? "" : text).trim()
         ? newestBand(el, field, place && place.at <= (field && field.view ? field.view.state.doc.length : el.value.length) ? place.at : null, false) : null;
       if (was && !scrolledAway(was, sc)) f = { band: was, left: null, turn: 0 };
+      // late words to a box scrolled away from their place: the phone's tick would bring the
+      // caret into view for them (no listening), so the box is held as a listening holds it
+      // while they go in
+      else if (was) held = { band: was, left: null, turn: 0 };
     }
-    const put = insertAt(ta, text, place);
+    if (el && held) follows.set(el, held);
+    let put: false | ComposePlace;
+    try { put = insertAt(ta, text, place); }
+    finally { if (el && held && follows.get(el) === held) follows.delete(el); }
     if (put && el && f) {
       const at = put.at;
       followTo(el, field, f, () => newestBand(el, field, at, false));
