@@ -13251,6 +13251,22 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     return null;
   }
 
+  // An empty row's line is set in the typewriter face (IBM Plex Mono), whose box
+  // stands a pixel taller above the baseline than the typed words' face at the
+  // same size, and the rect the block is read from is the line's own letters'.
+  // The baseline is that rect's top plus the ascent of the face, and of the size,
+  // the letters were laid in (the span inside the placeholder holds them, and a
+  // narrow row sets them smaller than the holder), so the block stands on the
+  // line's own baseline, the one the typed words' block stands on once a letter
+  // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
+  // is listening) lends its rect to nothing.
+  function cmPlaceholderAscent(view: import("@codemirror/view").EditorView, glyph: unknown, m: FontMetrics){
+    if (glyph || view.state.doc.length) return m.asc;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder || !holder.getClientRects().length) return m.asc;
+    return fmetrics(getComputedStyle(holder.querySelector("span") || holder)).asc;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -13288,7 +13304,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     // scale; the layout-px ascent is scaled into that space before it sets the
     // baseline, and the body-height match runs in the same space
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
-    return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
+    return { x: glyph ? glyph.left : selected.left, base: top + cmPlaceholderAscent(view, glyph, m) * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
              capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
