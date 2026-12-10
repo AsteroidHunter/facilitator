@@ -56,6 +56,16 @@ What it does is chosen with environment variables:
   FAKE_AGY_SLOW            seconds a turn takes; a prompt sent meanwhile steers it, as agy does (the running
                            prompt ends at once, the work goes on under the new one), and {"steered": text,
                            "running": text} is logged
+  FAKE_AGY_WORKER          seconds: a prompt whose last line holds "subagent" starts one as agy did when recorded (an
+                           invoke_subagent call that is in progress and completed at once, with no id, Prompt being the
+                           brief "Your code name is NAME. ...", NAME being the first word after "subagent " in the
+                           last line, else worker), says so, and keeps its turn open that long, steered by a prompt
+                           sent meanwhile as FAKE_AGY_SLOW does, then writes "ECHO: " and the last line and ends it.
+                           A last line that also holds "for card ID" first ties the subagent to that card with the
+                           runbook's call (POST /worker-card?project=LANE&box=ID&agent=NAME&worker=NAME, the key in
+                           FAKE_ACP_KEY_FILE, the board at FAKE_ACP_BOARD) and logs {"worker_card": {status, answer}};
+                           one that holds "ask" has the subagent ask for an OK (a request with the id
+                           "<a uuid>:call_step") before it reports
   FAKE_AGY_USED            the tokens a usage report says are used (2345 when left out)
   FAKE_AGY_ASK             "1": a prompt first sends session/request_permission with Allow and Deny
   FAKE_AGY_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept across
@@ -80,9 +90,13 @@ What it does is chosen with environment variables:
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"), ("plan", "Plan")]
 LEVELS = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra")]
@@ -207,6 +221,53 @@ def ask(ident, params):
             return None
 
 
+IDENTITY = {}           # "lane" and "name": what the operator's intro told this agent it is
+WORKER_UUID = "22222222-2222-4222-8222-222222222222"
+
+
+def learn_identity(text):
+    """Keep the lane and the code name a prompt tells, as a real agent keeps what it is told."""
+    lane = re.search(r'board lane "([^"]+)"', text)
+    if lane and "lane" not in IDENTITY:
+        IDENTITY["lane"] = lane.group(1)
+    for found in re.findall(r"Your code name is (?!now )([^\s:]+):", text):
+        IDENTITY["name"] = found
+    for found in re.findall(r"Your code name is now ([^\s,]+),", text):
+        IDENTITY["name"] = found
+
+
+def name_card(card, worker):
+    """The runbook's call that ties the subagent called worker to a card, made as an agent makes it with curl, and
+    its answer written to the log."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"],
+                                    "worker": worker})
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
+                                     method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_card": {"status": status, "answer": said}})
+
+
+def start_subagent(n, worker, last):
+    """agy's start of a subagent, as recorded: its call, in progress and completed at once, naming no id."""
+    brief = {"Prompt": "Your code name is %s. Count the files." % worker, "Role": "Counter", "TypeName": "self"}
+    body = {"toolCallId": "call_sub%d" % n, "name": "invoke_subagent", "args": brief, "kind": "other",
+            "title": "Run invoke_subagent", "rawInput": brief}
+    update(dict(body, sessionUpdate="tool_call", status="in_progress"))
+    update(dict(body, sessionUpdate="tool_call_update", status="completed"))
+
+
 def prompt(ident, text, session):
     COUNT[0] += 1
     n = COUNT[0]
@@ -227,11 +288,29 @@ def prompt(ident, text, session):
         picked = "Allowed. " if outcome.get("optionId") == "allow" else "Denied. "
     else:
         picked = ""
+    learn_identity(text)
     slow = float(os.environ.get("FAKE_AGY_SLOW") or 0)
+    waiting = None
+    last_line = text.splitlines()[-1] if text.splitlines() else ""
+    if os.environ.get("FAKE_AGY_WORKER") and "subagent" in last_line:
+        slow = float(os.environ["FAKE_AGY_WORKER"])
+        called = re.search(r"subagent ([\w-]+)", last_line)
+        worker = called.group(1) if called else "worker"
+        tied = re.search(r"for card (\S+)", last_line)
+        if tied:
+            name_card(tied.group(1).strip(".,"), worker)
+        start_subagent(n, worker, last_line)
+        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "A subagent runs. "}})
+        if " ask" in last_line:
+            waiting = {"toolCallId": WORKER_UUID + ":call_step", "title": "echo hi", "kind": "execute",
+                       "status": "pending"}
     if slow:
         # a turn that takes its time. A prompt that comes meanwhile steers it, as agy does (recorded): the
         # running prompt ends at once, end_turn with no word, and the work goes on under the new prompt
         end = time.monotonic() + slow
+        if waiting is not None:
+            answer = ask(9500 + n, {"sessionId": CURRENT[0], "options": PERMISSION, "toolCall": waiting})
+            log({"worker_permission": ((answer or {}).get("result") or {}).get("outcome")})
         while time.monotonic() < end:
             sent = read(0.05)
             if sent is None:

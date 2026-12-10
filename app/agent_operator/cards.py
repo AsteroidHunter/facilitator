@@ -322,16 +322,18 @@ CUT_OFF_OPEN = _say(CUT_OFF_OPEN_FOR)
 CUT_OFF_CARD = ("Facilitator also quit while workers you started for this card were running, which stopped them "
                 "part-way:")
 CUT_OFF_CRASH = "These workers were running when it stopped, and stopped with it:"
-CUT_OFF_ITEM = {"claude": "- %s (agent ID %s)", "codex": "- %s (path %s)"}
+CUT_OFF_ITEM = {"claude": "- %s (agent ID %s)", "codex": "- %s (path %s)", "gemini": "- %s"}
 CUT_OFF_NO_ID = {"claude": "- %s (its agent ID is in the result of the call that started it)",
-                 "codex": "- %s (its path is in the result of the call that started it)"}
+                 "codex": "- %s (its path is in the result of the call that started it)",
+                 "gemini": "- %s"}
 CUT_OFF_GONE_ITEM = "- %s"
 # a worker of the earlier conversation that had ended, whose result was not posted (lanes.py _gone_ended)
 CUT_OFF_GONE_ENDED_ITEM = "- %s (it had already ended, and what that conversation wrote about it was not posted)"
 CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent ID is in the result of the call that "
                              "started it)",
                    "codex": "the workers you started for it (each one's path is in the result of the call that "
-                            "started it)"}
+                            "started it)",
+                   "gemini": "the subagents you started for it"}
 CUT_OFF_RULES_FOR = {
     "claude": ("For each worker in the list:\n"
                "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
@@ -346,7 +348,13 @@ CUT_OFF_RULES_FOR = {
               "- Otherwise send it this message with followup_task, to its path: \"%s\" It goes on with its own "
               "thread.\n"
               "- If that fails, start a new subagent with spawn_agent on the same job, with the task you gave the old "
-              "one and this added: \"%s\"")}
+              "one and this added: \"%s\""),
+    # a draft: agy gives a subagent no ID and has no call that carries one on, so each is started again (the
+    # recording of Dec 6); only the new-worker words are used (_worker_rules)
+    "gemini": ("For each worker in the list:\n"
+               "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
+               "- Otherwise start a new subagent with invoke_subagent on the same job, with the brief you gave the old "
+               "one and this added: \"%s\"")}
 CUT_OFF_RULES = {kind: _say(text) for kind, text in CUT_OFF_RULES_FOR.items()}
 CUT_OFF_END = ("End your turn once each worker is on its way. Nothing you write in answer to this message is posted, "
                "and nothing needs posting now: when a worker ends, what you write is posted on its card, as for any "
@@ -1340,17 +1348,19 @@ def again_text(claim):
 
 
 def _kind(agent):
-    """Which way a worker is carried on: Codex's, else Claude Code's (the Claude agent, and every other)."""
-    return "codex" if agent == "codex" else "claude"
+    """Which way a worker is carried on: Codex's, Gemini's (started again), else Claude Code's (the Claude agent, and
+    every other)."""
+    return agent if agent in ("codex", "gemini") else "claude"
 
 
 def _worker_lines(workers, agent):
-    """One line for each worker, naming it and its ID (the Claude agent's agent ID, Codex's path), or saying where
-    its ID is when none was recorded; an entry may be a name alone (a record an earlier operator left)."""
+    """One line for each worker, naming it and its ID (the Claude agent's agent ID, Codex's path; agy gives none, so a
+    Gemini worker is named alone), or saying where its ID is when none was recorded; an entry may be a name alone (a
+    record an earlier operator left)."""
     kind, lines = _kind(agent), []
     for one in workers or ():
         name = str(one.get("name") if isinstance(one, dict) else one).strip()
-        found = (one.get("path" if kind == "codex" else "id") if isinstance(one, dict) else None)
+        found = (one.get("path" if kind == "codex" else "id") if isinstance(one, dict) and kind != "gemini" else None)
         if name:
             lines.append(CUT_OFF_ITEM[kind] % (name, found) if found else CUT_OFF_NO_ID[kind] % name)
     return lines
@@ -1362,7 +1372,9 @@ def _worker_rules(agent, cause=None, handoff=None):
     brought to a close for the conversation's handoff when they were cut off, notes (name, card, note file, whether
     it is written) of each: one the agent let run on to finish within minutes may be carried on by the rules, and
     every other one stays stopped, its missing note written (CUT_OFF_HANDOFF)."""
-    rules = _say(CUT_OFF_RULES_FOR[_kind(agent)], cause) % (_say(CARRY_ON_FOR, cause), _say(NEW_WORKER_FOR, cause))
+    kind = _kind(agent)
+    carry, new = _say(CARRY_ON_FOR, cause), _say(NEW_WORKER_FOR, cause)
+    rules = _say(CUT_OFF_RULES_FOR[kind], cause) % ((new,) if kind == "gemini" else (carry, new))
     if handoff is not None:
         notes, day, minutes = handoff
         listed = "\n".join(CUT_OFF_HANDOFF_ITEM % (name, card or UNKNOWN_CARD, place,

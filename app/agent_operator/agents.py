@@ -111,6 +111,9 @@ An entry says:
                and ends them with it, so the operator sends them again; Codex
                starts each only once the turn before it has ended, and a cancel
                leaves them be)
+  subagent_call  the name of the tool call that starts a subagent, for an agent that reports no start or end
+               of one (Gemini's invoke_subagent): the client keeps a subagent from that call, and ends it when
+               the turn that waited for it ends (acp.py, Client._agy_subagent), optional
   late_work    what the operator does when a step the agent started in a turn
                ends after that turn closed (a background command, a subagent),
                which the agent reports as a tool call update with no prompt
@@ -362,6 +365,9 @@ KNOWN = {
         # then leaves the held messages be
         "one_turn": True,
         "cancel_ends_queued": False,
+        # agy tells no start or end of its own subagents: the call that starts one is a tool call named
+        # invoke_subagent, and a subagent is over when the turn that waited for it ends (acp.Client._agy_subagent)
+        "subagent_call": "invoke_subagent",
     },
 }
 

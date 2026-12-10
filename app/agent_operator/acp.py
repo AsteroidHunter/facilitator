@@ -139,6 +139,19 @@ The same entries serve the operator twice: the ones running are named to the
 conversation it picks up again after its program stopped (lanes.py, a crash),
 and the workers among them (below) are followed to their ends.
 
+An agent whose entry names subagent_call (Gemini's agy, invoke_subagent) tells no start or
+end of a subagent: only the tool call that starts one, completed at once, with no id of the
+subagent's. Such a call starts a subagent (kind agy), kept by the call's own id and named by
+the code name its brief (rawInput.Prompt) opens with, else its Role, tagged by the turn the
+call was started in, and told to on_subagent and on_worker as a Codex one is. agy keeps the
+turn that waited for it open until it reports back, so the answer to the last prompt open
+ends every one (_agy_ended): completed, killed when the turn was cancelled, failed when the
+agent refused; an answer given while a later prompt was open (agy cut the turn short for it)
+and the program's end end none. A step of a subagent's own carries the id "<its uuid>:<call
+id>", and the uuid is learned from the first such step when exactly one subagent has none yet
+(_agy_key): a request or a blocked step is then its own, else it stays the agent's. A call a
+subagent makes is its starter's business, as a Claude subagent's below one is.
+
 A client made with background_subagents declares, at initialize, that it takes
 background subagents (BACKGROUND_SUBAGENTS_META): the Claude agent then answers
 a prompt as soon as the model is done writing, while a subagent it started in
@@ -391,6 +404,8 @@ REQUIRES_ACTION = "requires_action"     # Claude Code's main-thread state while 
 SUBAGENT_RUNNING = ("running", "pendingInit")   # what Codex's agentsStates show of a child that is not ended
 SUBAGENT_ENDS_SHOWN = ("completed", "interrupted", "errored", "shutdown", "notFound")   # and of one that is
 SUBAGENT_RESUMES = ("resumeAgent", "sendInput", "followupTask")     # the Codex calls that carry an ended child on
+AGY_WORKER_ID = re.compile(r"^([0-9a-fA-F]{8}-[0-9a-fA-F-]{27}):")  # the start of the id of a step an agy worker makes:
+                                    # "<the worker's uuid>:<call id>" (the recording of Dec 6)
 NESTING_MOST = 20                   # calls walked up from a tool call to the worker it belongs to
 MAIN_SESSION = "main-session"       # the subagent_type of a main session Claude Code ran in the background: no subagent's
 
@@ -1548,8 +1563,10 @@ class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, limits_file=None, on_words=None,
                  background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None,
-                 on_correction=None, one_turn=False):
+                 on_correction=None, one_turn=False, subagent_call=None):
         self.argv = list(argv)
+        self.subagent_call = subagent_call  # the name of the tool call that starts a subagent (agy's invoke_subagent), for
+                                            # an agent that reports no start or end of one of its own (_agy_subagent)
         self.one_turn = one_turn            # an agent that ends the turn it runs when sent another prompt (agy): a
                                             # prompt sent while a turn is open is held, and sent when that ends
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
@@ -1607,6 +1624,8 @@ class Client:
         self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
         self._subagents = {}                # a subagent running now -> {name, tag, task, run, background}: a Claude
                                             # one by its call's id, a Codex one by "thread " and its thread id
+        self._agy_uuids = {}                # subagent_call: the uuid an agy worker's steps start their ids with -> the key
+                                            # of its subagent, learned from the first step that names it (_agy_key)
         self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
         self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
         self._replaced = {}                 # task id -> (key, entry) of a run another run of its task replaced while it
@@ -1730,6 +1749,7 @@ class Client:
         with self._lock:
             if turn in self._turns:
                 self._turns.remove(turn)
+            over = self._agy_ended(waiter)
             if self._cycle is not None and waiter.error is None:
                 # it was sent while the cycle ran and its answer came first, with no result for the cycle: Claude
                 # Code took it into the cycle, so what the cycle wrote is the turn's; nothing of the cycle is told
@@ -1749,6 +1769,7 @@ class Client:
             if cut is not None:
                 del turn.messages[turn._retry_at:]
                 turn.error = cut
+        self._tell_workers([], over)    # before the turn is over, so the lane never sees a turn ended and its worker running
         turn.done.set()
 
     def _dispatch(self, message):
@@ -1992,7 +2013,65 @@ class Client:
                 _trim(self._over)
                 if one is not None:
                     over.append((key, one, kind))
+        if self.subagent_call and update.get("sessionUpdate") == "tool_call" and update.get("name") == self.subagent_call \
+                and not ended and ident not in self._subagents and not self._over.get(ident) \
+                and AGY_WORKER_ID.match(ident) is None:
+            # agy tells no start of its subagents but the call that starts one (never marked as running: it is
+            # completed at once, and names no id): the call's own id is the worker's. A call a worker makes (its
+            # id starts with the worker's uuid) is its starter's business, as a Claude subagent's below one is
+            one = self._subagents[ident] = self._agy_subagent(ident, raw, self._tags.get(ident))
+            self._over.pop(ident, None)
+            began.append((ident, one))
         return began, over
+
+    @staticmethod
+    def _agy_subagent(ident, raw, tag):
+        """An agy subagent's entry from its invoke_subagent call's input (Prompt, Role, TypeName): kind agy, its
+        brief the Prompt, named by the code name the brief opens with, else by its Role, else by its first line.
+        agy gives it no id, so the call's own id (ident, the key) stands for it."""
+        brief = raw.get("Prompt") if isinstance(raw.get("Prompt"), str) else None
+        found = re.match(r"\s*Your code name is (?!now )(\S+)", brief or "")
+        role = raw.get("Role") if isinstance(raw.get("Role"), str) else None
+        name = (found.group(1).strip(".,:;") if found else "") or role or brief or "a subagent"
+        return {"name": one_line(name, TITLE_SHOWN), "tag": tag, "task": None, "run": None, "background": True,
+                "id": ident, "call": None, "path": None, "kind": "agy", "prompt": brief, "handed": None, "error": None}
+
+    def _agy_key(self, ident):
+        """The key of the agy subagent a step of its own is from, or None: a step's id is "<the worker's uuid>:<call id>",
+        which no start message names, so the uuid is learned from the first such step, and only when exactly one
+        running subagent has none yet (with several that could be it, nothing says which, and the step stays the
+        agent's own). Callers hold _lock."""
+        found = AGY_WORKER_ID.match(ident) if self.subagent_call and isinstance(ident, str) else None
+        if found is None:
+            return None
+        key = self._agy_uuids.get(found.group(1))
+        if key is None:
+            free = [k for k, one in self._subagents.items() if one["kind"] == "agy" and k not in self._agy_uuids.values()]
+            if len(free) != 1:
+                return None
+            key = self._agy_uuids[found.group(1)] = free[0]
+        return key if key in self._subagents else None
+
+    def _agy_ended(self, waiter):
+        """The agy subagents over when the answer to a prompt came: agy sends no end of a subagent either, and keeps
+        a prompt's turn open until its subagent reports back, so the answer to the last prompt open is the end of
+        every subagent it is waiting on: completed, killed for a cancelled turn, failed for one the agent refused. An
+        answer while a later prompt was sent (agy cut the turn short for it) ends none, and neither does the
+        program's end. [(key, one, status)]; callers hold _lock."""
+        if not self.subagent_call or isinstance(waiter.error, AcpClosed) or not self._subagents:
+            return []
+        held = [one[1] for one in self._prompts_held]
+        if any(turn not in held for turn in self._turns):
+            return []
+        stop = waiter.result.get("stopReason") if isinstance(waiter.result, dict) else None
+        how = "failed" if waiter.error is not None else "killed" if stop == "cancelled" else "completed"
+        over = []
+        for key in [k for k, one in self._subagents.items() if one["kind"] == "agy"]:
+            over.append((key, self._subagents.pop(key), how))
+            self._over[key] = True
+        _trim(self._over)
+        self._agy_uuids = {}
+        return over
 
     @staticmethod
     def _thread_subagent(name, tag, thread, path, prompt=None):
@@ -2073,6 +2152,9 @@ class Client:
             for _ in range(NESTING_MOST):
                 if not isinstance(ident, str) or not ident:
                     return None
+                kept = self._agy_key(ident)
+                if kept is not None:
+                    return kept
                 # a run resumed later has a key of its own, while its steps name the call that first started it
                 key = self._aliases.get(ident)
                 if key is None or key not in self._subagents:
