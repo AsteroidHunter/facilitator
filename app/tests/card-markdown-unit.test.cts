@@ -263,6 +263,15 @@ test("a link with short words draws them in the title's place, with the card's t
     `<p><span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span></p>`, "a title no card has yet waits by its title");
   assert.equal(markdown.render("[[Later card|]]", refs), `<p>${wait("Later card")}</p>`);
   assert.equal(markdown.render("[[Nothing|words]]", refs), "<p>[[Nothing|words]]</p>", "a title no ref has stays as typed");
+  // a title no press can make (over 80 characters, or asking for an Omni ticket) stays faint, not a link
+  const long = "x".repeat(81), fits = "x".repeat(80), omni = "Omni ticket";
+  const drawn = (title: string) => markdown.render("[[" + title + "|]]", { [title]: "" });
+  const faint = (html: string) => /class="cardwait"/.test(html) && !/role=|data-wait/.test(html);
+  assert.ok(faint(drawn(long)), "81 characters: faint text, no role, no data-wait");
+  assert.match(drawn(fits), /role="link" data-wait="x{80}"/, "80 characters still a link");
+  assert.ok(faint(drawn(omni)), "an Omni request is not pressable");
+  assert.ok(faint(drawn("Omni card #12")));
+  assert.match(drawn("Omni garden"), /data-wait="Omni garden"/, "another word with omni is a normal title");
   assert.equal(markdown.render("[[|words]]", { "": "m1", "|words": "m2" }), "<p>[[|words]]</p>", "an empty title is no link");
   assert.equal(markdown.render("[[Garden plan|*a* `b` <i>c</i>]]", refs),
     `<p><span class="cardlink" role="link" data-card="m12"${tip("Garden plan")}>*a* \`b\` &lt;i&gt;c&lt;/i&gt;</span></p>`,

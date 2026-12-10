@@ -21483,6 +21483,9 @@ def _post_create(q: Query, text: str):
             return 400, {"error": "unknown project"}
         once = q.one("once") == "1"
         if once:
+            source = q.one("from")
+            if source and _off_lane(q, source):
+                return 403, {"error": "this key is for another project"}
             lines = (text or "").splitlines()
             title = lines[0] if len(lines) == 1 else ""
             if (not title or title != title.strip() or len(title) > 80 or title == "…"
