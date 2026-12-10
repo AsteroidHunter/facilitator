@@ -5150,14 +5150,36 @@ test("a dictated message wears the microphone in the sent panel, over the answer
   assert.deepEqual(rows(), ["answmsg cardmd dictated", "answmsg cardmd"]);
 });
 
-test("the sheet draws the microphone before a dictated message's first word, at the robot's size and ink", () => {
+test("the sheet draws the microphone before a dictated message's first word, one space from the words, standing on their baseline", () => {
   const rule = TOKENS.match(/\.answmsg\.dictated \.answvia::before\{([^}]*)\}/);
   assert.ok(rule, "the sheet draws nothing before a dictated message");
   const body = rule[1];
   const robot = TOKENS.match(/\.answmsg\.agent > :first-child::before\{([^}]*)\}/)![1];
-  // the robot's box, room and drop, word for word
+  // the mark's box is the shape and nothing more: no room of its own on either side, so the
+  // only gap is the space of the words' own type (the no-break space the mark's ::after puts in,
+  // and the space the reader's words already have before it)
+  assert.doesNotMatch(body, /margin/, "the microphone carries room of its own, which is more than one space");
+  assert.match(TOKENS, /\.answvia::after\{content:"\\00a0"\}/, "the microphone is not followed by one no-break space");
+  // and the mark is kept with its word: a browser still breaks a line between the mark's box and
+  // the no-break space after it, so the mark alone could end a line and the next line would start a
+  // space in. the mark itself holds white-space: nowrap, in a rule of its own at the sheet's top
+  // level, so a line can only break before the mark, and no later rule lets it wrap again. the
+  // stand-in lays nothing out, so this reads the sheet; the lines themselves are only measured in a
+  // browser (a typed lead of 1 to 30 words, the mark's getClientRects() one box on the word's line)
+  const sheet = TOKENS.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(sheet, /^\.answvia\{white-space:nowrap\}$/m, "the mark can still be left alone at the end of a line");
+  const wraps = [...sheet.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter(([, selector, decls]) => /\.answvia\b/.test(selector) && /white-space/.test(decls)).map(([, selector]) => selector.trim());
+  assert.deepEqual(wraps, [".answvia"], "another rule lets the mark wrap again");
+  // its bottom stands on the baseline (the robot's drop of -2/15 em hung it under the letters),
+  // as tall as before, 10.3 of the 15px type, and the box is as wide as the shape is
+  assert.match(body, /--mic-rise: 0px;/);
+  assert.match(body, /vertical-align:var\(--mic-rise\)/);
+  assert.match(body, /--mic-h: calc\(10\.3em \/ 15\)/);
+  assert.match(body, /width:calc\(var\(--mic-h\) \* 160 \/ 232\); height:var\(--mic-h\)/);
+  assert.doesNotMatch(body, /vertical-align:calc\(-2em/);
   const box = (text: string) => text.replace(/background:[^;]*;/, "").replace(/\s+/g, " ").trim();
-  assert.equal(box(body), box(robot), "the microphone does not stand where the robot does, at its size");
+  assert.notEqual(box(body), box(robot), "the microphone stands where the robot does, which is lower than the letters");
   // the record button's microphone, Phosphor's microphone-fill with its path unchanged, cut to
   // its own bounds, one solid shape in the robot's own ink, still and with no red
   const PHOSPHOR = "M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0," +
@@ -5168,10 +5190,9 @@ test("the sheet draws the microphone before a dictated message's first word, at 
     "the microphone is not Phosphor's, in the robot's ink");
   assert.doesNotMatch(body, /stroke|ff3b30|--fill|animation|transition/, "a still mark, with no red and no outline");
   for (const page of [DESKTOP, PHONE]) assert.ok(page.includes(PHOSPHOR), "the record button wears the same drawing");
-  // as tall in the box as the line microphone it took over from stood, 20.6 of its 24, and
-  // centred as that one was; as wide as the shape's own 160 by 232 makes it
-  assert.match(body, /no-repeat center \/ 59\.2% 85\.83%;/);
-  assert.ok(Math.abs(85.83 - 20.6 / 24 * 100) < 0.01 && Math.abs(59.2 - 85.83 * 160 / 232) < 0.01);
+  // as tall as the line microphone it took over from stood, 20.6 of its 24 at the robot's 12 of 15
+  assert.match(body, /no-repeat center \/ 100% 100%;/);
+  assert.ok(Math.abs(12 * 20.6 / 24 - 10.3) < 1e-9);
   // the mark is the message's alone, and a voice call's message has none
   assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.dictated|\.dictated[^{,]*::after|\.voice\b/);
 });
