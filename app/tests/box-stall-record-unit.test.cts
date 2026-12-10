@@ -549,11 +549,48 @@ test("a page sends at most thirty stall lines in an hour, then is heard again", 
   assert.equal(await stall(), 1);
 });
 
+test("a page's move that waits for its first frames writes no line for the wait, and still writes one for a stall after it starts", async () => {
+  const f = fixture();
+  const m = move();
+  // the phone's page move (words, waits): its clock is set ahead, 60 s on, and started on the third frame
+  f.context.watchMove(m, "open", "words", true);
+  m.start(f.context.performance.now() + 60000);
+  f.pass(42); f.frame();
+  f.pass(40); f.frame();
+  f.pass(41); f.frame();
+  m.start(f.context.performance.now());   // the clock begins, as the phone's first-frame wait does it
+  for (let i = 0; i < 12; i++) { f.pass(16.7); m.at(i * 0.07); f.frame(); }
+  m.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), [], "three frames of 40 ms before the clock are no stall of the move");
+  // a stall after the clock started is still written, at how far the box had got
+  const g = fixture();
+  const n = move();
+  g.context.watchMove(n, "close", "words", true);
+  n.start(g.context.performance.now() + 60000);
+  g.pass(40); g.frame(); g.pass(40); g.frame();
+  n.start(g.context.performance.now());
+  g.pass(16.7); g.frame();
+  g.pass(16.7); n.at(.2); g.frame();
+  g.pass(70); n.at(.4); g.frame();
+  for (let i = 0; i < 4; i++) { g.pass(16.7); n.at(.5 + i * .1); g.frame(); }
+  n.land(); await settle(); g.timers();
+  const lines = await g.sent();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].message, /^the magic box stood still 70 ms on its way close \(words, 20 percent of the way\)/);
+  // a words move with no wait (a box of text) is timed from its call as it always was
+  const h = fixture();
+  const t = move();
+  h.context.watchMove(t, "open", "words");
+  h.pass(60); h.frame(); h.pass(16.7); h.frame();
+  t.land(); await settle(); h.timers();
+  assert.equal((await h.sent()).length, 1);
+});
+
 test("the board's and the phone's box moves are timed", () => {
   const board = readFileSync(path.join(__dirname, "..", "ts", "pages", "board", "5-board.ts"), "utf8");
   const phone = readFileSync(path.join(__dirname, "..", "ts", "pages", "phone", "8-magic-box-drawer.ts"), "utf8");
   assert.match(board, /MB\.move = move;\n.*\n\s*if \(typeof watchMove === "function"\) watchMove\(move, MB\.view!\.big \? "open" : "close", glides \? "glides" : "words"\);/);
-  assert.match(phone, /PB\.move = move;\n.*\n\s*if \(typeof watchMove === "function"\) watchMove\(move, PB\.view\.big \? "open" : "close", glides \? "glides" : "words"\);/);
+  assert.match(phone, /PB\.move = move;\n.*\n\s*if \(typeof watchMove === "function"\) watchMove\(move, PB\.view\.big \? "open" : "close", glides \? "glides" : "words", pageHeld\);/);
   for (const page of ["index.html", "m.html"]) {
     const html = readFileSync(path.join(__dirname, "..", page), "utf8");
     assert.match(html, /watchMove\(move, /, page + " carries the built call");

@@ -11077,7 +11077,7 @@ let ticketSeat: { top: string; height: string; was: { top: string; height: strin
 // the window's height and the lowest the board may stand in it, as the last fit saw them: a
 // height-only resize is frozen, so the list's share is of the height the board was fitted to
 let fitWindow = { height: 0, bottom: 0 };
-const TICKET_BOX_HEAD = 0.17, TICKET_BOX_FOOT = 0.83;   // the list's top and bottom, as shares of the window's height
+const TICKET_BOX_HEAD = 0.125, TICKET_BOX_FOOT = 0.875;   // the list's top and bottom, as shares of the window's height
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
 const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
@@ -11254,7 +11254,7 @@ function fitStage(){
 }
 
 // the ticket list's height and place: its top stands TICKET_BOX_HEAD of the window's
-// height down and its bottom TICKET_BOX_FOOT of it (17 and 83 percent, so 66 percent
+// height down and its bottom TICKET_BOX_FOOT of it (12.5 and 87.5 percent, so 75 percent
 // tall), whatever the stage's scale is, and no further up or down than the window
 // leaves it (the bar's foot and the frame's foot, each FRAME_CLEAR clear), so it never
 // leaves the window: a window too short for that height gives it the most that stays
@@ -12572,6 +12572,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
@@ -13082,7 +13084,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
                      - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
-             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
+             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD, capH: m.capH,
              width, scaleX: fieldScaleX, clip: r };
   }
 
@@ -13255,6 +13257,22 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     return null;
   }
 
+  // An empty row's line is set in the typewriter face (IBM Plex Mono), whose box
+  // stands a pixel taller above the baseline than the typed words' face at the
+  // same size, and the rect the block is read from is the line's own letters'.
+  // The baseline is that rect's top plus the ascent of the face, and of the size,
+  // the letters were laid in (the span inside the placeholder holds them, and a
+  // narrow row sets them smaller than the holder), so the block stands on the
+  // line's own baseline, the one the typed words' block stands on once a letter
+  // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
+  // is listening) lends its rect to nothing.
+  function cmPlaceholderAscent(view: import("@codemirror/view").EditorView, glyph: unknown, m: FontMetrics){
+    if (glyph || view.state.doc.length) return m.asc;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder || !holder.getClientRects().length) return m.asc;
+    return fmetrics(getComputedStyle(holder.querySelector("span") || holder)).asc;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -13292,7 +13310,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     // scale; the layout-px ascent is scaled into that space before it sets the
     // baseline, and the body-height match runs in the same space
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
-    return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
+    return { x: glyph ? glyph.left : selected.left, base: top + cmPlaceholderAscent(view, glyph, m) * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
              capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
@@ -13387,6 +13405,19 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
              width: generatedFirstAdvance(el, scaleX), scaleX, clip };
   }
 
+  // how far the block reaches, the "taller at the top" shape. in a card's title, 27px, it stands 3.4px
+  // above the capitals' top and a fifth of the size (5.4px) below the line, so the tails of g, j, p, q and y sit
+  // inside it, and it is as tall on every letter. every other field keeps at least the reach it had above the
+  // capitals (about 0.24 of its text size, 4.08px in the 17px typing box) and takes the same fifth below. up is how far
+  // it stands above the baseline (the capitals, then the reach over them), down how far below it, both in the
+  // pixels the fixed overlay is laid in, which is the stage's scale
+  const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_ABOVE_FIELD_EM = 0.24, BLOCK_BELOW_EM = 0.2;
+  function blockBox(fs: number, capH: number | undefined, scale: number, title: boolean){
+    const caps = capH && capH > 0 ? capH : fs * 0.7;
+    const up = (caps + fs * (title ? BLOCK_ABOVE_EM : BLOCK_ABOVE_FIELD_EM)) * scale, down = fs * BLOCK_BELOW_EM * scale;
+    return { up, down, height: up + down };
+  }
+
   let raf = 0, px = 0, py = 0;
   function place(){
     raf = 0;
@@ -13420,17 +13451,9 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     const sx = c.scaleX || 1;
     const bw = Number.isFinite(c.width) && c.width! > 0
       ? c.width! : c.fs * 0.5 * sx;
-    let bh, y;
-    if (!isField && cur.classList.contains("title")){
-      bh = c.capH! * sx + 1;   // one pixel of optical overshoot above the caps
-      y = c.base - bh;
-    } else {
-      // text boxes: 1.1em centered on the glyph band, the accepted look;
-      // the font's full bounding cell read too tall here
-      bh = c.fs * 1.1 * sx;
-      const fbA = c.fbA! * sx, fbD = c.fbD! * sx;
-      y = c.base - fbA + (fbA + fbD - bh) / 2;
-    }
+    // one reach in every field, the title and the typing box alike (blockBox, above)
+    const box = blockBox(c.fs, c.capH, sx, !isField && cur.classList.contains("title"));
+    const bh = box.height, y = c.base - box.up;
     // a caret scrolled out of the field's box must not hover over other ui
     if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||
         c.x + bw < c.clip.left - 1 || c.x > c.clip.right + 5){

@@ -236,7 +236,7 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   // a question card wears no pin at all, and the old wider pin box is gone
   assert.match(TOKENS, /\.qkid > \.trow > \.pinmark\{display:none\}/);
   assert.doesNotMatch(TOKENS, /\+ var\(--q-ind\)\)\}/);
-  // the one thing drawn before the time is a paused card's pause mark (b38f088da, Dec 2): every selector
+  // the one thing drawn before the time is a paused card's mark (b38f088da, Dec 2; a double arrow since Dec 10): every selector
   // that draws there is a working card's that pauses, is paused or wakes, never a pinned or hovered row's
   const selectors = (list: string) => {         // a selector list split at its own commas, not those inside :is()
     const out: string[] = [];

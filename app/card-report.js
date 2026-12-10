@@ -416,13 +416,13 @@
     try { return Number(move.effect && move.effect.getComputedTiming().progress) || 0; } catch (e) { return 0; }
   }
 
-  window.watchMove = function (move, what, how) {
+  window.watchMove = function (move, what, how, waits) {
     if (!page || !move || !move.finished || typeof requestAnimationFrame !== "function") return;
     // a move turned round mid-way: the one before ends where it stopped
     if (moving) landed(moving);
     const start = performance.now();
     const w = { what: plain(what), how: plain(how), start: start, last: entered || start, share: 0,
-      gaps: [], ahead: false, frames: [], tasks: [], work: [], seen: [], done: false };
+      gaps: [], ahead: false, waits: !!waits, began: false, frames: [], tasks: [], work: [], seen: [], done: false };
     moving = w;
     const kinds = typeof PerformanceObserver === "function" ? PerformanceObserver.supportedEntryTypes || [] : [];
     for (const [type, into] of [["long-animation-frame", w.frames], ["longtask", w.tasks]]) {
@@ -439,6 +439,18 @@
       if (moving !== w) return;
       // one that never lands (a move held paused) is let go, as a landed one is
       if (now - w.start > 5000) { landed(w); return; }
+      // a box of words that waits for its first frames to be drawn (waits: a page, which is
+      // laid out once at its landed size as they are drawn) is not moving yet: the frames
+      // before its clock starts are no stall of the move, so none is written down for them
+      // (a "0 percent of the way" line for the wait). the frame that sees the clock begun
+      // starts the count
+      if (w.waits && !w.began) {
+        if (startedAt(move) !== null) w.began = true;
+        w.last = now;
+        w.share = 0;
+        requestAnimationFrame(frame);
+        return;
+      }
       // a glide whose clock has started is drawn off the page's thread: only the wait before it
       // is the page's, so a gap ends where the clock began (Chrome starts a glide at a frame of its
       // own, the page's thread held or not). one the page had held the clock ahead of at the last

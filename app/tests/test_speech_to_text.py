@@ -69,7 +69,12 @@ services, and each key is an obviously fake one made for the run.
              answered hold: 120) is waited for as long as audio keeps coming: open
              without audio for 120 s, an end that waits for the pieces before it until
              none has come for 120 s (one that says skip waits for none), the
-             provider's last words waited for up to 30 s, the words kept 120 s, the
+             provider's last words waited for up to 30 s (45 s once the line to the
+             provider was lost and its sound sent again: the new line is handed a
+             backlog, so a lost-line dictation of half a minute gets its final words
+             and a normal end still stops at 30 s, a lost line that does not finish in
+             45 s answers with the rough words, and a session that does not hold keeps
+             3 s), the words kept 120 s, the
              cap counted in audio taken, a stream that holds a 310 s backlog, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
@@ -2038,6 +2043,72 @@ class StandIn:
         return self.streams[-1]
 
 
+class LineLostStream(StandInStream):
+    """A stream whose line to its provider is lost, as the sessions see it (the
+    stream's own marks: down at the loss, then line 2 open, and the audio held is
+    being sent again). lost_after: seconds after the finish the line is lost, so
+    the end's wait is running when it happens (Dec 9, 8:20 PM: ten seconds after
+    the release); None, lost already when the end comes; NEVER, a line that is
+    never lost. rough: [(seconds after the finish, words)], faint words the
+    provider hands out while the end waits."""
+
+    NEVER = "never"
+
+    def __init__(self, last, delay, lost_after=None, rough=()):
+        super().__init__(last, delay)
+        self.lost_after, self.rough = lost_after, list(rough)
+        if lost_after is None:
+            self._lose()
+
+    def _lose(self):
+        self._down = True
+        asyncio.get_running_loop().call_later(0.5, self._back)
+
+    def _back(self):
+        self.line, self._down = 2, False
+
+    def finish(self):
+        super().finish()
+        loop = asyncio.get_running_loop()
+        if self.lost_after not in (None, self.NEVER):
+            loop.call_later(self.lost_after, self._lose)
+        for seconds, words in self.rough:
+            loop.call_later(seconds, self._event, "update", words)
+
+
+class LosesItsLine(StandIn):
+    def __init__(self, last=(), delay=0.0, lost_after=None, rough=()):
+        super().__init__(last, delay)
+        self.lost_after, self.rough = lost_after, rough
+
+    def open(self, source, model=None):
+        self.streams.append(LineLostStream(self.last, self.delay, self.lost_after, self.rough))
+        return self.streams[-1]
+
+
+class VirtualLoop(asyncio.SelectorEventLoop):
+    """An event loop whose time moves only when every task waits: the sleep the loop
+    would make is skipped and the time put forward by it, so a wait of 45 seconds
+    takes no time and the board's real numbers (30 s, 45 s) are what is tested."""
+
+    def __init__(self):
+        super().__init__()
+        self._now = 0.0
+        select = self._selector.select
+
+        def skipping(timeout=None):
+            events = select(0)
+            if not events:
+                if timeout is None:
+                    raise RuntimeError("nothing is scheduled: the test would wait for ever")
+                self._now += timeout
+            return events
+        self._selector.select = skipping
+
+    def time(self):
+        return self._now
+
+
 class Listed(StandIn):
     """A provider that lists models (a new one needs only its list and open) and notes the model
     it is opened on."""
@@ -2723,8 +2794,112 @@ class Holds(unittest.TestCase):
         gone, _ = self.run_hold(body, last=[("final", "The slow last.")], delay=1.0, end_wait=0.3, hold_last_wait=3.0)
         self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The slow last."]))
 
+    def run_virtual(self, body, provider, hold=True, **options):
+        """body(sessions, provider, sid) runs on a session just started, on an event loop whose
+        time is made-up (VirtualLoop), the board's own numbers in force. Answers body's result
+        and the notes."""
+        notes = Notes()
+        loop = VirtualLoop()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, clock=loop.time, **options)
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1", hold=hold)
+            try:
+                return await body(sessions, provider, sid)
+            finally:
+                await sessions.close_all()
+        try:
+            return loop.run_until_complete(asyncio.wait_for(go(), 600)), notes
+        finally:
+            loop.close()
+
+    @staticmethod
+    async def release(sessions, provider, sid):
+        """A first piece, then the end: its answer and the seconds the end took."""
+        await sessions.audio(sid, 0, tone(0), got=0)
+        began = asyncio.get_running_loop().time()
+        answer = await sessions.end(sid, 1, tone(1), got=0)
+        return answer, asyncio.get_running_loop().time() - began
+
+    @staticmethod
+    def said(answer):
+        return [(e["kind"], e["text"]) for e in answer[1].get("events", [])]
+
+    def test_a_lost_line_whose_resent_sound_needs_more_than_30_seconds_still_gets_its_final_words_within_45(self):
+        # the line is lost 10 s after the release, the sound is sent again on a new one, and the
+        # provider has the final words 38 s after the release (the limit ran out at 30 s on Dec 9)
+        for lost_after in (10.0, None):
+            with self.subTest(lost_after=lost_after):
+                provider = LosesItsLine([("final", "The cleaned up words.")], delay=38.0, lost_after=lost_after,
+                                        rough=[(5.0, "the rough words")])
+                (answer, took), notes = self.run_virtual(self.release, provider)
+                self.assertEqual(answer[0], 200)
+                self.assertEqual(self.said(answer)[-1], ("final", "The cleaned up words."))
+                self.assertTrue(38.0 <= took < 39.0, took)
+                self.assertNotIn("drained", self.ends(notes)[-1], "the provider finished: nothing was cut")
+
+    def test_a_normal_end_still_stops_at_30_seconds_with_the_words_it_has(self):
+        # the same provider, 38 s to its final words, and no line lost
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=38.0, lost_after=LineLostStream.NEVER,
+                                rough=[(5.0, "the rough words")])
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertEqual(answer[0], 200)
+        self.assertEqual(self.said(answer), [("update", "the rough words")], "the rough words land, the final ones are late")
+        self.assertTrue(30.0 <= took < 31.0, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+        self.assertEqual(provider.streams[0].line, 0, "no line was lost")
+
+    def test_a_lost_line_that_does_not_finish_in_45_seconds_answers_at_45_with_the_rough_words(self):
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=60.0, lost_after=10.0,
+                                rough=[(5.0, "the rough"), (30.0, "the rough words so far")])
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertEqual(answer[0], 200)
+        self.assertEqual(self.said(answer), [("update", "the rough words so far")], "each update stands for the phrase so far")
+        self.assertTrue(45.0 <= took < 46.0, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+        self.assertTrue(answer[1]["done"])
+
+    def test_a_line_lost_after_the_30_seconds_ran_out_does_not_move_the_answer(self):
+        # the answer went at 30 s with nothing lost; a line lost at 35 s changes nothing for it
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=60.0, lost_after=35.0)
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertTrue(30.0 <= took < 31.0, took)
+
+    def test_a_session_that_does_not_hold_keeps_the_end_wait_whether_its_line_was_lost_or_not(self):
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=20.0, lost_after=1.0)
+        (answer, took), notes = self.run_virtual(self.release, provider, hold=False)
+        self.assertEqual(self.said(answer), [])
+        self.assertTrue(speech_to_text.END_WAIT <= took < speech_to_text.END_WAIT + 1, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+
+    def test_a_holding_stall_whose_line_was_lost_waits_for_the_final_words_as_the_end_does(self):
+        async def body(sessions, provider, sid):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            await asyncio.sleep(speech_to_text.HOLD_END + 1)        # the stall has begun: its wait runs
+            began = asyncio.get_running_loop().time()
+            gone = await sessions.audio(sid, 1, tone(1), got=0)     # the page's next post is answered when it is over
+            return gone, asyncio.get_running_loop().time() - began
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=40.0, lost_after=5.0)
+        (gone, left), notes = self.run_virtual(body, provider)
+        self.assertEqual((gone[0], self.said(gone)), (410, [("final", "The cleaned up words.")]))
+        self.assertLess(left, 45.0)
+        normal = LosesItsLine([("final", "The cleaned up words.")], delay=40.0, lost_after=LineLostStream.NEVER)
+        (gone, left), notes = self.run_virtual(body, normal)
+        self.assertEqual((gone[0], self.said(gone)), (410, []), "a stall that lost nothing stops at 30 s")
+
+    def test_the_limit_a_line_lost_during_the_wait_moves_is_the_one_the_wait_ends_at(self):
+        # the stream ends 41 s after the release; the end's own limit is then 45 s, which is what the log's
+        # drain waits to (the closing message after the answer): nothing is cut
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=41.0, lost_after=12.0)
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertTrue(41.0 <= took < 42.0, took)
+        self.assertEqual(notes.refusals, [])
+
     def test_the_numbers_a_holding_session_waits_by(self):
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.HOLD_LOST_WAIT, 45.0, "a lost line's wait: 45 s from the release")
+        sessions = speech_to_text.Sessions(lambda *a, **k: None, lambda name: None)
+        self.assertEqual((sessions.hold_last_wait, sessions.hold_lost_wait), (30.0, 45.0))
         # the backlog bound has a constant of its own: it does not grow with the length of a dictation
         self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.BACKLOG_SECONDS * speech_to_text.AUDIO_RATE * 2))
         self.assertGreater(speech_to_text.HELD_MAX, 120 * speech_to_text.AUDIO_RATE * 2)

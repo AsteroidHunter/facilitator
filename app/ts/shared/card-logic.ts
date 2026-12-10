@@ -328,9 +328,11 @@ function installCardPageGuard(win = window){
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
 // that card when the board found the card as the words were written (CardRefs, fmt), with the
 // title the card has now, so a rename shows wherever the card is named (cardTitleNow): a
-// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
-// opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
-// behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
+// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter (the
+// board hands it out with the id "") and is a link too: pressed, it makes the card with exactly that
+// title in the project of the card it was pressed on and opens it (cardLinkMake), as a link to a
+// note that does not exist yet does in Obsidian, and a title in code or behind a backslash stays as
+// typed. Typing [[ in a card's row opens a short list of the cards
 // whose titles match what follows (cards that exist, never a waiting title). While the list stands its keys are its own: the up and down arrows move
 // in it, Enter or Tab writes the pick as [[Title]], and Escape shuts it, so Enter does not
 // send, Tab does not walk on and Escape does not leave the row until the list is gone. Every
@@ -353,6 +355,9 @@ function cardLinkPressReport(id: string, press: CardLinkPress){
 }
 // the cards the list may offer, where a page narrows them; its reading of the board otherwise
 let cardLinkCards: (() => HostBox[]) | null = null;
+// what a page does to read the board again at once (its poll), so the card a press has just made
+// is in the page's reading and can be opened; null leaves it to the page's own next reading
+let cardLinkReadNow: (() => unknown) | null = null;
 
 // where a [[ is being written at the caret: the words typed after it, where they start, and
 // where the pick would end, which is past a title already closed after the caret so a pick
@@ -594,15 +599,17 @@ function installCardLinks(win: Window){
     liftKind = e.pointerType; liftAt = e.timeStamp;
   }, { capture: true, passive: true });
   win.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
-    const link = e.target?.closest?.(".cardlink");
-    const id = link?.dataset.card;
+    const link = e.target?.closest?.(".cardlink, .cardwait");
+    // a title no card has yet (.cardwait) carries its title, not a card
+    const waits = !!link && link.dataset.wait !== undefined;
+    const id = waits ? link.dataset.wait : link?.dataset.card;
     if (!link || !id || e.button) return;
     const kind = (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "") || e.pointerType;
     const finger = kind === "touch" || kind === "pen";
     const held = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift", e.altKey && "alt"].filter(key => !!key);
     const keys = held.length > 1 ? "several" : held[0] || "";
     const told = (opened: boolean, why: CardLinkPress["why"]) => {
-      try { if (cardLinkPressed) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
+      try { if (cardLinkPressed && !waits) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
     };
     // a click with a key held is the browser's own (the menu, a pick made longer). a finger's tap
     // is a tap whatever keys a keyboard paired with the phone holds: with Control held there,
@@ -612,10 +619,45 @@ function installCardLinks(win: Window){
     const picked = win.getSelection();
     if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)){ told(false, "picked"); return; }
     e.preventDefault(); e.stopImmediatePropagation();
+    if (waits){ cardLinkMake(link as HTMLElement); return; }
     const opened = !!cardLinkOpen && !!cardLinkOpen(id);
     told(opened, opened ? "" : "page");
   }, true);
   win.addEventListener("resize", cardLinkClose);
+}
+// a press on a title no card has yet: the board makes the card with exactly that title in the project
+// of the card the title was pressed on (POST /create, as every card is made; once=1 says the title is
+// the card's, and a card that has it by now is answered and none made, so two presses, here or in
+// another window, make one card; from= links the card pressed on to it, as the title's own waiting
+// link does), and this page opens it, as a press on any link to a card does. A press while the board
+// does not answer makes nothing: it says so. A second press on the same title while the first is out
+// is the first's
+const cardLinkMaking = new Set<string>();
+async function cardLinkMake(link: HTMLElement){
+  const title = link.dataset.wait || "";
+  const holder = link.closest<HTMLElement>("article.box");
+  const from = holder ? holder.id.replace(/^box-/, "") : cardTrailNow ? cardTrailNow() : null;
+  const project = from ? stateBoxOf(from)?.project : null;
+  if (!title || !from || !project) return;
+  const key = project + "\n" + title;
+  if (cardLinkMaking.has(key)) return;
+  cardLinkMaking.add(key);
+  try {
+    let said: { ok?: boolean; id?: string } | null = null;
+    try {
+      const r = await fetch("/create?project=" + encodeURIComponent(project) + "&once=1&from=" + encodeURIComponent(from) + "&src=missing-link",
+        { method: "POST", body: title, signal: AbortSignal.timeout(OP_TRY_MS) });
+      said = r.ok ? await r.json() : null;
+    } catch (_) { said = null; }
+    const made = said && said.ok ? said.id : "";
+    if (!made){ showNotice("That card could not be made. Try again."); return; }
+    // the board's card is in this page's next reading: read it now, and open the card once it is there
+    for (let tries = 0; tries < 12; tries++){
+      if (cardLinkOpen && cardLinkOpen(made)) return;
+      if (cardLinkReadNow){ try { await cardLinkReadNow(); } catch (_) {} }
+      await new Promise(done => setTimeout(done, 250));
+    }
+  } finally { cardLinkMaking.delete(key); }
 }
 
 // ---- the cards a window has shown, for back and forward -----------------------------
@@ -2008,7 +2050,7 @@ function ticketGreen(b: HostBox){
 // a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
 // conversation, which takes the work up by itself. the card stays green, the board holds its work clock
 // still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
-// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a double arrow
 // (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
 function ticketPaused(b: HostBox){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
 

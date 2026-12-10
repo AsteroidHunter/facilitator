@@ -65,6 +65,23 @@
     return escapeHTML(value);
   }
 
+  // Whether a press on a waiting title could make its card: the server (POST /create once=1) refuses a
+  // title over 80 characters and one that asks for an Omni ticket (its _omni_entry: the words are
+  // exactly omni, omni card or omni ticket, the last two with one number N or #N).
+  function waitMakeable(title: string) {
+    if (title.length > 80) return false;
+    const words = new Set(title.toLowerCase().split(/\s+/).filter(Boolean));
+    if (!words.has("omni")) return true;
+    words.delete("omni");
+    let kinds = 0, numbers = 0;
+    for (const word of words) {
+      if (word === "card" || word === "ticket") kinds += 1;
+      else if (/^#?[1-9][0-9]*$/.test(word) && Number(word.replace("#", "")) <= Number.MAX_SAFE_INTEGER) numbers += 1;
+      else return true;
+    }
+    return !(kinds <= 1 && numbers <= (kinds ? 1 : 0));
+  }
+
   function unwrapTarget(raw: unknown) {
     let value = String(raw == null ? "" : raw).trim();
     if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
@@ -400,9 +417,14 @@
             i = at + named[0].length;
             continue;
           }
-          // a title no card has yet: the title drawn fainter, as no link and with nothing to open
+          // a title no card has yet: the title drawn fainter, still a link: a click or tap on it makes the
+          // card with exactly this title (data-wait, the page's card-logic.js) and opens it
           if (named && parts && card === "" && !held) {
-            html += opening + '<span class="cardwait"' + tip(parts.title) + ">" + shown(parts.title) + "</span>" + closing;
+            // a title over 80 characters, or one that asks for an Omni ticket, can never name a card made by a
+            // press (the server's 400), so it stays faint text, not pressable
+            const makeable = waitMakeable(parts.title);
+            html += opening + '<span class="cardwait"' + (makeable ? ' role="link" data-wait="' + escapeAttribute(parts.title) + '"' : "") + tip(parts.title) + ">" +
+                    shown(parts.title) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }

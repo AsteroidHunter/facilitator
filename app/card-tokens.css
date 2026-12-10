@@ -26,9 +26,10 @@
      those links alone. 7.6:1 on white, 6.8:1 on the bubble grey and 5.5:1 on
      the answer's selection grey */
   --cardlink:#5535CC;
-  /* the same ink for a title no card has yet, at 72% on the card's white: 4.0:1
-     on white, so it still reads, and lighter than the link beside it */
-  --cardlink-wait:color-mix(in srgb, var(--cardlink) 72%, var(--card));
+  /* the same ink for a title no card has yet, at 55% on the card's white: 2.8:1
+     on white, so it still reads and is plainly a link, and is plainly lighter than
+     the link beside it (the 72% it had before looked like the same link) */
+  --cardlink-wait:color-mix(in srgb, var(--cardlink) 55%, var(--card));
   /* the answer's read-only caret and its selection (see "the answer's read-only
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
@@ -168,9 +169,10 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. a working card shows no | / - \ frame, since its clock
    ("0:00" from the moment it turns green) takes the place of the frame's
-   ::before (.timed, below). the restart cover's spinner, the update panel's and
-   Home's refresh marker still turn that frame, drawn in the title's ink in the
-   board's mono at the box's size, --cardspin-s.
+   ::before (.timed, below). the restart cover's spinner and the update panel's
+   still turn that frame, drawn in the title's ink in the board's mono at the
+   box's size, --cardspin-s. Home's refresh marker turns the same shared frames
+   in the "Last updated" line's own font, size and colour.
    in doing, where the sun is off, the clock of a green card takes the sun's
    place on both pages: it stands in the sun's own cell of the bar's grid,
    centred, so it shares the centre of the sun's mark by construction, and the
@@ -302,14 +304,15 @@
    conversation, which takes the work up by itself. the card stays green and its work clock
    stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
    white with fine diagonal stripes in the working green, its title and its stopped clock in a
-   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   softer ink, and the clock's own time beside the double arrow in the working green, with no edge,
    frame, ring or shade the other tickets lack, and nothing down its left side. the open card
    has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
    over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
    digits alone show the pause and nothing in the bar moves or changes width. every value of the
    look is here and nowhere else, so the look can be swapped in one place.
-   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
-   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   the ticket's mark is the "relay chevrons" mock's double arrow (two round-capped chevrons, stroke 2.6, in
+   a 12.404 by 11.808 box, the back one at .38 opacity and the front one solid) drawn as a mask in the
+   working green, so the back chevron shows the working green lighter. it is as tall as the digits are drawn: a round digit
    (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
    its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
    (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
@@ -336,8 +339,8 @@
   --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
   --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
   --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
-  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
-  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0.095 0.095 12.404 11.808' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.4 1.4 L6 6 L1.4 10.6' stroke-opacity='.38'/%3E%3Cpath d='M6.6 1.4 L11.2 6 L6.6 10.6'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 12.404 / 11.808); --pause-gap:.32em; --pause-lsb:.06em;
 }
 .trow.working.paused, .trow.working.waking{
   background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
@@ -723,9 +726,12 @@
   -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
 .cardmd .cardlink:hover{color:var(--cardlink); text-decoration:none}
 /* a title in [[ ]] that no card has yet (CardMarkdown): the card-link ink at lower strength, never
-   underlined and not a link, so a click or tap on it does nothing. it becomes a .cardlink once a
-   card has the title */
-.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none}
+   underlined, and still a link: a click or tap on it makes the card with that title and opens it
+   (cardLinkMake, card-logic.js). it becomes a .cardlink once a card has the title */
+.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none;
+  -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
+.cardmd .cardwait[data-wait]{cursor:pointer}
+.cardmd .cardwait:hover{color:var(--cardlink-wait); text-decoration:none}
 .cardmd .shot{display:block; max-width:100%; border-radius:calc(6 * var(--u)); margin:calc(8 * var(--u)) auto}
 .cardmd .shotgrid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   gap:calc(8 * var(--u)); margin:calc(8 * var(--u)) 0 calc(9 * var(--u)); align-items:start}
