@@ -409,6 +409,14 @@ class Stream:
         cut = min(max(at - at % 2, self._kept_at), self._kept_at + len(self._kept)) - self._kept_at
         return has_sound_after(self._kept, cut)
 
+    @property
+    def lost_line(self) -> bool:
+        """A line of this stream was lost (speechlost) and the audio is being sent
+        again on a new one, or the new one is still being opened: the stream is
+        behind, as a backlog handed to a provider all at once is (the sessions'
+        HOLD_LOST_WAIT)."""
+        return self._down or self.line > 1
+
     def give_up(self) -> None:
         """The end's wait is over: a stream that lost its line and has opened no
         new one since fails as unreachable, so the page says the provider could
@@ -1156,7 +1164,9 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # session holds: the end waits for the pieces before it for as long as audio
 # keeps coming within HOLD_END (an end that says skip, which a page sends when it
 # has given up, waits for none), the provider's last words are waited for up to
-# HOLD_LAST_WAIT, the session is ended for want of audio after HOLD_END and not
+# HOLD_LAST_WAIT (HOLD_LOST_WAIT when the line to the provider was lost and the
+# audio sent again on a new one: that backlog takes longer to be heard), the
+# session is ended for want of audio after HOLD_END and not
 # IDLE_END, its words are kept HOLD_END and not STALL_KEEP, and TOTAL_END caps
 # the audio it has taken, not the time it has been open (a link that carries half
 # of real time takes twice as long to carry a dictation, and the session ends as
@@ -1218,6 +1228,13 @@ HOLD_LAST_WAIT = 30.0    # a holding session: seconds the provider is waited for
                          # takes audio faster than real time at about 1.25 times it) is catching up when the
                          # end comes, and answers with its last words later than usual; one that is healthy
                          # answers in about half a second, so only a slow one is waited for
+HOLD_LOST_WAIT = 45.0    # the same wait for a holding session whose line to the provider was lost (the lines,
+                         # above): the new line is handed the audio held since the last finished phrase all at
+                         # once, and at about 1.25 times real time a dictation of half a minute needs most of
+                         # half a minute more (Dec 9, 8:20 PM: 31.3 s of sound sent again 7.8 s after the loss,
+                         # and the 30 s ran out before its final words came). Counted, like HOLD_LAST_WAIT,
+                         # from the moment the provider is told no more audio comes; a line lost during the
+                         # wait counts too. Every other end keeps HOLD_LAST_WAIT
 REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 
@@ -1297,12 +1314,12 @@ class Sessions:
                  idle: float = IDLE_END, total: float = TOTAL_END, end_wait: float = END_WAIT,
                  gap_wait: float = GAP_WAIT, reap_every: float = REAP_EVERY, keep: float = STALL_KEEP,
                  hold_end: float = HOLD_END, hold_last_wait: float = HOLD_LAST_WAIT,
-                 clock=time.monotonic) -> None:
+                 hold_lost_wait: float = HOLD_LOST_WAIT, clock=time.monotonic) -> None:
         self.note, self.refused = note, refused
         self.most, self.held_ahead, self.idle, self.total = most, held_ahead, idle, total
         self.end_wait, self.gap_wait, self.reap_every, self.clock = end_wait, gap_wait, reap_every, clock
         self.keep = keep
-        self.hold_end, self.hold_last_wait = hold_end, hold_last_wait
+        self.hold_end, self.hold_last_wait, self.hold_lost_wait = hold_end, hold_last_wait, hold_lost_wait
         self.open: dict[str, Session] = {}
         self.stalled: dict[str, Stalled] = {}
         self._releases: set = set()
@@ -1390,7 +1407,8 @@ class Sessions:
         """The last piece (perhaps empty), then the provider's last words,
         waited for up to END_WAIT after the pieces before it (up to GAP_WAIT),
         and the session closed; for a holding session, up to HOLD_LAST_WAIT after
-        the pieces before it, waited for until none has come for HOLD_END. skip:
+        the pieces before it (HOLD_LOST_WAIT once its provider's line was lost),
+        waited for until none has come for HOLD_END. skip:
         nothing more comes, the pieces before it are not waited for. An end with
         no audio for a session that has taken none frees it at once (why: skipped). An end sent
         again while the first is still being answered waits for it and is then
@@ -1461,7 +1479,8 @@ class Sessions:
         waited for (GAP_WAIT; a holding session's, until none has come for
         HOLD_END, as the reaper sees it; none, when the end says skip), the
         provider told no more audio comes and its last words waited for (END_WAIT;
-        HOLD_LAST_WAIT for a holding session), the session closed. For a page that
+        HOLD_LAST_WAIT for a holding session, HOLD_LOST_WAIT once its line was
+        lost), the session closed. For a page that
         says got the events it was handed are kept, so an answer lost on the way
         can be answered again (_gone)."""
         session.ending = True
@@ -1478,11 +1497,9 @@ class Sessions:
         session.gap_ms = round((self.clock() - waited) * 1000)
         self._flush_held(session)
         began = self.clock()
-        ends = asyncio.get_running_loop().time() + self._last_wait(session)
+        began_at = asyncio.get_running_loop().time()
         session.stream.finish()
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout_at(ends):
-                await session.stream.last_words()
+        ends = await self._wait_last_words(session, began_at)
         # a stream still without a line to its provider fails now, so the answer says so
         session.stream.give_up()
         # the end is answered when the provider's last words are in: its final
@@ -1556,8 +1573,36 @@ class Sessions:
             self._flush(session)
 
     def _last_wait(self, session: Session) -> float:
-        """Seconds the provider is waited for at the end, for its last words."""
-        return self.hold_last_wait if session.hold else self.end_wait
+        """Seconds the provider is waited for at the end, for its last words: END_WAIT;
+        HOLD_LAST_WAIT for a holding session; and HOLD_LOST_WAIT for a holding session
+        whose provider's line was lost, which was handed the audio again all at once
+        and is catching up. A session that does not hold keeps END_WAIT, line lost or not."""
+        if not session.hold:
+            return self.end_wait
+        if session.stream.lost_line:
+            return max(self.hold_last_wait, self.hold_lost_wait)
+        return self.hold_last_wait
+
+    async def _wait_last_words(self, session: Session, began_at: float) -> float:
+        """Waits for the provider's last words (Stream.last_words) until _last_wait
+        seconds after began_at (the loop's time, when the provider was told no more
+        audio comes), and answers the time the wait ran to. The limit is looked at
+        again each time it is reached: a line is often lost during the wait (Dec 9,
+        8:20 PM: ten seconds after the release), and the wait then runs on to the
+        longer limit of a stream that lost its line."""
+        loop = asyncio.get_running_loop()
+        waiting = asyncio.ensure_future(session.stream.last_words())
+        try:
+            while True:
+                ends = began_at + self._last_wait(session)
+                if waiting.done() or loop.time() >= ends:
+                    return ends
+                await asyncio.wait({waiting}, timeout=ends - loop.time())
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await waiting
 
     async def _gone(self, sid: str, got: int | None = None) -> tuple[int, dict]:
         """The answer for a session that is not open: 410 {kind: ended}, and for
@@ -1613,14 +1658,13 @@ class Sessions:
 
     async def _finish_stalled(self, session: Session, kept: Stalled, why: str = "idle") -> None:
         began = self.clock()
-        ends = asyncio.get_running_loop().time() + self._last_wait(session)
+        began_at = asyncio.get_running_loop().time()
+        ends = began_at + self._last_wait(session)
         answer_ms = None
         try:
             self._flush_held(session)
             session.stream.finish()
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout_at(ends):
-                    await session.stream.last_words()
+            ends = await self._wait_last_words(session, began_at)
             session.stream.give_up()
             answer_ms = round((self.clock() - began) * 1000)
             session.stream.answered()
