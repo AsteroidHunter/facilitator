@@ -9172,7 +9172,9 @@ def _claim_brings(b: dict) -> bool:
     section = _section_of(b)
     if not section:
         return False
-    if b.get("reminder_pending"):
+    # a reminder set silent leaves the card where the person put it; any other
+    # reminder or follow-up brings it, and so does a silent one's company
+    if any(not _silent_post(m) for m in b.get("reminder_pending") or []):
         return True
     filed = b.get(SECTION_STAMPS[section])
     filed = filed if isinstance(filed, (int, float)) else None
@@ -15432,7 +15434,7 @@ SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
 SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put among a card's messages
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
-SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
+SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound", "silent")
 SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
 _SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
@@ -16462,6 +16464,46 @@ def _reminder_post(card: dict, sid: str) -> dict | None:
                  if isinstance(m.get("reminder"), dict) and m["reminder"].get("id") == sid), None)
 
 
+def _sched_set_silent(s: dict, silent: bool) -> None:
+    """A reminder set silent (true) or not: on its card the board posts no
+    agent reply that answers none of the person's words (_post_reply)."""
+    if silent:
+        s["silent"] = True
+    else:
+        s.pop("silent", None)
+
+
+def _silent_post(m: dict) -> bool:
+    """Whether a reminder's post carries the silent mark it was set with, kept on
+    the post so the last run of a reminder, which is removed before it is
+    claimed, stays silent."""
+    return isinstance(m.get("reminder"), dict) and m["reminder"].get("silent") is True
+
+
+def _held_reminders(box: dict, lane: str) -> list:
+    """The reminder posts the claim in force on the card holds."""
+    held = set(box.get("reminder_held") or []) if _state["busy"].get(lane) == box["id"] else set()
+    return [m for m in box.get("reminder_pending") or [] if m.get("mid") in held]
+
+
+def _silent_card(box: dict, lane: str = "") -> bool:
+    """Whether a reminder set silent is on the card, or the claim in force holds
+    a post of one."""
+    return (any(s.get("silent") is True for s in _card_schedules(box))
+            or any(_silent_post(m) for m in _held_reminders(box, lane)))
+
+
+def _answers_person(box: dict, lane: str) -> bool:
+    """Whether a reply on the card now answers the person's own words: the
+    claim in force handed over a message of theirs or one typed in the card's
+    widget, or a turn that posted nothing read some and left them for the next
+    reply (batch)."""
+    held = set(_state["claimed"][lane]) if _state["busy"].get(lane) == box["id"] else set()
+    return (any(m.get("mid") in held for m in box.get("pending") or [])
+            or bool(held and box.get("widget_held")) or bool(box.get("batch"))
+            or any(not _silent_post(m) for m in _held_reminders(box, lane)))
+
+
 def _schedule_out(s: dict, waiting: bool = False) -> dict:
     """One schedule as an agent reads it back."""
     tz = _sched_tz(s)
@@ -16483,6 +16525,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
         out["paused"] = True
     if _sched_sound(s) is not None:
         out["sound"] = _sched_sound(s)
+    if s.get("silent") is True:
+        out["silent"] = True
     if _a_time(s.get("last")):
         out["last"] = _sched_iso(s["last"], tz)
     if _a_time(s.get("lastDue")):
@@ -16568,7 +16612,11 @@ def _post_schedule(q: Query, text: str):
     sound, refused = _schedule_sound(asked)
     if refused:
         return refused
+    if "silent" in asked and not isinstance(asked["silent"], bool):
+        return 400, {"error": "silent is true, for a reminder whose runs never post on its card, or false"}
     if "after" in asked or "latest" in asked:
+        if "silent" in asked:
+            return 400, {"error": "a follow-up has no silent: it is for a reminder that goes off at a time"}
         return _post_followup(q, bid, asked, words)
     if "at" not in asked and "every" not in asked:
         return 400, {"error": 'say when: "at" for one time, or "every" to repeat'}
@@ -16585,10 +16633,10 @@ def _post_schedule(q: Query, text: str):
                            fixed="at" in asked and _sched_has_offset(asked["at"]))
     except ValueError as refused:
         return 400, {"error": str(refused)}
-    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound)
+    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound, asked.get("silent"))
 
 
-def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED):
+def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED, silent=None):
     """Keep a schedule worked out by _post_schedule, under the board's lock:
     the same request again is the one already kept. A sound named on it is
     not part of what makes two requests the same: the one kept takes the
@@ -16604,6 +16652,12 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
                  and s.get("until") == plan["until"] and s.get("count") == plan["count"]
                  and bool(s.get("fixed")) == plan["fixed"]), None)
     if same is not None:
+        if silent is not None and bool(same.get("silent")) != silent:
+            _sched_set_silent(same, silent)
+            if not _silent_card(box):
+                box.pop("silent_reply", None)   # taken away: what comes next posts
+            _op_here()
+            _save()
         if sound is not _SOUND_UNASKED and sound != _sched_sound(same):
             before = _history_record(box, same)
             _sched_set_sound(same, sound)
@@ -16624,6 +16678,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
     _sched_set_sound(rec, sound)
+    _sched_set_silent(rec, bool(silent))
     if plan["rule"]:
         rec["rule"], rec["anchor"] = plan["rule"], plan["first"]
     for name in ("until", "count"):
@@ -17058,6 +17113,10 @@ def _post_schedule_edit(q: Query, text: str):
             return 400, {"error": str(refused)}
         if sound is not _SOUND_UNASKED:
             change["sound"] = sound
+        if "silent" in asked:
+            if not isinstance(asked["silent"], bool):
+                return 400, {"error": "silent is true, for a reminder whose runs never post on its card, or false"}
+            change["silent"] = asked["silent"]
         answer = _run_state_request(_schedule_apply, q, seen, change, words, zone, now, asked)
         if answer is not None:
             return answer
@@ -17115,6 +17174,10 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
         s["text"] = words
     if "sound" in change:
         _sched_set_sound(s, change["sound"])
+    if "silent" in change:
+        _sched_set_silent(s, change["silent"])
+        if not _silent_card(box):
+            box.pop("silent_reply", None)   # taken away: what comes next posts
     plan = change["plan"]
     until, count = (plan["until"], plan["count"]) if plan else (change["until"], change["count"])
     if plan:
@@ -17174,6 +17237,8 @@ def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, n
     meta["by"] = s.get("by") if isinstance(s.get("by"), str) else ""
     meta["made"] = _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None
     meta["snoozed"] = _snooze_out(snoozed, tz, False) if snoozed else None
+    if s.get("silent") is True:
+        meta["silent"] = True
     return meta
 
 
@@ -19213,6 +19278,27 @@ def _post_reply(q: Query, text: str):
             return 409, {"error": "the card has had another reply since", "answered": True}
         if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(lane) == bid):
             return 409, {"error": "words wait on the card for its agent", "waiting": True}
+        # a card holding a reminder set silent takes no reply that answers none of
+        # the person's words: the reminder's own turn, a worker's result and an
+        # agent's own post are let go unposted, as a turn with no message is
+        # (/release), and the reminder counts as handled. The operator's report of
+        # an agent that could not start (report=) still lands
+        # a request for the person's OK (doing=1, steps=, alone=1) is for the person,
+        # so it posts; a claimless post is let go only while the card's last reply
+        # is still the one a quiet turn left (after the person's answer posts, a
+        # worker's result for it posts too); no mark means post
+        busy_here = _state["busy"].get(lane) == bid
+        last_reply = box.get("reply_id", "")
+        if (q.agent and not q.one("report") and "doing" not in q and "steps" not in q and not alone
+                and not _answers_person(box, lane)
+                and (_silent_card(box, lane) if busy_here else box.get("silent_reply") == last_reply)):
+            if busy_here:
+                status, said = _post_release(q, "")
+                if status != 200:
+                    return status, said
+            else:
+                _info("silenced", bid, chars=len(text))
+            return 200, {"ok": True, "posted": False, "silent": True}
         # the steps this reply takes: the card's owed ones, then the staged ones. A
         # stage the board does not hold refuses the reply, nothing stored
         staged_steps = None
@@ -19492,6 +19578,8 @@ def _post_release(q: Query, text: str):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         held = set(_state["claimed"][lane])
         words = any(m["mid"] in held for m in box["pending"])
+        if _silent_card(box, lane) and not _answers_person(box, lane):
+            box["silent_reply"] = box.get("reply_id", "")
         _release_claim(box, kept=True)
         if words and not _waiting(box) and (box.get("agent_ts") or box["replies"]):
             # the person's words were let go unanswered and nothing else waits: the card
