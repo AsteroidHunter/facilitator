@@ -1,7 +1,7 @@
 // The white at the foot of a card is set by the reader's own numbers (the design export, the Mac's and the
 // iPhone's columns), read by one set of tokens on each page: the gap from the lowest letters you can see down to the
 // bar's line (--foot-above: 19 on the Mac, 15 on the iPhone), from the line down to the tops of the typed letters
-// (--foot-below: 14 and 14), from the typed letters' lowest ink down to the card's edge (--foot-under: 20 and 14), and
+// (--foot-below: 16 and 14), from the typed letters' lowest ink down to the card's edge (--foot-under: 21 and 16), and
 // the answer's fade at its foot: the words gone at the clear air, half there at 32 (22) and whole at 42 (35) over the
 // line. The answer's run-out, the fade, the seat of a waiting message and the typing row all read them, so none can
 // drift from the others, and the bar has no floor of its own height any more (the 44 that held it up under the Mac's
@@ -102,22 +102,22 @@ function gaps(vars: Record<string, string>, face: typeof FACE.mac) {
 }
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a.toFixed(2)} is not within ${tol} of ${b}`);
 
-test("the Mac at text size 110 draws the export: 19 over the line, 14 under it, 20 to the card's edge, the fade at 3.5, 32 and 42", () => {
+test("the Mac at text size 110 draws the export: 19 over the line, 16 under it, 21 to the card's edge, the fade at 3.5, 32 and 42", () => {
   const g = gaps(MAC(1.1), FACE.mac);
   near(g.above, 19, 1, "the gap above the bar");
-  near(g.below, 14, 1, "the gap below the bar");
-  near(g.under, 20, 1, "the white under the typed words");
+  near(g.below, 16, 1, "the gap below the bar");
+  near(g.under, 21, 1, "the white under the typed words");
   near(g.word, 19, 1, "a delivered message: the word Delivered over the bar");
   near(g.fade[0], 3.5, 0.01, "where the words are fully hidden");
   near(g.fade[1], 32, 0.01, "where the words are half faded");
   near(g.fade[2], 42, 0.01, "how far up the fade reaches");
 });
 
-test("the iPhone at text size 110 draws the export: 15 over the line, 14 under it, 14 to the card's edge, the fade at 3.45, 22 and 35", () => {
+test("the iPhone at text size 110 draws the export: 15 over the line, 14 under it, 16 to the card's edge, the fade at 3.45, 22 and 35", () => {
   const g = gaps(PHN(1.1), FACE.phone);
   near(g.above, 15, 1, "the gap above the bar");
   near(g.below, 14, 1, "the gap below the bar");
-  near(g.under, 14, 1, "the white under the typed words");
+  near(g.under, 16, 1, "the white under the typed words");
   near(g.word, 15, 1, "a delivered message: the word Delivered over the bar");
   near(g.fade[0], 3.45, 0.01, "where the words are fully hidden");
   near(g.fade[1], 22, 0.01, "where the words are half faded");
@@ -126,8 +126,8 @@ test("the iPhone at text size 110 draws the export: 15 over the line, 14 under i
 
 test("the tokens are the export's numbers, written once on each page", () => {
   for (const [name, vars, want] of [
-    ["Mac", MAC(1.1), { above: 19, below: 14, under: 20, half: 28.5, top: 38.5 }],
-    ["iPhone", PHN(1.1, 1), { above: 15, below: 14, under: 14, half: 22 - 3.5, top: 35 - 3.5 }],
+    ["Mac", MAC(1.1), { above: 19, below: 16, under: 21, half: 28.5, top: 38.5 }],
+    ["iPhone", PHN(1.1, 1), { above: 15, below: 14, under: 16, half: 22 - 3.5, top: 35 - 3.5 }],
   ] as const) {
     near(px(vars, "--foot-above"), want.above, 1e-9, `${name}: --foot-above`);
     near(px(vars, "--foot-below"), want.below, 1e-9, `${name}: --foot-below`);
@@ -141,8 +141,8 @@ test("the gaps and the fade follow the text size: at any size they are the 110 n
   for (const ts of [0.85, 1, 1.3]) {
     const k = ts / 1.1;
     for (const [name, vars, want] of [
-      ["Mac", MAC(ts), { above: 19, below: 14, under: 20, half: 28.5, top: 38.5 }],
-      ["iPhone", PHN(ts, 1), { above: 15, below: 14, under: 14, half: 22 - 3.5, top: 35 - 3.5 }],
+      ["Mac", MAC(ts), { above: 19, below: 16, under: 21, half: 28.5, top: 38.5 }],
+      ["iPhone", PHN(ts, 1), { above: 15, below: 14, under: 16, half: 22 - 3.5, top: 35 - 3.5 }],
     ] as const) {
       near(px(vars, "--foot-above"), want.above * k, 1e-9, `${name} at ${ts}: --foot-above`);
       near(px(vars, "--foot-below"), want.below * k, 1e-9, `${name} at ${ts}: --foot-below`);
