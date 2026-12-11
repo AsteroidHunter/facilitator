@@ -31,6 +31,10 @@ interface HTMLElement {
   _up?: number;
   // the answer's scroll left to its end, written as --foot-left (footLeft, index.html, m.html)
   _left?: number;
+  // and dropBand's, the mirror at the foot of the typing row
+  _dfade?: number;
+  _dair?: number;
+  _down2?: number;
   // and on the phone's card list, how far a section can still scroll down (tickBands,
   // m.html)
   _down?: number;
