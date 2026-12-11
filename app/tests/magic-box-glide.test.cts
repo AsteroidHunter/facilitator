@@ -205,7 +205,7 @@ test("the board and the phone glide their box inside its cut, the outermost box 
   const board = read("index.html"), phone = read("m.html"), logic = read("card-logic.js");
   // the board: the box inside its four boxes, which are no boxes at rest, and which, gliding, stand
   // over the shade and let clicks through to it and to the box, the box still in the innermost and whole
-  assert.match(board, /if \(magicGlides\(parts\)\) \[move, \.\.\.MB\.moveParts\] = boxGlide\(MB\.el, parts, from\.seen, to \|\| null, time\);/);
+  assert.match(board, /const parts = magicParts\(\), glides = magicGlides\(parts\);\s*let move;\s*if \(glides\) \[move, \.\.\.MB\.moveParts\] = boxGlide\(MB\.el, parts, from\.seen, to \|\| null, time\);/);
   assert.match(board, /MB\.cut = \[\.\.\.document\.querySelectorAll\("\.mbcut"\)\];/);
   assert.match(board, /return \{ \.\.\.MB\.view\.parts\(\), cut: MB\.cut, veil: MB\.veil \};/);
   assert.match(board, /function magicMoveOff\(keep\)\{[\s\S]*?if \(MB\.cut && MB\.cut\.length\)\{ MB\.cut\[0\]\.classList\.remove\("gliding"\); MB\.cut\[0\]\.style\.filter = ""; \}[\s\S]*?void getComputedStyle\(MB\.el\)\.opacity;\s*MB\.el\.classList\.remove\("moving"\);/);
@@ -229,7 +229,7 @@ test("the board and the phone glide their box inside its cut, the outermost box 
   assert.match(phone, /if \(!was \|\| PB\.view\.waiting\(\) \|\| boxGlides\(phoneMagicParts\(\)\)\) PB\.el\.classList\.add\("full"\);/);
   assert.match(phone, /function phoneMagicLift\(on\)\{\s*const top = PB\.cut\[0\];\s*if \(on\)\{\s*top\.setAttribute\("popover", "manual"\);\s*if \(!top\.matches\(":popover-open"\)\) top\.showPopover\(\);\s*return;\s*\}\s*try \{ top\.hidePopover\(\); \} catch \(e\) \{\}\s*top\.removeAttribute\("popover"\);\s*\}/);
   assert.doesNotMatch(phone, /PB\.el\.showPopover\(\)|PB\.el\.setAttribute\("popover"/, "the box never goes up on its own");
-  assert.match(phone, /function phoneMagicMoveOff\(moves\)\{\s*for \(const a of moves\) a\.cancel\(\);\s*PB\.cut\[0\]\.classList\.remove\("gliding"\);\s*PB\.cut\[0\]\.style\.filter = "";\s*\}/);
+  assert.match(phone, /function phoneMagicMoveOff\(moves\)\{\s*for \(const a of moves\) a\.cancel\(\);\s*phoneMagicLetPageGo\(\);\s*PB\.cut\[0\]\.classList\.remove\("gliding"\);\s*PB\.cut\[0\]\.style\.filter = "";\s*\}/);
   assert.match(phone, /\.mbcut\{display:contents\}/);
   assert.match(phone, /\.mbcut:popover-open\{display:block; position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;\s*background:none; color:inherit; overflow:visible; max-width:none; max-height:none; pointer-events:none\}/);
   assert.match(phone, /\.mbcut:popover-open #mbface\{pointer-events:auto\}/);
