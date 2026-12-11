@@ -598,6 +598,7 @@ interface ComposeFormatApi {
     selection: { anchor: number };
   } | null;
   listening(ta: unknown, state: ListeningState | null): void;
+  dictating(ta: unknown): boolean;
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
   drawnScroll(ta: unknown): number;
@@ -611,6 +612,22 @@ interface ComposeFormatApi {
   dictatedFrom(ta: unknown): number;
   outgoingAt(text: string, at: number): number;
   wordsFrom(text: string, at: number, words: string, from: number): number;
+}
+// a line in a reply box's scrolled content, top and bottom in the scroller's own pixels
+interface ComposeBand {
+  top: number;
+  bottom: number;
+}
+// a listening open on a reply box (ComposeFormat.dictating): the line the newest words
+// stood on at the last update, which the box follows while the reader has not scrolled
+// away from it
+interface ComposeFollow {
+  band: ComposeBand | null;
+  // where the box was left by the last follow, so a move of the words under it is not taken for
+  // the reader's scroll
+  left: number | null;
+  // which update is the latest, for the follow that is made once more a frame after it
+  turn: number;
 }
 // a place in a reply box's words (ComposeFormat.placeOf, insertWords): where, and the words
 // before it, so a place is still where it was only while the words before it are the same;

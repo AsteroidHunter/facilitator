@@ -2779,7 +2779,7 @@ test("both faces start at one height, with one gap above and below: the list is 
 
 test("the drawer's lift is worked out before any run and every run carries it, so a drawer never moves once it has landed", () => {
   const page = read("m.html");
-  const fit = page.slice(page.indexOf("function fitList(now){"), page.indexOf("fitList(true);", page.indexOf("function fitList(now){")));
+  const fit = page.slice(page.indexOf("function fitList(now, idle){"), page.indexOf("fitList(true);", page.indexOf("function fitList(now, idle){")));
   // with the drop, before the run is planned, and a refit glides it as it glides the drop
   assert.match(fit, /const lifted = listLift;\s*liftList\(listLiftAt\(\)\);\s*const drop = room - listSlack\(\)/);
   assert.match(fit, /fit: \[was, drop\], lift: \[lifted, listLift\]/);
@@ -4194,7 +4194,7 @@ test("on the phone the button lifts the box into the top layer over a shade, to 
   const popover = (el: any, name: string) => Object.assign(el, { attrs: {}, up: false,
     setAttribute(k, v) { el.attrs[k] = v; }, removeAttribute(k) { delete el.attrs[k]; },
     showPopover() { el.up = true; order.push(name + " up"); }, hidePopover() { el.up = false; order.push(name + " down"); },
-    matches: s => s === ":popover-open" && el.up, getAnimations: () => [], animate() {} } satisfies MagicBoxUnitStandIn);
+    matches: s => s === ":popover-open" && el.up, getAnimations: () => [], animate() { return {}; } } satisfies MagicBoxUnitStandIn);
   popover(box, "box");
   popover(cut[0], "cut");
   const boxClasses = new Set();
@@ -4607,7 +4607,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
     return up() ? { left: px(s.left), top: px(s.top), width: px(s.width), height: px(s.height) }
       : { left: 28, top: 140, width: px(s.width), height: px(s.height) };
   };
-  ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() {},
+  ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() { return {}; },
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 402, height: 874 }) });
   Object.assign(ctx, { innerHeight: 874, window: {}, cardPictureStill: () => false, cardPictureShown: null, imeKey: () => false,
     clearTimeout() {}, setTimeout: fn => timers.push(fn) } satisfies MagicBoxUnitStandIn);
@@ -4687,7 +4687,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.match(page, /function phoneMagicOff\(fade\)\{[\s\S]*?if \(!\(fade && PB\.drawn && !cardPictureStill\(window\) && \(big \|\| out\)\)\)\{\s*phoneMagicSmall\(\);/);
   assert.match(code(page), /#mbface:is\(\.big, \.moving\)\{position:fixed; inset:auto; margin:0;/);
   // the picture's own time and curve, and the shade fades on the move's
-  assert.match(page, /const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;/);
+  assert.match(page, /const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160, PB_SHADE_SLACK_MS = 400;/);
   assert.match(page, /shade\.animate\(\[\{ opacity: 0 \}, \{ opacity: 1 \}\], phoneMagicTime\(was \? was\.part : 1\)\);/);
 });
 
@@ -4704,7 +4704,7 @@ function phoneCloseScript() {
   const px: (v: string) => number = v => parseFloat(v);
   box.getBoundingClientRect = () => cut[0].up ? { left: px(box.style.left), top: px(box.style.top), width: px(box.style.width), height: px(box.style.height) }
     : { left: 28, top: 140, width: px(box.style.width), height: px(box.style.height) };
-  ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() {},
+  ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() { return {}; },
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 402, height: 874 }) });
   Object.assign(ctx, { innerHeight: 874, window: {}, cardPictureStill: () => false, cardPictureShown: null, imeKey: () => false,
     clearTimeout() {}, setTimeout() {} } satisfies MagicBoxUnitStandIn);
@@ -4757,7 +4757,7 @@ test("on the phone the box glides back into the drawer with no reading of the ca
   const page = read("m.html");
   assert.match(page, /const cap = going && PB\.cap !== undefined \? PB\.cap : phoneMagicCap\(\);/);
   assert.match(page, /if \(tickets\.classList\.contains\("boxface"\) && !going\) fitList\(\);/);
-  assert.match(page, /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);\n  if \(glide\) phoneMagicMove\(was\);\n  if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
+  assert.match(page, /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);\n[^]*?  if \(glide\) phoneMagicMove\(was\);\n  if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
 });
 
 // the cap the box glides back with is the one it had in the drawer, which is out of date when the window grew while it was
@@ -4828,12 +4828,12 @@ test("on the phone a picture's glide out waits for its first frames to be drawn,
   Object.assign(box, { showPopover() {}, hidePopover() {}, setAttribute() {}, removeAttribute() {}, matches: () => false,
     getBoundingClientRect: () => ({ left: 28, top: 140, width: 346, height: 220 }) } satisfies MagicBoxUnitStandIn);
   // an animation as the page gets it: its timing, which a hold changes, and its start on the timeline
-  type Held = { part: string; opts: Record<string, unknown>; startTime: number | null; cancelled: boolean;
+  type Held = { part: string; opts: Record<string, unknown>; startTime: number | null; cancelled: boolean; playState: string;
     effect: { getTiming: () => { fill: unknown }; updateTiming: (t: object) => void }; cancel: () => void; onfinish?: () => void };
   const made: Held[] = [];
   const held = (part: string, opts: Record<string, unknown>): Held => {
-    const a: Held = { part, opts: { ...opts }, startTime: null, cancelled: false,
-      effect: { getTiming: () => ({ fill: a.opts.fill ?? "auto" }), updateTiming: t => { Object.assign(a.opts, t); } }, cancel() { a.cancelled = true; } };
+    const a: Held = { part, opts: { ...opts }, startTime: null, cancelled: false, playState: "running",
+      effect: { getTiming: () => ({ fill: a.opts.fill ?? "auto" }), updateTiming: t => { Object.assign(a.opts, t); } }, cancel() { a.cancelled = true; a.playState = "idle"; } };
     made.push(a);
     return a;
   };
@@ -4898,9 +4898,20 @@ test("on the phone a picture's glide out waits for its first frames to be drawn,
   for (let i = 0; i < 3; i++) frames.splice(0).forEach(f => f());
   assert.deepEqual(third.map(a => a.startTime), [61500, 61500, 61500], "and left as it was, never started");
   assert.equal(frames.length, 0, "nor waited on any longer");
+  // stopped inside the first frames by something that does not cancel the shade's fade: what was
+  // held ahead starts at once, so the shade does not stay dark until its timer
+  ctx.document.timeline.currentTime = 2100;
+  ctx.phoneMagicBig(null);
+  const fade = shadeFades[shadeFades.length - 1];
+  assert.ok(fade.startTime! > 2100 && !fade.cancelled, "the new fade is held ahead");
+  PB.move = null;
+  ctx.document.timeline.currentTime = 2150;
+  frames.splice(0).forEach(f => f());
+  assert.equal(fade.startTime, 2150, "stopped in its first frames, the held fade starts now");
+  assert.equal(frames.length, 0);
   // the wiring as the page has it
   const page = read("m.html");
-  assert.match(page, /if \(glides && PB\.view\.big\) phoneMagicFirstFrame\(move, \[move, \.\.\.parts, \.\.\.PB\.shade \? PB\.shade\.getAnimations\(\) : \[\]\]\);/);
+  assert.match(page, /if \(\(glides && PB\.view\.big\) \|\| pageHeld\) phoneMagicFirstFrame\(move, \[move, \.\.\.parts, \.\.\.PB\.shade \? PB\.shade\.getAnimations\(\) : \[\]\]\);/);
 });
 
 test("the genie is gone from both pages: no canvas, no pictures of the box, no strips", () => {

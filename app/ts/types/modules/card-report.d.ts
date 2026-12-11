@@ -9,6 +9,6 @@ declare var reportPulse: () => ReportPulse;
 declare var reportNotice: (report: object) => void;
 declare var reportProblem: ReportProblem;
 // a magic box's move, timed so a stall in it writes one line naming what ran (what: open or close, how: words or glides)
-declare var watchMove: (move: Animation, what: string, how: string) => void;
+declare var watchMove: (move: Animation, what: string, how: string, waits?: boolean) => void;
 declare var phoneHistory: PhoneHistoryMoves | undefined;
 declare var inputTrail: InputTrailMoves | null | undefined;

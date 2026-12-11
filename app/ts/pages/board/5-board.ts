@@ -2927,11 +2927,14 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // stops at the caret's line and leaves the bottom padding out of sight,
       // the line pressed on the card's edge and the square, which is seated for
       // a row at its foot, standing a padding above it
+      // while words are being dictated the box follows them itself, wherever the caret
+      // is and unless the reader has scrolled up (ComposeFormat.dictating)
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
-          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+          ComposeFormat.focused(ta) && !ComposeFormat.dictating(ta)) ta.scrollTop = ta.scrollHeight;
       pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
+      pageStep("dropBand", () => dropBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
@@ -3043,6 +3046,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
+    armDropBand(ta);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -11073,7 +11077,7 @@ let ticketSeat: { top: string; height: string; was: { top: string; height: strin
 // the window's height and the lowest the board may stand in it, as the last fit saw them: a
 // height-only resize is frozen, so the list's share is of the height the board was fitted to
 let fitWindow = { height: 0, bottom: 0 };
-const TICKET_BOX_HEAD = 0.17, TICKET_BOX_FOOT = 0.83;   // the list's top and bottom, as shares of the window's height
+const TICKET_BOX_HEAD = 0.125, TICKET_BOX_FOOT = 0.875;   // the list's top and bottom, as shares of the window's height
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
 const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
@@ -11250,7 +11254,7 @@ function fitStage(){
 }
 
 // the ticket list's height and place: its top stands TICKET_BOX_HEAD of the window's
-// height down and its bottom TICKET_BOX_FOOT of it (17 and 83 percent, so 66 percent
+// height down and its bottom TICKET_BOX_FOOT of it (12.5 and 87.5 percent, so 75 percent
 // tall), whatever the stage's scale is, and no further up or down than the window
 // leaves it (the bar's foot and the frame's foot, each FRAME_CLEAR clear), so it never
 // leaves the window: a window too short for that height gives it the most that stays
@@ -12568,6 +12572,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so

@@ -33,7 +33,7 @@ function page(options: { opens?: boolean; picked?: boolean } = {}) {
     getSelection: () => ({ isCollapsed: !options.picked, anchorNode: "words" }),
   };
   const link = { dataset: { card: "m12" }, contains: (node: unknown) => node === "words" };
-  const title = { closest: (sel: string) => sel === ".cardlink" ? link : null };
+  const title = { closest: (sel: string) => sel.startsWith(".cardlink") ? link : null };
   const opened: string[] = [], told: [string, Record<string, unknown>][] = [];
   sandbox.__open = (id: string) => { opened.push(id); return options.opens !== false; };
   sandbox.__told = (id: string, press: Record<string, unknown>) => { told.push([id, { ...press }]); };

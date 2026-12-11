@@ -328,9 +328,11 @@ function installCardPageGuard(win = window){
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
 // that card when the board found the card as the words were written (CardRefs, fmt), with the
 // title the card has now, so a rename shows wherever the card is named (cardTitleNow): a
-// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
-// opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
-// behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
+// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter (the
+// board hands it out with the id "") and is a link too: pressed, it makes the card with exactly that
+// title in the project of the card it was pressed on and opens it (cardLinkMake), as a link to a
+// note that does not exist yet does in Obsidian, and a title in code or behind a backslash stays as
+// typed. Typing [[ in a card's row opens a short list of the cards
 // whose titles match what follows (cards that exist, never a waiting title). While the list stands its keys are its own: the up and down arrows move
 // in it, Enter or Tab writes the pick as [[Title]], and Escape shuts it, so Enter does not
 // send, Tab does not walk on and Escape does not leave the row until the list is gone. Every
@@ -353,6 +355,9 @@ function cardLinkPressReport(id, press){
 }
 // the cards the list may offer, where a page narrows them; its reading of the board otherwise
 let cardLinkCards = null;
+// what a page does to read the board again at once (its poll), so the card a press has just made
+// is in the page's reading and can be opened; null leaves it to the page's own next reading
+let cardLinkReadNow = null;
 
 // where a [[ is being written at the caret: the words typed after it, where they start, and
 // where the pick would end, which is past a title already closed after the caret so a pick
@@ -594,15 +599,17 @@ function installCardLinks(win){
     liftKind = e.pointerType; liftAt = e.timeStamp;
   }, { capture: true, passive: true });
   win.addEventListener("click", e => {
-    const link = e.target?.closest?.(".cardlink");
-    const id = link?.dataset.card;
+    const link = e.target?.closest?.(".cardlink, .cardwait");
+    // a title no card has yet (.cardwait) carries its title, not a card
+    const waits = !!link && link.dataset.wait !== undefined;
+    const id = waits ? link.dataset.wait : link?.dataset.card;
     if (!link || !id || e.button) return;
     const kind = (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "") || e.pointerType;
     const finger = kind === "touch" || kind === "pen";
     const held = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift", e.altKey && "alt"].filter(key => !!key);
     const keys = held.length > 1 ? "several" : held[0] || "";
     const told = (opened, why) => {
-      try { if (cardLinkPressed) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
+      try { if (cardLinkPressed && !waits) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
     };
     // a click with a key held is the browser's own (the menu, a pick made longer). a finger's tap
     // is a tap whatever keys a keyboard paired with the phone holds: with Control held there,
@@ -612,10 +619,45 @@ function installCardLinks(win){
     const picked = win.getSelection();
     if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)){ told(false, "picked"); return; }
     e.preventDefault(); e.stopImmediatePropagation();
+    if (waits){ cardLinkMake(link); return; }
     const opened = !!cardLinkOpen && !!cardLinkOpen(id);
     told(opened, opened ? "" : "page");
   }, true);
   win.addEventListener("resize", cardLinkClose);
+}
+// a press on a title no card has yet: the board makes the card with exactly that title in the project
+// of the card the title was pressed on (POST /create, as every card is made; once=1 says the title is
+// the card's, and a card that has it by now is answered and none made, so two presses, here or in
+// another window, make one card; from= links the card pressed on to it, as the title's own waiting
+// link does), and this page opens it, as a press on any link to a card does. A press while the board
+// does not answer makes nothing: it says so. A second press on the same title while the first is out
+// is the first's
+const cardLinkMaking = new Set();
+async function cardLinkMake(link){
+  const title = link.dataset.wait || "";
+  const holder = link.closest("article.box");
+  const from = holder ? holder.id.replace(/^box-/, "") : cardTrailNow ? cardTrailNow() : null;
+  const project = from ? stateBoxOf(from)?.project : null;
+  if (!title || !from || !project) return;
+  const key = project + "\n" + title;
+  if (cardLinkMaking.has(key)) return;
+  cardLinkMaking.add(key);
+  try {
+    let said = null;
+    try {
+      const r = await fetch("/create?project=" + encodeURIComponent(project) + "&once=1&from=" + encodeURIComponent(from) + "&src=missing-link",
+        { method: "POST", body: title, signal: AbortSignal.timeout(OP_TRY_MS) });
+      said = r.ok ? await r.json() : null;
+    } catch (_) { said = null; }
+    const made = said && said.ok ? said.id : "";
+    if (!made){ showNotice("That card could not be made. Try again."); return; }
+    // the board's card is in this page's next reading: read it now, and open the card once it is there
+    for (let tries = 0; tries < 12; tries++){
+      if (cardLinkOpen && cardLinkOpen(made)) return;
+      if (cardLinkReadNow){ try { await cardLinkReadNow(); } catch (_) {} }
+      await new Promise(done => setTimeout(done, 250));
+    }
+  } finally { cardLinkMaking.delete(key); }
 }
 
 // ---- the cards a window has shown, for back and forward -----------------------------
@@ -6205,6 +6247,45 @@ function sentBands(panel){
   const clip = panel.querySelector(".answclip");
   if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
   laneBands(clip);
+}
+
+// the typing row's foot: the mirror of riseBand's head. --downband is how far the row can still
+// scroll down, in whole pixels, capped at the ramp's depth and the clear strip after it
+// (--replyfade, --replyair, read once and kept on the node), and the class downfade is on the row
+// only while any is left, so a row with nothing hidden below has no mask at all, which is a
+// safety rule (the css says why) and not a tidiness one. a pixel or less is none: the phone's
+// heights are fractional. this feeds a mask and nothing else
+function dropBand(node){
+  if (!node._dfade || node._dair == null){
+    const cs = getComputedStyle(node);
+    const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
+    if (fade){
+      node._dfade = fade;
+      node._dair = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
+    }
+  }
+  const rest = node.scrollHeight - node.clientHeight - node.scrollTop;
+  // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
+  // fade then only softens the edge, no deeper than the box's own bottom padding
+  let depth = (node._dfade || 0) + (node._dair || 0);
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node))
+    depth = Math.min(depth, parseFloat(getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node).paddingBottom) || 0);
+  const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
+  if (down === node._down2) return;
+  node._down2 = down;
+  node.style.setProperty("--downband", down + "px");
+  node.classList.toggle("downfade", down > 0);
+}
+// armed on the row's scroll, and on its box (a row growing or being cut back moves how far it can
+// still scroll with no scroll event), and once at the start
+function armDropBand(node){
+  node.addEventListener("scroll", () => dropBand(node), { passive: true });
+  // the cap above follows focus, which changes with no scroll
+  const row = node.parentElement || node;
+  row.addEventListener("focusin", () => dropBand(node));
+  row.addEventListener("focusout", () => dropBand(node));
+  if (typeof ResizeObserver === "function" && node.parentElement) new ResizeObserver(() => dropBand(node)).observe(node.parentElement);
+  dropBand(node);
 }
 
 // the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has

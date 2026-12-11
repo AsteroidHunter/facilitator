@@ -462,6 +462,28 @@ class Lanes(Door):
         self.assertEqual(S._box(said["id"])["reply_refs"], {"Mic chek": ""})
 
 
+class PressedFrom(Door):
+    """A page's press (POST /create once=1 from=ID) through the agent door: from= must be a card of the
+    key's own project, as POST /link asks."""
+
+    def links(self, bid):
+        return [l["to"] for l in S._card_links(S._box(bid))]
+
+    def test_a_server_key_cannot_link_a_mac_card_through_a_pressed_create(self):
+        self.assertEqual(self.door("POST", "/link", "from=m101&to=m105", "")[0], 403)
+        for title in ("Probe from server", "Sensor wiring"):
+            before = self.links("m101")
+            status, said = self.door("POST", "/create", "project=demo&once=1&from=m101", title)
+            self.assertEqual((status, said), (403, {"error": "this key is for another project"}), title)
+            self.assertEqual(self.links("m101"), before, title)
+        self.assertEqual([b["id"] for b in S._state["boxes"] if b.get("title") == "Probe from server"], [])
+
+    def test_a_server_key_still_presses_from_its_own_card(self):
+        status, said = self.door("POST", "/create", "project=demo&once=1&from=m105", "Probe from server")
+        self.assertEqual(status, 200, said)
+        self.assertIn(said["id"], self.links("m105"))
+
+
 class Machines(Door):
     NEW = "Probe plan"
 
