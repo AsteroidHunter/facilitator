@@ -1546,6 +1546,21 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
+def gemini_trial(folder):
+    """The project ids that start on Gemini whatever the board's Agent pick says: the JSON list in
+    agents/gemini-trial.json of this operator folder, or an empty list when the file is missing,
+    unreadable or not a list of names. Nothing writes the file; a board that has it was given it by hand."""
+    if folder is None:
+        return []
+    try:
+        listed = json.loads((Path(folder) / "agents" / "gemini-trial.json").read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(listed, list):
+        return []
+    return [name for name in listed if isinstance(name, str) and name]
+
+
 def choose(table=None, environ=None, base=None, folder=None, node_from=None, server=False, older=()):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not

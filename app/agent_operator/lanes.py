@@ -11424,6 +11424,8 @@ class Lanes:
         of a start from one (_start_from, Orchestrator.start), wake the notes
         of the message that wakes it and notes, with no such message, the ones
         its first card's message carries."""
+        if not agent and lane in agents.gemini_trial(self.folder):
+            agent = "gemini"
         self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()
