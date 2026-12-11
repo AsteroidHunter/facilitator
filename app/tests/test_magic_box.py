@@ -554,7 +554,7 @@ class Websites(unittest.TestCase):
             finally:
                 SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._run_state_request = real
 
-    def test_a_page_with_a_web_picture_and_a_bad_card_title_is_refused_and_keeps_no_picture(self):
+    def test_a_markdown_box_with_a_web_picture_and_a_bad_card_title_is_refused_and_keeps_no_picture(self):
         site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
         real = (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
                 SERVER._card_refs_titles, SERVER._run_state_request)
@@ -563,7 +563,8 @@ class Websites(unittest.TestCase):
             SERVER.UPLOADS = Path(tmp) / "uploads"
             SERVER._box = lambda bid: {}
             fetch = real[1]
-            SERVER._magic_markdown_fetch = lambda text: fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
+            fetched = []
+            SERVER._magic_markdown_fetch = lambda text: fetched.append(text) or fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
             SERVER._card_refs_titles = lambda box, titles, marked: {}
             SERVER._run_state_request = lambda *a: stored.append(a) or (200, {"ok": True})
             body = b"![a](https://upload.example.org/Goat.png)\n\nSee [[A card nobody has]]."
@@ -574,8 +575,10 @@ class Websites(unittest.TestCase):
                     query.agent = True
                     answer = SERVER._post_magic(query, body)
                     self.assertEqual(answer[0], status, answer)
-                    self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1 if status == 200 else 0, answer)
+                    self.assertEqual(len(list(SERVER.UPLOADS.iterdir())) if SERVER.UPLOADS.exists() else 0, 1 if status == 200 else 0, answer)
                     self.assertEqual(len(stored), 1 if status == 200 else 0)
+                    # a refused post asks the web for nothing
+                    self.assertEqual(len(fetched), 1 if status == 200 else 0)
                     # the pictures lock was let go either way
                     self.assertTrue(SERVER._magic_pictures_lock.acquire(timeout=1))
                     SERVER._magic_pictures_lock.release()
@@ -584,6 +587,39 @@ class Websites(unittest.TestCase):
             finally:
                 (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
                  SERVER._card_refs_titles, SERVER._run_state_request) = real
+
+    def test_a_title_check_that_raises_before_a_web_picture_leaves_no_file_no_fetch_and_no_lock(self):
+        site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
+        real = (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
+                SERVER._card_refs_titles, SERVER._run_state_request)
+        fetched = []
+        with tempfile.TemporaryDirectory() as tmp:
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            SERVER._box = lambda bid: {}
+            fetch = real[1]
+            SERVER._magic_markdown_fetch = lambda text: fetched.append(text) or fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
+            SERVER._card_refs_titles = lambda box, titles, marked: {}
+            SERVER._run_state_request = lambda *a: (200, {"ok": True})
+            body = b"![a](https://upload.example.org/Goat.png)\n\nSee [[A card nobody has]]."
+            query = SERVER.Query(box=["0"], kind=["markdown"])
+            query.agent = True
+            try:
+                def broken(*a, **k):
+                    raise RuntimeError("the check failed")
+                SERVER._unsure_titles = broken
+                with self.assertRaises(RuntimeError):
+                    SERVER._post_magic(query, body)
+                self.assertEqual(fetched, [])
+                self.assertEqual(list(SERVER.UPLOADS.iterdir()) if SERVER.UPLOADS.exists() else [], [])
+                self.assertFalse(SERVER._magic_pictures_lock.locked())
+                # a later post with a new web picture goes through
+                SERVER._unsure_titles = lambda *a, **k: ""
+                self.assertEqual(SERVER._post_magic(query, body)[0], 200)
+                self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1)
+            finally:
+                (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
+                 SERVER._card_refs_titles, SERVER._run_state_request) = real
+        self.assertFalse(SERVER._magic_pictures_lock.locked())
 
     def test_reference_labels_and_deep_quotes_are_found_in_one_pass(self):
         # with a reference definition in the post, a label was cut out and looked up for each "![";

@@ -14640,6 +14640,7 @@ def _post_magic(q: Query, body: bytes):
     if len(anyway) > ANYWAY_MAX:
         return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
     picture, host, kept, held = None, None, [], False
+    titles, marked = [], set()
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
     try:
@@ -14663,6 +14664,24 @@ def _post_magic(q: Query, body: bytes):
             if len(body) > MAX_TEXT_BODY:
                 return 413, {"error": "text and pages are limited to 1 MiB"}
             words = body.decode("utf-8", "replace").strip()
+            # the cards a markdown box's words or a page names by [[title]], read from
+            # what the agent sent (see card links in boxes): an agent's title that names
+            # no card but is close to one is refused here, before any picture is
+            # fetched, before the page check, which takes seconds, and before anything
+            # is kept
+            if kind == "markdown":
+                titles, marked = _card_ref_titles(words), _card_ref_new(words)
+            elif kind == "html":
+                titles, marked = _page_ref_scan(words)
+            if titles and q.agent:
+                with _lock:
+                    box = _box(bid)
+                    if box is None:
+                        return 400, {"error": "bad box"}
+                    unsure = _unsure_titles(q, _card_refs_titles(box, titles, marked), words, box=box, marked=marked)
+                if unsure:
+                    return 409, {"error": unsure + (" A script whose [[ ]] name no card takes data-box-links=\"off\"."
+                                                    if kind == "html" else "")}
             if kind == "markdown":
                 swaps, got = _magic_markdown_fetch(words)
                 if got:
@@ -14683,34 +14702,6 @@ def _post_magic(q: Query, body: bytes):
         if held and not kept:
             _magic_pictures_lock.release()
             held = False
-    # the cards a markdown box's words or a page names by [[title]], read from what
-    # the agent sent (see card links in boxes): an agent's title that names no card
-    # but is close to one is refused here, before the page check, which takes
-    # seconds, and before anything is stored. A markdown box's pictures are kept by
-    # now, so a refusal here takes them away again, as any post that fails does
-    titles, marked = [], set()
-    if kind == "markdown":
-        titles, marked = _card_ref_titles(words), _card_ref_new(words)
-    elif kind == "html":
-        titles, marked = _page_ref_scan(words)
-    if titles and q.agent:
-        refused = None
-        with _lock:
-            box = _box(bid)
-            if box is None:
-                refused = 400, {"error": "bad box"}
-            else:
-                unsure = _unsure_titles(q, _card_refs_titles(box, titles, marked), words, box=box, marked=marked)
-                if unsure:
-                    refused = 409, {"error": unsure + (" A script whose [[ ]] name no card takes data-box-links=\"off\"."
-                                                       if kind == "html" else "")}
-        if refused:
-            try:
-                _magic_drop_pictures(kept)
-            finally:
-                if held:
-                    _magic_pictures_lock.release()
-            return refused
     if kind == "html":
         # an open board page draws the page at the widths it is shown at and
         # says what is wrong with it; the wait is outside the board's lock
