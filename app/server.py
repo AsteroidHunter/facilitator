@@ -14073,6 +14073,62 @@ def _magic_web_picture(text: str, **fetching) -> tuple[bytes, str]:
     return data, host
 
 
+# a picture in a markdown box: ![alt](https://address), the address bare or in <>, with
+# one optional title. Parentheses inside an address (Wikipedia names have them) are kept.
+_MAGIC_MD_PICTURE = re.compile(
+    r"(!\[[^\]\n]*\]\(\s*<?)(https://(?:[^\s()<>]|\([^\s()<>]*\))+)(>?(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\))")
+_MAGIC_MD_FENCE = re.compile(r"(?ms)^[ ]{0,3}(`{3,}|~{3,}).*?(?:^[ ]{0,3}\1[`~]*[ \t]*$|\Z)")
+
+
+def _magic_markdown_pictures(text: str, **fetching) -> tuple[str, list[tuple[str, bytes]]]:
+    """A markdown box's text with each picture that is an https address
+    (outside a code fence) fetched once, as an image box fetches its picture,
+    and its address changed to a name to be kept in the board's uploads: the
+    new text and the (name, bytes) files to keep. A picture that cannot be
+    fetched, is too large, is not a picture or carries script refuses the whole
+    box as _MagicRefused, so no box is stored that would show raw link text."""
+    files: list[tuple[str, bytes]] = []
+    got: dict[str, str] = {}
+    stamp = time.time_ns()
+
+    def one(m: re.Match) -> str:
+        address = m.group(2)
+        if address not in got:
+            data, _host = _magic_web_picture(address, **fetching)
+            ext = _magic_picture_ext(data)
+            if ext is None:
+                raise _MagicRefused(415, "that is not a PNG, JPEG, GIF, WebP or SVG picture")
+            if ext == ".svg" and _SVG_SCRIPT.search(data):
+                raise _MagicRefused(415, "that SVG carries script")
+            base = Path(unquote(urlparse(address).path)).stem
+            got[address] = f"{stamp + len(files)}-{_upload_name(base)[-60:].strip() or 'picture'}{ext}"
+            files.append((got[address], data))
+        return m.group(1) + "/uploads/" + quote(got[address]) + m.group(3)
+
+    out, last = [], 0
+    for fence in _MAGIC_MD_FENCE.finditer(text):
+        out.append(_MAGIC_MD_PICTURE.sub(one, text[last:fence.start()]))
+        out.append(fence.group(0))
+        last = fence.end()
+    out.append(_MAGIC_MD_PICTURE.sub(one, text[last:]))
+    return "".join(out), files
+
+
+def _magic_keep_pictures(files: list[tuple[str, bytes]]) -> None:
+    """The fetched pictures put in the board's uploads, each under its stamped
+    name, whole or not at all (the way an upload is kept)."""
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    for name, data in files:
+        part = UPLOADS / f".{name}.{secrets.token_hex(4)}.part"
+        try:
+            with open(part, "wb", opener=_private_opener) as f:
+                f.write(data)
+            os.close(os.open(UPLOADS / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            os.replace(part, UPLOADS / name)
+        finally:
+            part.unlink(missing_ok=True)
+
+
 def _magic_one_address(body: bytes) -> str | None:
     """The body as one web address on one line, or None."""
     text = body.decode("utf-8", "replace").strip()
@@ -14169,6 +14225,13 @@ def _post_magic(q: Query, body: bytes):
             if len(body) > MAX_TEXT_BODY:
                 return 413, {"error": "text and pages are limited to 1 MiB"}
             words = body.decode("utf-8", "replace").strip()
+            if kind == "markdown":
+                words, kept = _magic_markdown_pictures(words)
+                try:
+                    _magic_keep_pictures(kept)
+                except OSError as e:
+                    _error("magicfail", bid, reason=e.strerror or type(e).__name__)
+                    return 500, {"error": "the box could not be written"}
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
