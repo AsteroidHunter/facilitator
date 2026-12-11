@@ -1152,7 +1152,7 @@
   transition:transform var(--answ-move) var(--gentle), margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
 }
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
-  padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
+  padding-bottom:calc(var(--seat-foot, var(--sp-s)) + var(--seat-tail, 0px));
 }
 .pendwrap > .sentwrap.scrolls{
   overflow-y:auto; overscroll-behavior:contain;
@@ -1168,13 +1168,18 @@
     rgba(0,0,0,1) var(--upband, 0px));
 }
 .box.footrun .pendwrap::before{
+  /* the answer's own fade at its foot, drawn over it for the run: the same three heights the mask is cut to
+     (--foot-fade-half, --foot-fade-top) and the same quarter points, so the fade does not change shape when the
+     run ends and the mask takes over */
+  --ft: var(--foot-fade-top, var(--replyfade)); --fh: var(--foot-fade-half, calc(var(--replyfade) * .49333));
   content:""; position:absolute; left:0; right:0; bottom:100%;
-  height:calc(var(--replyfade) + var(--foot-air, 0px)); pointer-events:none;
+  height:calc(var(--ft) + var(--foot-air, 0px)); pointer-events:none;
   background:linear-gradient(to bottom,
     color-mix(in srgb, var(--card) 0%, transparent) 0,
-    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--replyfade)*.28),
-    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--replyfade)*.62),
-    var(--card) var(--replyfade));
+    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--ft) - var(--fh) - (var(--ft) - var(--fh)) * .44737),
+    color-mix(in srgb, var(--card) 50%, transparent) calc(var(--ft) - var(--fh)),
+    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--ft) - var(--fh) * .77027),
+    var(--card) var(--ft));
 }
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
@@ -1423,7 +1428,7 @@
 .sentsign{
   --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
   align-self:flex-start;
-  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--sp-s, 0px)) var(--sign-in);
+  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--seat-foot, var(--sp-s, 0px))) var(--sign-in);
   pointer-events:none;
   display:block; height:calc(12 * 1.25 * var(--u));
   font:400 calc(12 * var(--u))/1.25 "SF Mono", ui-monospace, Menlo, monospace; color:#660000;

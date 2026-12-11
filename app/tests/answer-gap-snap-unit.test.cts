@@ -1,16 +1,14 @@
 // The answer on every Mac card runs on down to the fade over the bar's line, and
-// the air under the card's title is the same on every card. The snap (snapCard in
-// index.html) takes the line remainder of the answer's room at the answer's foot,
-// as the scroller's own foot margin, so the answer ends on a whole line and the
-// spare white stands just above the typing box. It never writes the head: the
-// scroller's top margin, the title and the answer's own style stay as the sheet
-// has them, so the title stands on the same line on every page of a card's
-// history and the gap under it (--first-gap, card-tokens.css) is a measure of the
-// face and nothing about the card moves it. The stage is drawn smaller in a short
-// window, so the room is counted in the answer's own pixels (screen pixels divided
-// by the stage scale) and not in the screen's.
-// snapCard runs out of index.html over a small fake card whose boxes stand at
-// fixed places, so every number here is exact.
+// the air under the card's title is the same on every card. The answer used to snap
+// to a whole number of lines (the remainder of its room went to the foot of the
+// scroller as a margin), and that is gone: the card's foot is set by the reader's
+// own measures (card-bottom-space-unit.test.cts), so what is left of snapCard in
+// index.html is the title fitted to its two lines and the scroller's own foot margin
+// put back to the sheet's clear air. It never writes the head: the scroller's top
+// margin, the title and the answer's own style stay as the sheet has them, so the
+// title stands on the same line on every page of a card's history and the gap under
+// it (--first-gap, card-tokens.css) is a measure of the face and nothing about the
+// card moves it. snapCard runs out of index.html over a small fake card.
 // No browser, layout engine, server or live board is involved.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
@@ -84,55 +82,30 @@ function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL
   return { reply: reply.written, view, head: head.written, title: title.written, room, rem, line };
 }
 
-test("the remainder of the room goes to the answer's foot, so the answer ends on a whole line", () => {
+test("the snap spends no remainder of the room: the scroller's foot margin is the sheet's clear air for every answer, panel and stage scale", () => {
+  let checked = 0;
   for (const line of [LINE, LINE_LARGE]) {
-    for (const count of [8, 12, 15, 25]) {
-      const { view, room, rem } = card(count, line, null);
-      if (rem > 0.5 && rem < line - 0.5) {
-        assert.equal(view.style.marginBottom, (CLEAR + rem).toFixed(2) + "px", `the remainder is not at the foot on a ${line}px line`);
-        // the cut moved up by the remainder and now stands on a whole line
-        const cut = room - (parseFloat(view.style.marginBottom) - CLEAR);
-        assert.ok(Math.abs(cut / line - Math.round(cut / line)) < 0.01, `the answer ends off its line grid on a ${line}px line`);
+    for (const count of [3, 8, 12, 15, 25]) {
+      for (const panelBottom of [null, VIEW.top + 56, VIEW.top + 116]) {
+        for (const S of [1, 0.9, 0.8]) {
+          const { reply, view, head, title } = card(count, line, panelBottom, S);
+          const page = `${count} lines of ${line}px, panel ${panelBottom}, scale ${S}`;
+          // the margin is taken back to the sheet's own (written empty), and nothing else on the card is written
+          assert.equal(view.style.marginBottom, "", `${page}: a remainder was spent at the answer's foot`);
+          assert.deepEqual(view.written, ["marginBottom"], `${page}: the snap wrote more than the foot margin`);
+          assert.deepEqual([reply, head, title], [[], [], []], `${page}: the snap wrote on the answer, the head or the title`);
+          checked++;
+        }
       }
     }
   }
+  assert.equal(checked, 90);
 });
 
-test("the snap writes the scroller's foot and nothing else: not its head, the title, the card's head or the answer", () => {
-  let wrote = 0;
-  for (const line of [LINE, LINE_LARGE]) {
-    for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
-      for (const S of [1, 0.9, 0.8]) {
-        const page = `${panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`} at scale ${S}, ${line}px line`;
-        const { reply, view, head, title, rem } = card(12, line, panelBottom, S);
-        assert.deepEqual(head, [], `${page} wrote on the title's head`);
-        assert.deepEqual(title, [], `${page} wrote on the title`);
-        assert.deepEqual(reply, [], `${page} wrote on the answer`);
-        assert.ok(!view.written.includes("marginTop"), `${page} wrote a margin at the head of the scroller`);
-        assert.ok(!view.written.includes("paddingTop"), `${page} wrote the scroller's own air at its head`);
-        const spent = rem > 0.5 && rem < line - 0.5;
-        assert.equal(view.style.marginBottom || "", spent ? (CLEAR + rem).toFixed(2) + "px" : "", `${page} spent its remainder elsewhere`);
-        if (spent) wrote++;
-      }
-    }
-  }
-  assert.ok(wrote > 5, "no page had a remainder to spend");
-});
-
-test("the room is counted in the answer's own pixels, so a smaller stage lands on the same line as a full one", () => {
-  // the old snap counted the room in screen pixels against a line of the answer's
-  // own size, which left the cut up to 14px off a whole line at a stage scale below 1
-  for (const S of [1, 0.95, 0.87, 0.8]) {
-    const { view, rem } = card(25, LINE, PANEL_BOTTOM, S);
-    const full = card(25, LINE, PANEL_BOTTOM, 1);
-    assert.equal(view.style.marginBottom, full.view.style.marginBottom, `scale ${S} spent a different remainder (${rem}) than the full stage`);
-  }
-});
-
-test("a room under one line is left as the sheet has it, and a remainder within half a pixel of a line or of nothing is not spent", () => {
-  assert.equal(card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - LINE + 1).view.style.marginBottom || "", "", "a room under a line was written on");
-  const exact = card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - 10 * LINE);
-  assert.equal(exact.view.style.marginBottom || "", "", "a room of whole lines was written on");
+test("a margin an earlier snap left on the scroller is taken off", () => {
+  const { view } = card(12, LINE, null);
+  assert.equal(view.style.marginBottom, "");
+  assert.ok(view.written.includes("marginBottom"), "the snap does not clear the foot margin");
 });
 
 test("the air under the title is a token of the face on both pages, the same under every first item", () => {

@@ -29,6 +29,8 @@ interface HTMLElement {
   _fade?: number;
   _air?: number;
   _up?: number;
+  // the answer's scroll left to its end, written as --foot-left (footLeft, index.html, m.html)
+  _left?: number;
   // and dropBand's, the mirror at the foot of the typing row
   _dfade?: number;
   _dair?: number;

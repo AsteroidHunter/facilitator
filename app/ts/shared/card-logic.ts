@@ -5897,7 +5897,9 @@ function seatSquare(ta: HTMLElement, square: HTMLElement){
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
   if (!lh || !ta.getBoundingClientRect().height) return;
-  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
+  // the row's spare under its letters (the floor's, --row-spare) is padding taken back by a negative margin
+  const back = -(parseFloat(cs.marginBottom) || 0);
+  square.style.marginBottom = (pb - back + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
@@ -6332,8 +6334,13 @@ function dropBand(node: HTMLElement){
   // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
   // fade then only softens the edge, no deeper than the box's own bottom padding
   let depth = (node._dfade || 0) + (node._dair || 0);
-  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node))
-    depth = Math.min(depth, parseFloat(getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node).paddingBottom) || 0);
+  // and no deeper than 5 px (more draws the caret's own line pale on the Mac). the phone's row spare
+  // lies under the card's edge, taken back by a negative bottom margin, so it is added to the 5
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node)){
+    const own = getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node);
+    const spare = Math.max(0, -(parseFloat(own.marginBottom) || 0));
+    depth = Math.min(depth, parseFloat(own.paddingBottom) || 0, 5 + spare);
+  }
   const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
   if (down === node._down2) return;
   node._down2 = down;
@@ -10913,6 +10920,8 @@ function footRun(panel: AnsweredPanel, on: boolean, from?: number, to?: number, 
   const band = m.band;
   const low = Math.floor(Math.min(band, band + (to! - from!) / k!));
   wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");
+  wrap.style.setProperty("--foot-fade-top", getComputedStyle(view).getPropertyValue("--fd-top"));
+  wrap.style.setProperty("--foot-fade-half", getComputedStyle(view).getPropertyValue("--fd-half"));
   view.style.setProperty("--foot-cut", Math.max(0, low) + "px");
   box.footRun = { band, end: m.end };
   panel.footBox = box;
@@ -10923,7 +10932,11 @@ function footEnd(box: FootBox){
   box.footRun = null;
   box.classList.remove("footrun");
   const wrap = box.querySelector<HTMLElement>(".pendwrap"), view = box.querySelector<HTMLElement>(".replyview");
-  if (wrap) wrap.style.removeProperty("--foot-air");
+  if (wrap){
+    wrap.style.removeProperty("--foot-air");
+    wrap.style.removeProperty("--foot-fade-top");
+    wrap.style.removeProperty("--foot-fade-half");
+  }
   if (view) view.style.removeProperty("--foot-cut");
 }
 // a reader at the very end of the answer comes down with a bubble being cut back, as the browser
