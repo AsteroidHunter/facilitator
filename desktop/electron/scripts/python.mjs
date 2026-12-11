@@ -107,7 +107,11 @@ export async function fetchPython(chip) {
   const bytes = Buffer.from(await got.arrayBuffer());
   if (!matchesPin(bytes, pin))
     throw new Error(`python: ${pin.file} has SHA-256 ${sha256Of(bytes)}, the pin says ${pin.sha256}; refused`);
-  fs.writeFileSync(file, bytes);
+  // written whole under a name of its own and renamed into place, so a build for the other chip that
+  // fetches the same archive at the same time never reads half of it
+  const part = `${file}.${process.pid}.part`;
+  fs.writeFileSync(part, bytes);
+  fs.renameSync(part, file);
   return file;
 }
 

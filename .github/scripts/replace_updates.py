@@ -15,10 +15,17 @@ place:
   1. every file is checked against the list, and each feed against its zip:
      the feed's address must be this release's address for the zip it pairs
      with (Facilitator-darwin-arm64.json with Facilitator-darwin-arm64.zip);
-  2. each zip: uploaded as NAME.new.zip, downloaded from its public address and
-     compared with the list, then the old zip is deleted and the new one renamed
-     into its name at once, then downloaded under that name and compared again;
-  3. only after every zip is in place and checked, each feed the same way.
+  2. the zips, together: each uploaded as NAME.new.zip, downloaded from its public
+     address and compared with the list, then the old zip is deleted and the new
+     one renamed into its name at once, then downloaded under that name and
+     compared again;
+  3. only after every zip is in place and checked, the feeds, together, the same way.
+
+Nothing asks a public address before the swap, except to see that a file whose
+GitHub digest already is the build's is served there too: GitHub's API tells what
+the release holds (its digest of each file), and the old copy kept to put back
+is downloaded by its asset id. An address asked before its file exists goes on
+answering 404 afterwards, so asking it first only made the later check wait.
 
 GitHub keeps the answer a download address gave and gives it again for a while,
 whatever happens to the file: a 404 for about a minute, a file's link for about
@@ -30,9 +37,9 @@ address again for up to five minutes, and passes only when the address
 installed apps read serves the build's bytes.
 
 Any failure stops there and leaves the feeds as they were. Running it again
-with the same files from any halfway state finishes the swap: a file whose public
-address already serves the build's bytes is skipped, a temporary file left by a
-stopped run is cleared. It does nothing
+with the same files from any halfway state finishes the swap: a file that GitHub
+holds with the build's digest and whose public address serves the build's bytes is
+skipped, a temporary file left by a stopped run is cleared. It does nothing
 when it is not run by a push to a tag (GITHUB_EVENT_NAME), so a practice run
 cannot reach the release the installed apps read. The gh command does the
 talking (GH names another one); nothing is printed but file names.
@@ -46,8 +53,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 UPDATE_TAG = "updates"
@@ -126,6 +135,14 @@ class Hub:
         with urllib.request.urlopen(url, timeout=120) as got:
             return got.read()
 
+    def download(self, asset_id):
+        """The bytes of a file the release holds, by its asset id (the API, not the public address)."""
+        done = subprocess.run([self.gh, "api", "-H", "Accept: application/octet-stream",
+                               f"repos/{self.repo}/releases/assets/{asset_id}"], capture_output=True)
+        if done.returncode != 0:
+            raise Stop(f"gh api failed: {done.stderr.decode(errors='replace').strip()[-300:]}")
+        return done.stdout
+
 
 def address(repo, name):
     return f"https://github.com/{repo}/releases/download/{UPDATE_TAG}/{name}"
@@ -158,13 +175,18 @@ def put_in_place(hub, repo, folder, name, sums, sleep):
     """One file: uploaded under a temporary name and checked there, then the old
     one deleted and the new one renamed into its place at once, then checked."""
     temp = temporary(name)
-    try:
-        if sha256(hub.fetch(address(repo, name))) == sums[name]:
-            print(f"already in place: {name}")      # a run that stopped halfway did this one
-            return
-    except Exception:
-        pass
     release = hub.release()
+    held = next((asset for asset in release["assets"] if asset["name"] == name), None)
+    if held is not None and str(held.get("digest") or "").lower() == f"sha256:{sums[name]}":
+        # GitHub holds the build's file under this name already (a run that stopped halfway
+        # did this one); the address is asked only now, when it has its file, and a file
+        # it does not serve yet is swapped again
+        try:
+            if sha256(hub.fetch(address(repo, name))) == sums[name]:
+                print(f"already in place: {name}")
+                return
+        except Exception:
+            pass
     for asset in release["assets"]:
         if asset["name"] == temp:       # left by a run that stopped
             hub.delete(asset["id"])
@@ -183,7 +205,7 @@ def put_in_place(hub, repo, folder, name, sums, sleep):
     before = None
     if name in assets:
         try:
-            before = hub.fetch(address(repo, name))     # kept, to put back if the swap cannot finish
+            before = hub.download(assets[name])     # kept, to put back if the swap cannot finish
         except Exception:
             before = None
         hub.delete(assets[name])
@@ -253,12 +275,28 @@ def run(repo, folder, sums_file, zips, feeds, hub=None, event=None, sleep=time.s
         release = hub.release()
     if release is None or release.get("draft") or not release.get("prerelease"):
         raise Stop(f"the release tagged {UPDATE_TAG} must exist as a published pre-release")
-    for name in zips:
+    # the zips together, and only when every one is in place and checked, the feeds together
+    put_all(hub, repo, folder, zips, sums, sleep)
+    put_all(hub, repo, folder, feeds, sums, sleep)
+
+
+def put_all(hub, repo, folder, names, sums, sleep):
+    """Each file of a group put in place at the same time, one thread for each. The
+    group is waited for whole, so a file that fails never leaves another one halfway;
+    then the first failure, in the order of the names, is raised."""
+    lock = threading.Lock()
+
+    def one(name):
         put_in_place(hub, repo, folder, name, sums, sleep)
-        print(f"in place: {name}")
-    for name in feeds:
-        put_in_place(hub, repo, folder, name, sums, sleep)
-        print(f"in place: {name}")
+        with lock:
+            print(f"in place: {name}")
+
+    if not names:
+        return
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        jobs = [pool.submit(one, name) for name in names]
+    for job in jobs:
+        job.result()
 
 
 def main(argv=None):

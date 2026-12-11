@@ -282,29 +282,35 @@ approvals in the `release` environment.
    as `facilitator update` judges one (`newest_signed`), against the signers list in the
    previous `v*` tag's commit (the first release: the commit's first parent), and the tag
    must equal the version label in `app/index.html`.
-2. `sign` waits for the first approval. It then builds both chips with no identity, puts
-   the certificate in a temporary keychain, runs `release` for both chips (sign, disk
-   image, notarize, staple, zip, Gatekeeper's checks, update file), and removes the
-   keychain. It uploads the four update files to a staging draft release
+2. `sign` waits for the first approval. It then makes the icon and the menu bar images
+   once (`build:images`), builds both chips with no identity side by side (each chip has
+   staging, setup, board, packager and output folders of its own; every log line carries
+   its chip), puts the certificate in a temporary keychain, runs `release` for both chips
+   side by side in the one step (sign, disk image, notarize, staple, zip, Gatekeeper's
+   checks, update file; log lines tagged with the chip, the step failing when either chip
+   fails), and removes the keychain. It uploads the four update files to a staging draft release
    (`staging-<run id>`) and makes a draft release for the tag with the two disk images (each under a fixed name and a
    versioned name) and empty notes. The hashes of the four update files leave the job as a job output.
-3. `intel-check` downloads the signed Intel zip from the staging draft, checks it against
-   those hashes, unpacks it on an Intel runner and runs `codesign`, `spctl`,
-   `stapler validate` and the bundled Python's import check.
+3. `intel-check` downloads only the signed Intel zip from the staging draft, checks it
+   against its hash from those hashes, unpacks it on an Intel runner and runs `spctl`, the
+   bundled Python's import check and the start check. The deep `codesign` verify and
+   `stapler validate` are not repeated there: `sign` has run both on these same bytes.
 4. `feed` (tag pushes only) waits for the second approval, the one that makes installed
-   apps update, and runs `.github/scripts/replace_updates.py`: each zip is uploaded as
-   `<name>.new.zip`, downloaded from its public address and compared with the build's
-   SHA-256, the old zip deleted and the new one renamed into its name at once (the rename
-   is retried; if it still fails the new file is uploaded under the name directly, and if
-   that fails the previous file is put back), then compared again; only then the same for
-   the two update files. It makes the pre-release tagged `updates` the first time.
+   apps update, and runs `.github/scripts/replace_updates.py`: the two zips together, each
+   uploaded as `<name>.new.zip`, downloaded from its public address and compared with the
+   build's SHA-256, the old zip deleted and the new one renamed into its name at once (the
+   rename is retried; if it still fails the new file is uploaded under the name directly,
+   and if that fails the previous file is put back), then compared again; only then the
+   same for the two update files, together. No public address is asked before a file's
+   swap: GitHub's API digest tells which files are in place already, and the old copy kept
+   to put back is downloaded by its asset id. It makes the pre-release tagged `updates` the first time.
    GitHub gives a download address's last answer again for a while, whatever happens to
    the file (a 404 for about a minute, a file's link for about two), so each comparison
    asks the public address again for up to five minutes, 15 seconds apart. A
    failure before the first zip is swapped leaves all four files as they were; a failure
    after it can leave an update file naming a zip newer than its version, until "Re-run
    failed jobs" runs `feed` again from the same files, skipping each file whose address
-   already serves the build's SHA-256.
+   already holds the build's SHA-256 (by GitHub's digest) and serves it.
 5. `cleanup` deletes the staging draft when `feed` succeeded or did not run (a practice
    run, or a run that stopped before it); a failed or cancelled `feed` keeps it for a
    re-run. A later run's `sign` deletes `staging-` drafts older than 14 days. Publishing

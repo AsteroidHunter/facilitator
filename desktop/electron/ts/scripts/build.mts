@@ -23,7 +23,8 @@
 // with the Python's fingerprint list beside it as a release's (written before its one
 // signature, which seals it), bakes {"layout": "uno"} and no checkout, is signed and
 // checked with the release build's Python checks added, is moved to out/uno/, and with
-// --install <folder> is staged and switched in there. each kind's
+// --install <folder> is staged and switched in there. `images` makes the icon and the menu bar item's images alone,
+// once, before two release builds run side by side. each kind's
 // name, app ID, signing and the folders it carries come from kinds.mjs. nothing here
 // ever opens any app it builds
 import { spawnSync } from "node:child_process";
@@ -85,7 +86,8 @@ const PAGE_NAMES = PAGES.map(([, name]) => name);
 // sheet (which Settings on the board's page has the app hand it too, settings-sign-in.ts), in a folder of
 // their own beside the archive (Resources/setup/), where the page finds xterm's files at ../terminal/vendor
 const SETUP_FILES = ["setup.html", "setup.css", "setup.js", "sign-in-box.js", "sign-in-box.css", "mark.png"];
-const SETUP_STAGE = path.join(OUT, "staging", "setup");
+// each build copies them into a "setup" folder of its own (pack's setupStage), so the two chips'
+// release builds can run side by side
 // the terminal's page, the shared folder whole (terminal/ beside the archive), and
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
 // executable and whose pty.node is loaded by the main process
@@ -448,11 +450,11 @@ function makeImages() {
 
 // the packager's copy of the app for a chip, in a folder of its own that is removed
 // first; returns the .app inside it
-async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: string, out: string) {
+async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: string, setupStage: string, out: string) {
   fs.rmSync(out, { recursive: true, force: true });
-  fs.rmSync(SETUP_STAGE, { recursive: true, force: true });
-  fs.mkdirSync(SETUP_STAGE, { recursive: true });
-  for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(SETUP_STAGE, name));
+  fs.rmSync(setupStage, { recursive: true, force: true });
+  fs.mkdirSync(setupStage, { recursive: true });
+  for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(setupStage, name));
   const [appDir] = await packager({
     dir: PROJECT,
     name: kind.name,
@@ -468,7 +470,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // extra privileges fused off (E1), file:// pages are read by chromium's own file
     // loader, which cannot look inside app.asar
     extraResource: [path.join(SHARED, "board_guard.py"), path.join(SHARED, "probes", "usable.js"), bakedFile,
-                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, SETUP_STAGE, ptyStage, ...TRAY],
+                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, setupStage, ptyStage, ...TRAY],
     extendInfo: path.join(PROJECT, "scripts", "Info.extra.plist"),
     asar: true,
     prune: true,
@@ -498,7 +500,7 @@ async function buildTest() {
   const pty = stagePty(PTY_STAGE, "arm64");
   say("node-pty staged", pty);
   const node = await stageNodeFor("arm64", staging);
-  const packaged = await pack(TEST, "arm64", bakedFile, PTY_STAGE, path.join(OUT, "packager"));
+  const packaged = await pack(TEST, "arm64", bakedFile, PTY_STAGE, path.join(staging, "setup"), path.join(OUT, "packager"));
   say("packager", { out: packaged });
   placeNodeIn(packaged, node);
   await flipFuses(packaged, fuseConfig(TEST.inspect));
@@ -533,11 +535,11 @@ async function buildRelease(arch: Chip) {
   say("node-pty staged", stagePty(path.join(here, "node-pty"), arch));
   const python = await stagePython(arch, staging);
   say("python staged", { ...python, python: path.relative(PROJECT, python.python), runner: path.relative(PROJECT, python.runner) });
-  const board = path.join(staging, "board");
+  const board = path.join(here, "board");
   say("program staged", stageProgram(WORKTREE, board, VERSION));
   const node = await stageNodeFor(arch, staging);
   const packagerOut = path.join(OUT, `packager-release-${arch}`);
-  const packaged = await pack(RELEASE, arch, bakedFile, path.join(here, "node-pty"), packagerOut);
+  const packaged = await pack(RELEASE, arch, bakedFile, path.join(here, "node-pty"), path.join(here, "setup"), packagerOut);
   say("packager", { out: packaged });
   const resources = path.join(packaged, "Contents", "Resources");
   for (const [from, name] of [[python.python, "python"], [board, "board"]]) {
@@ -654,7 +656,7 @@ async function buildUno(argv: string[]) {
   const from: Partial<Record<CarriedFolder, string>> = { python: python.python };
   const node = await stageNodeFor(arch, staging);
   const packagerOut = path.join(OUT, `packager-uno-${arch}`);
-  const packaged = await pack(UNO, arch, bakedFile, path.join(here, "node-pty"), packagerOut);
+  const packaged = await pack(UNO, arch, bakedFile, path.join(here, "node-pty"), path.join(here, "setup"), packagerOut);
   say("packager", { out: packaged });
   const resources = path.join(packaged, "Contents", "Resources");
   // Node is put in by placeNodeIn: its program in Contents/Helpers, not a folder copied whole
@@ -699,9 +701,10 @@ try {
   if (which === "release") await buildRelease(arch);
   else if (which === "test") await buildTest();
   else if (which === "uno") await buildUno(argv);
+  else if (which === "images") { makeImages(); say("done", { images: "made" }); }
   else if (which === "stage") say("done", { staged: stage(folderArg(), installKindFrom(argv)) });
   else if (which === "switch") say("done", { installed: await switchIn(folderArg(), installKindFrom(argv)) });
-  else throw new Error("say test, release, uno, stage or switch");
+  else throw new Error("say test, release, uno, images, stage or switch");
 } catch (error) {
   say("error", { error: String((error && error.message) || error) });
   process.exit(1);

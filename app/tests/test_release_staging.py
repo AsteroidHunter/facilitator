@@ -82,6 +82,17 @@ class Staging(unittest.TestCase):
         st.delete("o/r", rid, gh=gh)
         self.assertNotIn(rid, gh.releases)
 
+    def test_download_by_name_fetches_only_those_files_and_stops_on_a_missing_one(self):
+        gh = FakeGh()
+        rid = st.create("o/r", "staging-42", gh=gh)
+        for name in ("a.zip", "b.zip", "c.json"):
+            (self.dir / name).write_bytes(name.encode())
+        st.upload("o/r", rid, [self.dir / n for n in ("a.zip", "b.zip", "c.json")], gh=gh)
+        st.download("o/r", rid, self.dir / "some", gh=gh, names=["b.zip"])
+        self.assertEqual([p.name for p in (self.dir / "some").iterdir()], ["b.zip"])
+        with self.assertRaises(st.Stop):
+            st.download("o/r", rid, self.dir / "none", gh=gh, names=["missing.zip"])
+
     def test_no_commit_is_named_for_the_draft(self):
         gh = FakeGh()
         st.create("o/r", "staging-42", gh=gh)

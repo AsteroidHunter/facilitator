@@ -14,6 +14,7 @@
     "build:test": "node scripts/build.mjs test",
     "build:release": "node scripts/build.mjs release",
     "build:uno": "node scripts/build.mjs uno",
+    "build:images": "node scripts/build.mjs images",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {

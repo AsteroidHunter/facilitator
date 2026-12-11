@@ -6,9 +6,12 @@ people with write access).
 
     staging.py create   --repo ACCOUNT/NAME --name staging-<run>   prints its id
     staging.py upload   --repo ACCOUNT/NAME --id ID FILE...
-    staging.py download --repo ACCOUNT/NAME --id ID --dir FOLDER
+    staging.py download --repo ACCOUNT/NAME --id ID --dir FOLDER [NAME...]
     staging.py delete   --repo ACCOUNT/NAME --id ID
     staging.py sweep    --repo ACCOUNT/NAME --days N [--keep ID]
+
+download fetches every file of the draft, or only the files it is given by name
+(it stops when the draft holds none of that name).
 
 It only ever makes a draft whose name starts with "staging-" and only deletes
 one: a release that is published, or not so named, is refused. The gh command
@@ -72,10 +75,16 @@ def upload(repo, release_id, files, gh=gh_run):
            "-H", "Content-Type: application/octet-stream", "--input", str(path))
 
 
-def download(repo, release_id, folder, gh=gh_run):
+def download(repo, release_id, folder, gh=gh_run, names=()):
     found = draft_named_staging(repo, release_id, gh)
+    assets = found["assets"]
+    if names:
+        missing = [name for name in names if name not in {asset["name"] for asset in assets}]
+        if missing:
+            raise Stop(f"the staging draft holds no {', '.join(missing)}")
+        assets = [asset for asset in assets if asset["name"] in names]
     Path(folder).mkdir(parents=True, exist_ok=True)
-    for asset in found["assets"]:
+    for asset in assets:
         data = gh("api", "-H", "Accept: application/octet-stream", f"repos/{repo}/releases/assets/{asset['id']}")
         (Path(folder) / asset["name"]).write_bytes(data)
 
@@ -123,7 +132,7 @@ def main(argv=None):
         elif args.command == "upload":
             upload(args.repo, args.id, args.files)
         elif args.command == "download":
-            download(args.repo, args.id, args.dir)
+            download(args.repo, args.id, args.dir, names=args.files)
         elif args.command == "sweep":
             for gone in sweep(args.repo, args.days, args.keep):
                 print(f"deleted the abandoned staging draft {gone}")

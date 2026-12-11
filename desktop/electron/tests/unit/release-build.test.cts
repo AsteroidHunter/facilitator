@@ -340,7 +340,12 @@ test("the release job reads the Apple ID's three secrets from the environment in
   assert.match(keyStep, /if \[ -z "\$NOTARY_KEY" \]; then[\s\S]*exit 0[\s\S]*fi[\s\S]*notary-key\.p8/);
   // a real release (not a practice run) must be notarized, and the signing step, which comes before any draft, says so
   assert.match(sign, /if \[ "\$PRACTICE" = "false" \]; then must="--must-notarize"; fi/);
-  assert.match(sign, /run release -- --arch "\$arch" --app "[^"\n]+" \$\{must:\+"\$must"\}\n/);
+  assert.match(sign, /run release -- --arch "\$arch" --app "[^"\n]+" \$\{must:\+"\$must"\} 2>&1 \| awk -v tag="\[\$arch\]"/);
+  // the two chips are signed and notarized side by side in this one step: two background runs, each log line
+  // tagged with its chip, and the step fails when either fails
+  assert.match(sign, /release_chip arm64 &\n\s+arm64_pid=\$!\n\s+release_chip x64 &\n\s+x64_pid=\$!/);
+  assert.match(sign, /wait "\$arm64_pid" \|\| [^\n]*failed=1[^\n]*\n\s+wait "\$x64_pid" \|\| [^\n]*failed=1[^\n]*\n\s+exit "\$failed"/);
+  assert.equal(sign.split("npm --prefix desktop/electron run release").length - 1, 1, "one place runs release");
   const order = steps.map(step => step.split("\n")[0]);
   const signAt = order.indexOf("Sign, notarize and package both chips");
   const drafts = order.map((name, at) => ({ name, at })).filter(({ name }) => /draft/i.test(name) && !/^Delete/.test(name));
@@ -360,6 +365,40 @@ test("the release job makes data/.venv, which the icon scripts run on, before th
   // build.mjs runs the icon scripts on exactly that path
   const buildScript = fs.readFileSync(path.join(SCRIPTS, "build.mjs"), "utf8");
   assert.match(buildScript, /const PYTHON = path\.join\(WORKTREE, "data", "\.venv", "bin", "python3"\);/);
+});
+
+test("the release job builds the two chips side by side after one image step, each chip in staging folders of its own", () => {
+  const workflow = fs.readFileSync(path.resolve(PROJECT, "..", "..", ".github", "workflows", "release.yml"), "utf8");
+  const code = workflow.split("\n").filter(line => !/^\s*#/.test(line)).join("\n");
+  const steps = code.split(/^ {6}- name: /m);
+  const order = steps.map(step => step.split("\n")[0]);
+  const build = steps[order.indexOf("Build the app for both chips (no identity yet)")];
+  assert.match(build, /run build:images\n/);
+  assert.ok(build.indexOf("build:images") < build.indexOf("build_chip arm64 &"), "the images are made first");
+  assert.match(build, /run build:release -- --arch "\$arch" 2>&1 \| awk -v tag="\[\$arch\]"/);
+  assert.match(build, /build_chip arm64 &\n\s+arm64_pid=\$!\n\s+build_chip x64 &\n\s+x64_pid=\$!/);
+  assert.match(build, /wait "\$arm64_pid" \|\| [^\n]*failed=1[^\n]*\n\s+wait "\$x64_pid" \|\| [^\n]*failed=1[^\n]*\n\s+exit "\$failed"/);
+  // still before the keychain exists
+  assert.ok(order.indexOf("Build the app for both chips (no identity yet)") < order.indexOf("Put the certificate in a temporary keychain"));
+  // build.mts: the setup and board copies of a release build are in the chip's own staging folder
+  const buildScript = fs.readFileSync(path.join(SCRIPTS, "build.mjs"), "utf8");
+  assert.ok(!/const SETUP_STAGE\b/.test(buildScript), "no setup folder shared by the chips");
+  assert.match(buildScript, /await pack\(RELEASE, arch, bakedFile, path\.join\(here, "node-pty"\), path\.join\(here, "setup"\), packagerOut\)/);
+  assert.match(buildScript, /const board = path\.join\(here, "board"\);/);
+  assert.ok(!/path\.join\(staging, "board"\)/.test(buildScript), "no board folder shared by the chips");
+});
+
+test("the release job's Intel check fetches and hashes only the Intel zip, and keeps spctl, the imports and the start check", () => {
+  const workflow = fs.readFileSync(path.resolve(PROJECT, "..", "..", ".github", "workflows", "release.yml"), "utf8");
+  const code = workflow.split("\n").filter(line => !/^\s*#/.test(line)).join("\n");
+  const intel = code.slice(code.indexOf("\n  intel-check:"), code.indexOf("\n  feed:"));
+  assert.match(intel, /staging\.py download [^\n]*--dir files Facilitator-darwin-x64\.zip\n/);
+  assert.match(intel, /grep -F ' Facilitator-darwin-x64\.zip' > files\/SHA256SUMS/);
+  assert.match(intel, /shasum -a 256 -c SHA256SUMS/);
+  assert.match(intel, /spctl --assess --type execute --verbose=4/);
+  assert.match(intel, /import uvicorn, starlette/);
+  assert.match(intel, /start-check\.mjs --app/);
+  assert.ok(!/codesign --verify/.test(intel) && !/stapler validate/.test(intel), "the deep verify or the stapler check is repeated");
 });
 
 // stand-in commands that record what they were asked and return a line

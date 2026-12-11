@@ -8,7 +8,12 @@ network, no gh, no browser.
 
   order      each zip is uploaded under a temporary name, checked there, the old
              one deleted and the new one renamed in at once, then checked again;
-             every feed comes after every zip
+             the two zips go together, then the two feeds together, and every
+             feed comes after every zip
+  quiet      no public address is asked before a file's swap (the old copy kept
+             to put back is downloaded by its asset id, a file already in place
+             is known by GitHub's digest); one that GitHub already holds whole is
+             only looked at on its address
   never      an address that serves a zip is never left without one for longer
              than the delete and rename pair; a bad upload never replaces a good
              zip; a failure on a zip leaves the feeds as they were
@@ -31,6 +36,7 @@ import importlib.util
 import json
 import shutil
 import tempfile
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -58,21 +64,26 @@ class FakeGitHub:
         self.exists = exists
         self.flags = {"prerelease": prerelease, "draft": draft}
         self.created = None
+        self.digests = {}     # name -> the digest the API gives instead of the bytes' own
         self.corrupt = set()  # names whose bytes arrive changed
         self.served_missing = []   # (name) fetches that met a 404
+        self.lock = threading.RLock()   # the script puts the two zips (and the two feeds) in place together
 
     def by_name(self, name):
         return next((i for i, a in self.assets.items() if a[0] == name), None)
 
     def seed(self, name, data):
-        self.assets[self.next] = [name, data]
-        self.next += 1
+        with self.lock:
+            self.assets[self.next] = [name, data]
+            self.next += 1
 
     def release(self):
         self.log.append("release")
         if not self.exists:
             return None
-        return {**self.flags, "assets": [{"id": i, "name": a[0]} for i, a in self.assets.items()]}
+        with self.lock:
+            return {**self.flags, "assets": [{"id": i, "name": a[0], "digest": self.digests.get(a[0], "sha256:" + hashlib.sha256(a[1]).hexdigest())}
+                                             for i, a in self.assets.items()]}
 
     def create(self):
         self.log.append("create")
@@ -81,25 +92,34 @@ class FakeGitHub:
 
     def upload(self, path):
         name = Path(path).name
-        self.log.append(f"upload {name}")
-        old = self.by_name(name)
-        if old is not None:          # --clobber: the old file goes first
-            self.log.append(f"clobber-delete {name}")
-            del self.assets[old]
-        data = Path(path).read_bytes()
-        if name in self.corrupt:
-            data = data + b"x"
-        self.seed(name, data)
+        with self.lock:
+            self.log.append(f"upload {name}")
+            old = self.by_name(name)
+            if old is not None:          # --clobber: the old file goes first
+                self.log.append(f"clobber-delete {name}")
+                del self.assets[old]
+            data = Path(path).read_bytes()
+            if name in self.corrupt:
+                data = data + b"x"
+            self.seed(name, data)
 
     def delete(self, asset_id):
-        self.log.append(f"delete {self.assets[asset_id][0]}")
-        del self.assets[asset_id]
+        with self.lock:
+            self.log.append(f"delete {self.assets[asset_id][0]}")
+            del self.assets[asset_id]
 
     def rename(self, asset_id, name):
-        self.log.append(f"rename {self.assets[asset_id][0]} -> {name}")
-        if self.by_name(name) is not None:
-            raise ru.Stop("422: name taken")
-        self.assets[asset_id][0] = name
+        with self.lock:
+            self.log.append(f"rename {self.assets[asset_id][0]} -> {name}")
+            if self.by_name(name) is not None:
+                raise ru.Stop("422: name taken")
+            self.assets[asset_id][0] = name
+
+    def download(self, asset_id):
+        """The API's copy of a file by its asset id: no public address is asked."""
+        with self.lock:
+            self.log.append(f"download {self.assets[asset_id][0]}")
+            return self.assets[asset_id][1]
 
     def fetch(self, url):
         name = url.rsplit("/", 1)[1]
@@ -181,11 +201,12 @@ class Replace(unittest.TestCase):
         log = hub.log
         for zipname in ZIPS:
             tmp = ru.temporary(zipname)
-            self.assertLess(log.index(f"upload {tmp}"), log.index(f"fetch {tmp}"))
-            at = log.index(f"delete {zipname}")
-            self.assertLess(log.index(f"fetch {tmp}"), at)
-            self.assertEqual(log[at + 1], f"rename {tmp} -> {zipname}")      # nothing between
-            self.assertIn(f"fetch {zipname}", log[at + 2:])
+            own = [line for line in log if line.endswith((zipname, tmp)) or f"{tmp} ->" in line]   # this zip's own calls
+            self.assertLess(own.index(f"upload {tmp}"), own.index(f"fetch {tmp}"))
+            at = own.index(f"delete {zipname}")
+            self.assertLess(own.index(f"fetch {tmp}"), at)
+            self.assertEqual(own[at + 1], f"rename {tmp} -> {zipname}")      # nothing between
+            self.assertIn(f"fetch {zipname}", own[at + 2:])
         last_zip_check = max(i for i, line in enumerate(log) if line in [f"fetch {z}" for z in ZIPS])
         first_feed = min(i for i, line in enumerate(log) if line.startswith("upload") and line.endswith(".json"))
         self.assertLess(last_zip_check, first_feed)
@@ -217,7 +238,7 @@ class Replace(unittest.TestCase):
         hub.corrupt.add(ru.temporary(ZIPS[0]))
         with self.assertRaises(ru.Stop):
             self.go(hub, self.build("1.1.0"))
-        for name in ZIPS + FEEDS:
+        for name in [ZIPS[0]] + FEEDS:      # the other zip goes on at the same time and may be done
             self.assertEqual(hub.assets[hub.by_name(name)][1], (old / name).read_bytes(), name)
         self.assertIsNone(hub.by_name(ru.temporary(ZIPS[0])))      # the bad upload is taken away
         self.assertNotIn(f"delete {ZIPS[0]}", hub.log)
@@ -288,7 +309,7 @@ class Replace(unittest.TestCase):
         self.rename_fails(hub, 99, upload_fails=1)     # the new upload under the name fails, the old one works
         with self.assertRaises(ru.Stop):
             self.go(hub, self.build("1.1.0"))
-        for name in ZIPS + FEEDS:       # every address answers, with the old zip and the old feeds
+        for name in [ZIPS[0]] + FEEDS:       # every address answers, with the old zip and the old feeds
             self.assertEqual(hub.assets[hub.by_name(name)][1], (old / name).read_bytes(), name)
         self.assertIsNone(hub.by_name(ru.temporary(ZIPS[0])))
 
@@ -362,13 +383,78 @@ class Replace(unittest.TestCase):
             self.assertEqual(hub.assets[hub.by_name(name)][1], (folder / name).read_bytes(), name)
         self.assertEqual(sorted(a[0] for a in hub.assets.values()), sorted(ZIPS + FEEDS))
 
-    def test_a_404_kept_from_before_the_file_existed_is_waited_out(self):
-        # the first run: each final address is asked (404) before its file is renamed into it
+    def test_a_404_kept_from_an_earlier_ask_is_waited_out(self):
+        # the addresses answered 404 to somebody a moment ago (nothing here asks one before the swap)
         hub = CachingGitHub(exists=False)
+        for name in ZIPS + FEEDS:
+            hub.kept[name] = (0, None)
         new = self.build("1.0.0")
         self.go(hub, new, sleep=hub.sleep)
         self.assert_holds(hub, new)
         self.assertGreaterEqual(hub.now, hub.KEPT)     # it waited the kept 404 out
+
+    def test_the_first_run_asks_no_address_before_its_file_is_there(self):
+        hub = CachingGitHub(exists=False)
+        new = self.build("1.0.0")
+        self.go(hub, new, sleep=hub.sleep)
+        self.assert_holds(hub, new)
+        self.assertEqual(hub.now, 0)       # no kept 404 to wait out
+        for name in ZIPS + FEEDS:
+            self.assertGreater(hub.log.index(f"rename {ru.temporary(name)} -> {name}"), hub.log.index(f"upload {ru.temporary(name)}"))
+            self.assertNotIn(f"fetch {name}", hub.log[:hub.log.index(f"rename {ru.temporary(name)} -> {name}")], name)
+
+    def test_the_old_copy_is_downloaded_by_its_asset_id_not_its_address(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        self.go(hub, self.build("1.1.0"))
+        for name in ZIPS + FEEDS:
+            before_swap = hub.log[:hub.log.index(f"delete {name}")]
+            self.assertIn(f"download {name}", before_swap)
+            self.assertNotIn(f"fetch {name}", before_swap)
+
+    def test_the_two_zips_are_put_in_place_together_and_so_are_the_two_feeds(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        gate = threading.Barrier(2, timeout=5)
+        real = hub.upload
+
+        def meet(path):         # a zip's upload waits for the other zip's: one after the other would never meet
+            real(path)
+            if Path(path).name in [ru.temporary(z) for z in ZIPS]:
+                gate.wait()
+        hub.upload = meet
+        new = self.build("1.1.0")
+        self.go(hub, new)
+        self.assert_holds(hub, new)
+
+    def test_a_zip_already_held_with_the_builds_digest_and_served_is_left_alone(self):
+        hub = FakeGitHub()
+        new = self.build("1.1.0")
+        for name in ZIPS + FEEDS:
+            hub.seed(name, (new / name).read_bytes())
+        self.go(hub, new)
+        self.assertEqual([l for l in hub.log if l.split()[0] in ("upload", "delete", "rename", "download")], [])
+
+    def test_a_zip_held_with_the_builds_digest_but_not_served_is_swapped_again(self):
+        hub = CachingGitHub()
+        new = self.build("1.1.0")
+        for name in ZIPS + FEEDS:
+            hub.seed(name, (new / name).read_bytes())
+        hub.kept[ZIPS[0]] = (0, b"the old file's link")      # the address still gives something else
+        self.go(hub, new, sleep=hub.sleep)
+        self.assertIn(f"upload {ru.temporary(ZIPS[0])}", hub.log)
+        self.assertNotIn(f"upload {ru.temporary(ZIPS[1])}", hub.log)
+        self.assert_holds(hub, new)
+
+    def test_a_zip_with_another_digest_is_swapped_without_asking_its_address(self):
+        hub = FakeGitHub()
+        new = self.build("1.1.0")
+        for name in ZIPS + FEEDS:
+            hub.seed(name, (new / name).read_bytes())
+        hub.digests[ZIPS[1]] = "sha256:" + "0" * 64        # what GitHub holds is not the build's, by its digest
+        self.go(hub, new)
+        self.assertIn(f"upload {ru.temporary(ZIPS[1])}", hub.log)
+        self.assertNotIn(f"fetch {ZIPS[1]}", hub.log[:hub.log.index(f"delete {ZIPS[1]}")])
 
     def test_an_address_still_giving_the_replaced_file_is_waited_out(self):
         hub = CachingGitHub()
@@ -397,6 +483,8 @@ class Replace(unittest.TestCase):
     def test_an_address_that_never_gives_the_file_stops_the_run_and_names_the_status(self):
         hub = CachingGitHub(exists=False)
         hub.KEPT = 10 ** 6       # the 404 never goes
+        for name in ZIPS:
+            hub.kept[name] = (0, None)      # asked a moment ago by somebody else
         with self.assertRaises(ru.Stop) as stopped:
             self.go(hub, self.build("1.0.0"), sleep=hub.sleep)
         self.assertIn(f"{ZIPS[0]} on the release is not what the build made", str(stopped.exception))

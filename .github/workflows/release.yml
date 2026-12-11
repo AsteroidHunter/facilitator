@@ -193,10 +193,25 @@ jobs:
           data/.venv/bin/python3 -c "import json, shutil, subprocess; print('python ok')"
 
       - name: Build the app for both chips (no identity yet)
+        # side by side: the icon and the menu bar images are made once first, then each
+        # chip builds into folders of its own (its staging folders, its setup and board
+        # copies, its packager and output folders). Each log line carries its chip, and the
+        # step fails when either build does. Still before the keychain exists
         run: |
           set -euo pipefail
-          npm --prefix desktop/electron run build:release -- --arch arm64
-          npm --prefix desktop/electron run build:release -- --arch x64
+          npm --prefix desktop/electron run build:images
+          build_chip() {
+            arch="$1"
+            npm --prefix desktop/electron run build:release -- --arch "$arch" 2>&1 | awk -v tag="[$arch]" '{ print tag, $0; fflush() }'
+          }
+          build_chip arm64 &
+          arm64_pid=$!
+          build_chip x64 &
+          x64_pid=$!
+          failed=0
+          wait "$arm64_pid" || { echo "::error::the arm64 build failed"; failed=1; }
+          wait "$x64_pid" || { echo "::error::the x64 build failed"; failed=1; }
+          exit "$failed"
 
       - name: Put the certificate in a temporary keychain
         env:
@@ -253,9 +268,20 @@ jobs:
           # before any draft is made; a practice run goes on without notarizing
           must=""
           if [ "$PRACTICE" = "false" ]; then must="--must-notarize"; fi
-          for arch in arm64 x64; do
-            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app" ${must:+"$must"}
-          done
+          # the two chips side by side, in this step with this keychain and these secrets;
+          # each log line carries its chip, and the step fails when either chip fails
+          release_chip() {
+            arch="$1"
+            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app" ${must:+"$must"} 2>&1 | awk -v tag="[$arch]" '{ print tag, $0; fflush() }'
+          }
+          release_chip arm64 &
+          arm64_pid=$!
+          release_chip x64 &
+          x64_pid=$!
+          failed=0
+          wait "$arm64_pid" || { echo "::error::signing and notarizing the arm64 app failed"; failed=1; }
+          wait "$x64_pid" || { echo "::error::signing and notarizing the x64 app failed"; failed=1; }
+          exit "$failed"
 
       - name: Remove the keychain and the key files
         # as soon as signing is done, so nothing after this step can reach them
@@ -368,24 +394,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -I .github/scripts/staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files
+          python3 -I .github/scripts/staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files Facilitator-darwin-x64.zip
 
       - name: Unpack the signed Intel app and check it
         # The signed zip, not the unsigned build: Gatekeeper refuses an app Apple
-        # has not notarized
+        # has not notarized. Only the Intel zip is fetched and hashed here; `sign` has
+        # already verified the signature deeply and validated the stapled ticket on
+        # these same bytes, and the hash check below holds this copy to them
         env:
           SUMS: ${{ needs.sign.outputs.sums }}
         run: |
           set -euo pipefail
-          printf '%s\n' "$SUMS" > files/SHA256SUMS
+          # the build's own hash of the Intel zip, from the list `sign` made
+          printf '%s\n' "$SUMS" | grep -F ' Facilitator-darwin-x64.zip' > files/SHA256SUMS
+          [ "$(grep -c . files/SHA256SUMS)" -eq 1 ]
           ( cd files && shasum -a 256 -c SHA256SUMS )
           mkdir check
           ditto -x -k files/Facilitator-darwin-x64.zip check
           app="$PWD/check/Facilitator.app"
           [ "$(uname -m)" = x86_64 ]
-          codesign --verify --deep --strict --verbose=2 "$app"
           spctl --assess --type execute --verbose=4 "$app"
-          xcrun stapler validate "$app"
           "$app/Contents/Resources/python/bin/python3.14" -I -c "import uvicorn, starlette, anyio, cryptography.hazmat.primitives.asymmetric.ec, http_ece, dateutil.rrule, ssl, sqlite3; print('imports ok')"
 
       - name: Read the pinned Node release
