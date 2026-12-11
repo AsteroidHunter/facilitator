@@ -29,6 +29,10 @@ interface HTMLElement {
   _fade?: number;
   _air?: number;
   _up?: number;
+  // and dropBand's, the mirror at the foot of the typing row
+  _dfade?: number;
+  _dair?: number;
+  _down2?: number;
   // and on the phone's card list, how far a section can still scroll down (tickBands,
   // m.html)
   _down?: number;

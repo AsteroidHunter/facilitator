@@ -6249,6 +6249,45 @@ function sentBands(panel){
   laneBands(clip);
 }
 
+// the typing row's foot: the mirror of riseBand's head. --downband is how far the row can still
+// scroll down, in whole pixels, capped at the ramp's depth and the clear strip after it
+// (--replyfade, --replyair, read once and kept on the node), and the class downfade is on the row
+// only while any is left, so a row with nothing hidden below has no mask at all, which is a
+// safety rule (the css says why) and not a tidiness one. a pixel or less is none: the phone's
+// heights are fractional. this feeds a mask and nothing else
+function dropBand(node){
+  if (!node._dfade || node._dair == null){
+    const cs = getComputedStyle(node);
+    const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
+    if (fade){
+      node._dfade = fade;
+      node._dair = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
+    }
+  }
+  const rest = node.scrollHeight - node.clientHeight - node.scrollTop;
+  // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
+  // fade then only softens the edge, no deeper than the box's own bottom padding
+  let depth = (node._dfade || 0) + (node._dair || 0);
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node))
+    depth = Math.min(depth, parseFloat(getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node).paddingBottom) || 0);
+  const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
+  if (down === node._down2) return;
+  node._down2 = down;
+  node.style.setProperty("--downband", down + "px");
+  node.classList.toggle("downfade", down > 0);
+}
+// armed on the row's scroll, and on its box (a row growing or being cut back moves how far it can
+// still scroll with no scroll event), and once at the start
+function armDropBand(node){
+  node.addEventListener("scroll", () => dropBand(node), { passive: true });
+  // the cap above follows focus, which changes with no scroll
+  const row = node.parentElement || node;
+  row.addEventListener("focusin", () => dropBand(node));
+  row.addEventListener("focusout", () => dropBand(node));
+  if (typeof ResizeObserver === "function" && node.parentElement) new ResizeObserver(() => dropBand(node)).observe(node.parentElement);
+  dropBand(node);
+}
+
 // the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
 // scrolled and --downband how far it still can, each in whole pixels and capped at one line of the
 // panel's type (--answ-line), written on the lane itself, only when it changes. a remainder of a
