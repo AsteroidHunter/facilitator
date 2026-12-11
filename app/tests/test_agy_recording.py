@@ -389,6 +389,11 @@ class Recorder(unittest.TestCase):
                                         "/Users/person/x, <scrubbed>, person; token <token> in "
                                         "/var/folders/xx/person/T/x")
         self.assertEqual(clean["userEmail"], "<scrubbed>")
+        # a scratch folder inside macOS's temporary folder (where a test makes one) is still the scratch folder
+        inside = agy_recorder.Scrubber(home="/Users/someone", user="someone",
+                                       folder="/var/folders/25/abcdef123/T/agy-recorder-x/work")
+        self.assertEqual(inside.text("cwd /var/folders/25/abcdef123/T/agy-recorder-x/work and /var/folders/25/abcdef123/T/y"),
+                         "cwd /Users/person/agy-scratch and /var/folders/xx/person/T/y")
         self.assertEqual(clean["tokens"], 12)
         self.assertEqual(clean["_meta"]["antigravity"]["tier"],
                          {"name": "<scrubbed>", "id": "<scrubbed>", "more": {"x": "<scrubbed>"}})
