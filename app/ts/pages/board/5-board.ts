@@ -11080,6 +11080,8 @@ let fitWindow = { height: 0, bottom: 0 };
 const TICKET_BOX_HEAD = 0.125, TICKET_BOX_FOOT = 0.875;   // the list's top and bottom, as shares of the window's height
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
+const CARD_WAS = { top: 51.84, height: 766.08 };   // the stylesheet's own place and height of the card, stage pixels
+const PLUS_FOOT = 36.4;   // stage pixels from the list's foot to where the plus ends, 7.5 above the card's bottom when the list stands at the card's bottom minus this
 const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
 let respMode = "wide";
 let phoneWanted = false;
@@ -11268,6 +11270,9 @@ function fitStage(){
 // pixel as the browser lays them out. it is seen again on every fit. the height
 // it is a share of is the window's as the last fit saw it, so a drag of the
 // window's height alone, which the fit leaves frozen, moves nothing here either.
+// while the card stands at its own place and size, the list's foot is also capped at the
+// card's bottom less PLUS_FOOT (36.4 stage pixels), so the plus under it never ends lower
+// than 7.5 stage pixels above the card's bottom. a card moved up or down, or made taller or shorter, by hand is never read.
 // the Spotify box (magic box 1), on screen under the list's top and across the
 // list, is a foot too: the list stops a star row above it (PLAYER_CLEAR), as the
 // starting layout has them, and keeps its top, so a list taller than the one that
@@ -11299,6 +11304,17 @@ function seatTicketBox(){
     const pr = player.getBoundingClientRect(), lr = box.getBoundingClientRect();
     if (pr.height >= 1 && pr.top > head && pr.left < lr.right && pr.right > lr.left)
       foot = Math.min(foot, pr.top - PLAYER_CLEAR * S);
+  }
+  // the plus stands under the list's foot, and the card's bottom does not follow the window's
+  // height as the list does: the list's foot goes no lower than the card's bottom less PLUS_FOOT,
+  // so the plus never ends lower than 7.5 stage pixels above the card's bottom. only for a card
+  // at its own place and size, checked as the list's own is: one moved up or down, or made taller or shorter, by hand is not read
+  const card = document.querySelector("main");
+  const own = (value: string, at: number) => value === "" || Math.abs(parseFloat(value) - at) <= 0.01;
+  if (card && own(card.style.top, CARD_WAS.top) && own(card.style.height, CARD_WAS.height)
+      && !card.classList.contains("region-off") && getComputedStyle(card).display !== "none"){
+    const cr = card.getBoundingClientRect();
+    if (cr.height >= 1) foot = Math.min(foot, cr.bottom - PLUS_FOOT * S);
   }
   const tall = Math.max(foot - head, MIN_TICKET_BOX);
   const origin = stage.getBoundingClientRect().y;
@@ -11720,6 +11736,7 @@ addEventListener("pointerup", () => {
       JSON.stringify({ w: parseFloat(dragging.el.style.width) || parseFloat(getComputedStyle(dragging.el).width),
         h: parseFloat(dragging.el.style.height) }));
   document.body.classList.remove("dragging");
+  if (regionId(dragging.el) === "main") seatTicketBox();   // the list's foot reads the card's place
   dragging = null;
 });
 
