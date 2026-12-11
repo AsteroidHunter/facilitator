@@ -54,7 +54,12 @@ test("the pull does not lay the hidden list out when the box face's fit was read
   const fit = body(drawer, "  fitList = function(now, idle){", "\n  };\n}");
   // skipped only for the pull's first frame (the drawer not live yet, now, not at rest) when what
   // the fit stands on is what it was at the last fit; the fit is kept when the drawer settles
-  assert.match(fit, /if \(out && now && !idle && !tickets\.classList\.contains\("live"\) && fitKey !== null && fitKey === fitStands\(\) && listDrop\) return;/);
+  assert.match(fit, /const first = out && now && !idle && !tickets\.classList\.contains\("live"\);\s*if \(first && fitKey !== null && fitKey === fitStands\(\) && listDrop\) return;/);
+  // and when it is not skipped, the pull's first fit takes the list's foot read as the face went on, while
+  // the list was still laid out (v0/first-pull), instead of laying the hidden list out from nothing
+  assert.match(fit, /footKeptUse = first;/);
+  const face = body(drawer, "function drawerFace(box: boolean){", "function phoneMagicSync(){");
+  assert.match(face, /if \(box\) keepListFoot\(\);\s*tickets\.classList\.toggle\("boxface", box\);/);
   assert.match(fit, /fitKey = out \? fitStands\(\) : null;/);
   const stands = body(drawer, "  const fitStands = () => {", "  fitList = function");
   for (const part of ["tickets.clientWidth", "document.body.clientHeight", "pane.children.length", "strip?.dataset.ids", "PB.el.style.width", "PB.el.style.height"])

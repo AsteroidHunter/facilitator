@@ -95,12 +95,19 @@ function phoneMagicCard(){
 // already on is left as it is: the box wearing it is fitted whenever what it
 // holds or its room changes, and as it comes on show (fitList), so a pull
 // from its edge starts with nothing measured
+// the box face put on at a touch or a key reads the list's foot first, while the list is
+// still laid out, and the face's fit as it goes on and the open's first fit take it from
+// there (listFoot, in the box's drawer, below)
+let footKeptUse = false, keepListFoot = () => {};
 function drawerFace(box: boolean){
   if (tickets.classList.contains("live") || tickets.classList.contains("open")) return;
   if (tickets.classList.contains("boxface") === box) return;
+  if (box) keepListFoot();
   tickets.classList.toggle("boxface", box);
   tickets.dataset.side = box ? "right" : "left";
-  if (box) phoneMagicFit();
+  if (!box) return;
+  footKeptUse = true;
+  try { phoneMagicFit(); } finally { footKeptUse = false; }
 }
 function phoneMagicSync(){
   const b = phoneMagicCard();
@@ -1133,7 +1140,26 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // sizes) changed. the box is taken out of the flow (expanded, it already
   // is), never off the page: one taken off is built and drawn again from
   // nothing, its picture and shadow with it, and the page's own frame in it
+  // the list's foot, read as the box face goes on, with the list still laid out, and what it
+  // stood on: the window, the section shown and its row count, and the pinned strip's cards.
+  // the box face lays no list out (display:none), so its fits read the foot with the whole list
+  // put back and laid out from nothing: at a pull from the right edge that was 14 to 16 ms as the
+  // face went on and 9 to 12 ms for the open's first fit, in the pull's first frames, with 534
+  // cards on the iPhone Simulator. those two take it from here (footKeptUse) while what it stood
+  // on is unchanged; it lasts that one touch or key, and every other fit reads afresh, the fit
+  // made once the drawer is out with it
+  let footKept: { key: string; at: ReturnType<typeof listFootRead> } | null = null;
+  const footStands = () => {
+    const pane = drawerPane(), strip = document.getElementById("tikpins");
+    return [tickets.clientWidth, document.body.clientHeight, pane?.dataset?.view, pane ? pane.children.length : -1, strip?.dataset.ids || ""].join("|");
+  };
+  keepListFoot = () => { footKept = tickets.classList.contains("boxface") ? null : { key: footStands(), at: listFootRead() }; };
+  for (const type of ["touchend", "touchcancel"]) addEventListener(type, () => { footKept = null; }, { capture: true, passive: true });
   const listFoot = () => {
+    if (footKeptUse && footKept && tickets.classList.contains("boxface") && footKept.key === footStands()) return footKept.at;
+    return listFootRead();
+  };
+  const listFootRead = () => {
     const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist")!;
     const put = out ? [document.getElementById("tikhead")!, tiklist] : [];
     const had = put.map(el => el.style.display), reach = tiklist.style.marginBottom;
@@ -1237,8 +1263,11 @@ function drawerSwapFirstFrame(playing: Animation[]){
   fitList = function(now, idle){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
     const out = tickets.classList.contains("boxface");
-    if (out && now && !idle && !tickets.classList.contains("live") && fitKey !== null && fitKey === fitStands() && listDrop) return;
-    const at = fitRead(now);
+    const first = out && now && !idle && !tickets.classList.contains("live");
+    if (first && fitKey !== null && fitKey === fitStands() && listDrop) return;
+    footKeptUse = first;
+    let at: ReturnType<typeof place>;
+    try { at = fitRead(now); } finally { footKeptUse = false; if (first) footKept = null; }
     if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);
     if (tickets.classList.contains("boxface") && !(Math.abs(at.most - PB.cap!) <= .5)){
       phoneMagicFit();
