@@ -64,12 +64,17 @@ async function until(check: () => unknown, what: string, ms = 5000) {
 
 const installOf: (board: BoardFixture) => any = board => JSON.parse(fs.readFileSync(path.join(board.data, "usage-install.json"), "utf8"));
 
-// the sender copied beside the board with its endpoint on the fake
+// the sender copied beside the board, as it is: FACILITATOR_POSTHOG_ENDPOINT in the board's
+// environment (every board here is given it) points its sends at the fake, which the sender
+// honours for an address on this machine alone. Its own PostHog line is left as it is: a sender
+// whose PostHog address was rewritten to the fake would be taken for a test board that must
+// send nothing (usage_counts.stays_home) and would hold back the very identify these tests wait for
 function senderAt(app: string, url: string) {
   const source = fs.readFileSync(path.join(ROOT, "usage_counts.py"), "utf8");
-  const real = 'ENDPOINT = "https://us.i.posthog.com/i/v0/e/"';
-  assert.ok(source.includes(real), "the sender's endpoint line moved");
-  fs.writeFileSync(path.join(app, "usage_counts.py"), source.replace(real, `ENDPOINT = ${JSON.stringify(url)}`));
+  assert.ok(source.includes('POSTHOG_ENDPOINT = "https://us.i.posthog.com/i/v0/e/"'), "the sender's PostHog line moved");
+  assert.ok(source.includes('ENDPOINT_ENV = "FACILITATOR_POSTHOG_ENDPOINT"'), "the sender's test variable moved");
+  assert.ok(url.startsWith("http://127.0.0.1:"), "the fake is not on this machine: " + url);
+  fs.writeFileSync(path.join(app, "usage_counts.py"), source);
   fs.copyFileSync(path.join(ROOT, "agent_names.py"), path.join(app, "agent_names.py"));
 }
 
