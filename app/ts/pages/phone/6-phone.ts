@@ -581,7 +581,7 @@ function makeBox(b: PhoneBox){
   const compose = h("div", "compose");
   const ta = h("textarea");
   ta.rows = 1;
-  ta.placeholder = composeLine(b.id);
+  composePlace(ta, composeLine(b.id));
   // the mark the caret-reveal blink and the per-keystroke re-arm read, so
   // whichever field is focused, this plain one or the editor content standing in
   // for it, is the one the reveal is kept off. the editor marks its content too

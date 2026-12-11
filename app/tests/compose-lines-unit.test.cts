@@ -460,9 +460,10 @@ test("a browser that will not keep storage still loads and shows the lines", () 
 
 test("the card typing boxes show it and each page takes in the board's counts, the onboarding box and titles do not", () => {
   const index = read("index.html"), phone = read("m.html");
-  assert.equal(index.match(/ta\.placeholder = composeLine\(b\.id\);/g)!.length, 2);   // large and small card
+  assert.equal(index.match(/composePlace\(ta, composeLine\(b\.id\)\);/g)!.length, 2);   // large and small card, through the cut
   assert.equal(index.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 2);
-  assert.equal(phone.match(/ta\.placeholder = composeLine\(b\.id\);/g)!.length, 1);
+  assert.equal(phone.match(/composePlace\(ta, composeLine\(b\.id\)\);/g)!.length, 1);   // through the cut, for a Chrome phone browser
+  assert.equal(phone.match(/ta\.placeholder = composeLine\(b\.id\);/g), null);
   assert.equal(phone.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 1);
   // a send takes the next line: the large card, the small card, the phone. each has three sends, the one
   // that goes at the press, the one that waits for the last spoken words (d874008b) and the one that
