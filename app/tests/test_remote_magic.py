@@ -448,6 +448,31 @@ class MagicFromAServer(unittest.TestCase):
                                  (403, {"error": "an agent on a server may not use this"}))
 
 
+    def test_i_cards_a_box_names_are_the_lanes_own_and_the_name_is_sent(self):
+        box = self.demo_box
+        status, made = self.call("POST", "/create?project=demo", "Sensor notes")
+        self.assertEqual(status, 200, made)
+        notes = made["id"]
+        status, other = self.call("POST", "/title?box=" + self.mac_box, "A Mac card here")
+        self.assertEqual(status, 200, other)
+        page = self.home / "files" / "linked.html"
+        page.write_text("<!doctype html><p>[[Sensor notes]] and [[A Mac card here]]</p>")
+        self.filled(box, "html", "--file", str(page), "--agent", "claude-test")
+        shown = self.held(box)
+        # a title only a card on the Mac has waits here, as in a reply: a server's page names the server's cards
+        self.assertEqual(shown["refs"], {"Sensor notes": notes, "A Mac card here": ""})
+        status, links = self.call("GET", f"/links?box={box}")
+        self.assertEqual(status, 200, links)
+        self.assertIn("claude-test", json.dumps(links))
+        self.assertEqual(self.filled(box, "show")["refs"], shown["refs"])
+        # a near miss is refused in the board's words and the box is left as it was
+        self.refused("[[Sensor notez]] names no card; close: [[Sensor notes]]. Fix it, or mark a new card's title with new:: in front.",
+                     box, "markdown", "[[Sensor notez]]", "--agent", "claude-test")
+        self.assertEqual(self.held(box)["rev"], shown["rev"])
+        self.filled(box, "markdown", "plain words", "--agent", "claude-test")
+        self.assertNotIn("refs", self.held(box))
+
+
 class Door:
     """A stand-in for the board's agent door on a raw socket, so what the
     command puts on the wire is seen as it is: each request's method, target

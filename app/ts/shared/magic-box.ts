@@ -740,6 +740,140 @@ addEventListener('load', () => setTimeout(() => {
     const cap = (r: MagicFinding) => ({ ...r, text: r.text.slice(0, 400) });
     return { ran: true, refuse: refuse.map(cap), warn: warn.map(cap).slice(0, 12), seen };
   }
+  // readTitles: the card titles written between [[ and ]] in a run of text, as a reply reads
+  // them (card-markdown.ts: CARD_LINK, cardLinkParts, and CARD_FORM for new::) and as the
+  // server reads a page (server.py, _page_ref_scan): a title may hold brackets that come in
+  // pairs and is cut at the first bar, with a backslash before the bar and the spaces and tabs
+  // before it dropped, and the short words after it with the spaces and tabs before them
+  // dropped. new:: right before a title (not after a letter or a digit) is read and dropped, and
+  // said as `marked`; the other forms are no forms in a page. A page has no backslash escape.
+  // [[[Title]]] is the link to Title with a [ and a ] around it, unless has(title) says the
+  // page holds a card by that title with its brackets. Each match is {from, start, end, title,
+  // label, marked}: from is where the drawing starts (the new:: when it is there), start where
+  // [[ is, end past ]]. The page runs this very function (its source text goes into the page,
+  // pageDoc), so the unit tests and the page read the same way. It uses nothing outside itself
+  function readTitles(text: string, has?: ((title: string) => boolean) | null) {
+    const link = /\[\[((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)\]\]/y;
+    const plain = /\[\[[^\[\]\n]+\]\]/y;
+    const form = /new::[ \t]*(?=\[\[)/iy;
+    const part = (inner: string) => {
+      const bar = inner.indexOf("|");
+      if (bar < 0) return inner ? { title: inner, label: "" } : null;
+      let title = inner.slice(0, bar);
+      if (title.endsWith("\\")) title = title.slice(0, -1);
+      title = title.replace(/[ \t]+$/, "");
+      return title ? { title, label: inner.slice(bar + 1).replace(/^[ \t]+/, "") } : null;
+    };
+    const at = (i: number) => {
+      link.lastIndex = i;
+      const m = link.exec(text);
+      const p = m ? part(m[1]) : null;
+      if (!m || !p) return null;
+      if (m[1].startsWith("[")) {
+        plain.lastIndex = i + 1;
+        if (plain.test(text) && !(has && has(p.title))) return null;
+      }
+      return { end: i + m[0].length, title: p.title, label: p.label };
+    };
+    const out: { from: number; start: number; end: number; title: string; label: string; marked: boolean }[] = [];
+    let i = 0;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "n" || c === "N") {
+        if (!(i && /[\p{L}\p{N}]/u.test(text[i - 1]))) {
+          form.lastIndex = i;
+          const f = form.exec(text);
+          const m = f ? at(i + f[0].length) : null;
+          if (f && m) { out.push({ from: i, start: i + f[0].length, end: m.end, title: m.title, label: m.label, marked: true }); i = m.end; continue; }
+        }
+      } else if (c === "[" && text[i + 1] === "[") {
+        const m = at(i);
+        if (m) { out.push({ from: i, start: i, end: m.end, title: m.title, label: m.label, marked: false }); i = m.end; continue; }
+      }
+      i++;
+    }
+    return out;
+  }
+  // PAGE_LINKS: the card titles a page names, drawn as links where the page's own words are.
+  // Run after the kit and ahead of the agent's script, with LINKS ({title: {now}} for a card,
+  // {title: 0} for a title no card has yet, never an id) and readTitles. Once the page has
+  // loaded, and after each change its script makes to it, every title in LINKS found in the
+  // text outside script, style, textarea, code, pre, title, svg, math, anything editable and
+  // anything marked data-box-links="off" is drawn as a span (role="link", tabindex="0",
+  // data-box-card holding the title, the short words or the card's current title as its words,
+  // and title holding the card's own title when short words are shown); a waiting one is a
+  // span[data-box-wait] that does nothing. Every other [[ ]] stays as typed. A plain click
+  // (no key held, outside a selection) or Enter on a focused link asks the board to open the
+  // title (page/open); the board checks everything and opens the card. A weak sheet in the
+  // board's link colour (--cardlink) that any rule of the page beats
+  const PAGE_LINKS = `
+try {
+  const own = Object.prototype.hasOwnProperty;
+  const SKIP = 'script, style, textarea, code, pre, title, svg, math, [contenteditable], [data-box-links=off], [data-box-card], [data-box-wait]';
+  const has = t => own.call(LINKS, t);
+  const sheet = document.createElement('style');
+  sheet.textContent = ':where([data-box-card]){color:#5535CC;text-decoration:none;cursor:pointer}:where([data-box-wait]){color:color-mix(in srgb,#5535CC 55%,transparent);text-decoration:none}';
+  (document.head || document.documentElement).append(sheet);
+  const span = m => {
+    const one = LINKS[m.title], e = document.createElement('span');
+    if (one) {
+      const now = typeof one.now === 'string' && one.now ? one.now : m.title;
+      e.setAttribute('role', 'link'); e.tabIndex = 0; e.setAttribute('data-box-card', m.title);
+      e.textContent = m.label || now;
+      if (m.label) e.title = now;
+    } else { e.setAttribute('data-box-wait', ''); e.textContent = m.label || m.title; }
+    return e;
+  };
+  const draw = () => {
+    const root = document.body || document.documentElement;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeValue.indexOf('[[') >= 0 && n.parentElement && !n.parentElement.closest(SKIP)) nodes.push(n);
+    for (const n of nodes) {
+      try {
+        const found = readTitles(n.nodeValue, has).filter(m => has(m.title));
+        if (!found.length) continue;
+        const frag = document.createDocumentFragment();
+        let at = 0;
+        for (const m of found) {
+          if (m.from > at) frag.append(n.nodeValue.slice(at, m.from));
+          frag.append(span(m));
+          at = m.end;
+        }
+        if (at < n.nodeValue.length) frag.append(n.nodeValue.slice(at));
+        n.replaceWith(frag);
+      } catch (_) {}
+    }
+  };
+  let timer = 0;
+  const watch = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(run, 0); });
+  const run = () => {
+    watch.disconnect();
+    try { draw(); } catch (_) {}
+    watch.observe(document, { childList: true, subtree: true, characterData: true });
+  };
+  addEventListener('load', run);
+  let seq = 0;
+  const ask = title => {
+    try { parent.postMessage({ jsonrpc: '2.0', id: 'open' + (++seq) + Math.random().toString(36).slice(2, 10).padEnd(8, '0'), method: 'page/open', params: { title } }, '*'); } catch (_) {}
+  };
+  addEventListener('click', e => {
+    try {
+      const a = e.target && e.target.closest && e.target.closest('[data-box-card]');
+      if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const picked = getSelection();
+      if (picked && !picked.isCollapsed && a.contains(picked.anchorNode)) return;
+      e.preventDefault(); ask(a.getAttribute('data-box-card'));
+    } catch (_) {}
+  }, true);
+  addEventListener('keydown', e => {
+    try {
+      const a = document.activeElement;
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !a || !a.hasAttribute || !a.hasAttribute('data-box-card')) return;
+      e.preventDefault(); ask(a.getAttribute('data-box-card'));
+    } catch (_) {}
+  }, true);
+} catch (_) {}
+`;
   // word: when given, the page tells the board it is still itself each time it
   // finishes loading, by posting the word to it. A page that has tried to send
   // its frame elsewhere (which its holder refuses, holderDoc) loads without
@@ -753,8 +887,9 @@ addEventListener('load', () => setTimeout(() => {
   // (STILL) and keeps a second tap from zooming (TAPS). widget: the page is a widget and is given its way to talk with the
   // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
   // keeps it out of sight (PAGE_HUSH) and says whether audio or video in it is playing (PAGE_PLAYING)
-  // options: store, what the board kept of the page last time ({local, fields},
-  // PAGE_KIT), and check, a hidden copy for the board's check (PAGE_CHECK) which
+  // options: links, the cards the page names ({title: {now} or 0}, PAGE_LINKS; with none the
+  // document is the one a page that names no card always had), store, what the board kept of
+  // the page last time ({local, fields}, PAGE_KIT), and check, a hidden copy for the board's check (PAGE_CHECK) which
   // says what it measured instead of being kept. Every page with a word gets the
   // kit (BASE for every page, PAGE_KIT for its storage, fields and copying)
   function pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean, options?: MagicPageOptions) {
@@ -765,8 +900,10 @@ addEventListener('load', () => setTimeout(() => {
     const kept = options && options.store && typeof options.store === "object" ? options.store : {};
     const kit = word ? '<script>(() => { const KEPT = ' + JSON.stringify(kept).replace(/</g, "\\u003c") + '; ' + PAGE_KIT + ' })()</script>' +
       (options && options.check ? '<script>(() => { const W = ' + W + '; ' + PAGE_CHECK + ' })()</script>' : "") : "";
+    const links = word && options && options.links && typeof options.links === "object" && Object.keys(options.links).length ? options.links : null;
+    const drawn = links ? '<script>(() => { const LINKS = ' + JSON.stringify(links).replace(/</g, "\\u003c") + '; ' + readTitles.toString() + '\n' + PAGE_LINKS + ' })()</script>' : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
-      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS + STILL : "") + BASE + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello + kit +
+      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS + STILL : "") + BASE + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello + kit + drawn +
       String(html == null ? "" : html);
   }
   // the page may still send its own frame to another address, carrying
@@ -794,7 +931,10 @@ addEventListener('load', () => setTimeout(() => {
       'const f = document.createElement("iframe");' +
       'f.setAttribute("sandbox", ' + JSON.stringify(PAGE_SANDBOX) + '); f.setAttribute("referrerpolicy", "no-referrer");' +
       'addEventListener("message", e => {' +
-      'if (e.source === f.contentWindow && e.data !== true) parent.postMessage(e.data, "*", [...e.ports]);' +
+      'if (e.source === f.contentWindow && e.data !== true) {' +
+      'const u = navigator.userActivation, d = e.data;' +
+      'if (d && d.method === "page/open" && !(u && u.isActive)) return;' +
+      'parent.postMessage(d, "*", [...e.ports]); }' +
       'else if (e.source === parent && f.contentWindow) f.contentWindow.postMessage(e.data, "*", [...e.ports]); });' +
       'f.addEventListener("load", () => parent.postMessage(true, "*"));' +
       'f.srcdoc = ' + P + '; document.body.append(f); })();</script>';
@@ -803,6 +943,6 @@ addEventListener('load', () => setTimeout(() => {
   // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, PAGE_PLAYING, WIDGET, BASE, PAGE_KIT, PAGE_CHECK, STORE_MAX,
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, PAGE_PLAYING, WIDGET, BASE, PAGE_KIT, PAGE_LINKS, readTitles, PAGE_CHECK, STORE_MAX,
     CHECK_PLACES, DESIGN_MIN, DESIGN_MAX, DESIGN_FIT, designLaid, designScale, judge, pageDoc, holderDoc, SITE_SANDBOX };
 })(globalThis);

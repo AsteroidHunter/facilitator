@@ -521,6 +521,10 @@ interface FollowRun {
 // and what it said, its height and scroll, and when it was asked for
 interface MagicPage {
   frame: HTMLIFrameElement;
+  // the cards the page's box names, by title, as the board found them (the card's id, or "" for a
+  // title no card has yet), and when the page last asked to open one (pageOpen)
+  refs?: CardRefs | null;
+  opened?: number;
   word: string;
   loads: number;
   said: number;
@@ -1474,6 +1478,8 @@ interface WidgetParams {
   state?: unknown;
   // a page's store (page/store)
   store?: unknown;
+  // the title a page asks to open (page/open)
+  title?: unknown;
 }
 
 // what /search answers (_get_search, card_search.py): the cards found, the index's state
@@ -1796,6 +1802,8 @@ interface CardLinkPress {
   why: "" | "keys" | "picked" | "page";
   keys: string;
   finger: boolean;
+  // "box" for a press made in a page of the card's magic box (pageOpen)
+  from?: "box";
 }
 
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,

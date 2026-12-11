@@ -96,12 +96,44 @@ test("--widget makes a page a widget, answer puts the agent's answer in it and w
   // what the board refuses, and what the command refuses before asking it
   for (const [args, words] of [[["0", "answer", "t1", "no widget here"], /^magic: this card's box is not a widget$/],
     [["1.1", "answer", "t 1", "x"], /^magic: about is one id/], [["1.1", "text", "x", "--widget", "issues"], /only an html page/],
-    [["1.1", "answer"], /^magic: answer needs the id/], [["1.1", "widget", "extra"], /^magic: widget takes only the card$/],
-    [["1.1", "text", "x", "--agent", "opus"], /^magic: --agent goes with answer$/]] as [string[], RegExp][]) {
+    [["1.1", "answer"], /^magic: answer needs the id/], [["1.1", "widget", "extra"], /^magic: widget takes only the card$/]] as [string[], RegExp][]) {
     run = magic(args);
     assert.equal(run.code, 1, args.join(" "));
     assert.match(run.err, words, args.join(" "));
   }
+});
+
+test("--agent names the agent with a post of any kind, and the board links the cards the words name under it", async () => {
+  let run = magic(["1.1", "markdown", "See [[Standing meta card]].", "--agent", "opus-test"]);
+  assert.equal(run.code, 0, run.err);
+  const links = async (box = "1.1") => (await (await fetch(`${board.origin}/links?box=${box}`, { headers: board.keyed() })).json());
+  assert.match(JSON.stringify(await links()), /"agent":"opus-test"/);
+  assert.deepEqual((await body("1.1")).refs, { "Standing meta card": "0" });
+  run = magic(["1.1", "html", "-", "--agent", "opus-test"], "<p>[[Standing meta card]]</p>");
+  assert.equal(run.code, 0, run.err);
+  assert.deepEqual((await body("1.1")).refs, { "Standing meta card": "0" });
+  // a near miss is refused in the board's words, the box is left as it was
+  run = magic(["1.1", "markdown", "See [[Standing meta cards]].", "--agent", "opus-test"]);
+  assert.equal(run.code, 1);
+  assert.match(run.err, /^magic: \[\[Standing meta cards\]\] names no card; close: \[\[Standing meta card\]\]\./);
+  assert.deepEqual((await body("1.1")).refs, { "Standing meta card": "0" });
+  // every other kind takes the name too and keeps no title
+  for (const args of [["text", "[[Standing meta card]]"], ["url", "https://192.168.1.1/"]]) {
+    run = magic(["1.1", ...args, "--agent", "opus-test"]);
+    if (args[0] === "text") { assert.equal(run.code, 0, run.err); assert.equal((await body("1.1")).refs, undefined); }
+    else assert.match(run.err, /home network/);
+  }
+  // a post with no --agent is sent as before and links under "box"
+  run = magic(["0", "markdown", "See [[Fixture lane]]."]);
+  assert.equal(run.code, 0, run.err);
+  assert.match(JSON.stringify(await links("0")), /"agent":"box"/);
+  // still refused where a name has no meaning
+  for (const what of ["close", "reopen", "show", "widget"]) {
+    run = magic(["1.1", what, "--agent", "opus-test"]);
+    assert.deepEqual([run.code, run.err], [1, `magic: ${what} takes only the card`], what);
+  }
+  run = magic(["1.1", "check", "-", "--agent", "opus-test"], "<p>x</p>");
+  assert.deepEqual([run.code, run.err], [1, "magic: check takes the card and the page, as --file PATH or - to read standard input"]);
 });
 
 test("the board's refusals come back in its own words with exit 1", () => {

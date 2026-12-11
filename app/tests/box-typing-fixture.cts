@@ -13,7 +13,7 @@
 //   CHROME_CDP_URL   http://127.0.0.1:9222   the browser to connect to
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
-const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { mkdtemp, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
@@ -29,11 +29,13 @@ const SEED = { title: "typing box fixture", items: [
 const settle = (ms = 120) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 // formatted: whether the board turns the typed formatting on for its rows
-async function start({ formatted = false }: { formatted?: boolean } = {}): Promise<BoxTypingFixture> {
+async function start({ formatted = false, seed = SEED, quiet = false }: { formatted?: boolean; seed?: typeof SEED; quiet?: boolean } = {}): Promise<BoxTypingFixture> {
   // a home of its own, so nothing the server reads or writes is the machine's
   const home = await mkdtemp(path.join(tmpdir(), "facilitator-box-home-"));
-  const board = await startBoard({ seed: SEED, config: { compose_format_default: !!formatted },
-    env: { HOME: home } });
+  // quiet: the board's first-run startup sound is marked as played, so a test run beside a person is silent
+  const board = await startBoard({ seed, config: { compose_format_default: !!formatted },
+    env: { HOME: home },
+    prepare: quiet ? async ({ data }) => { await writeFile(path.join(data, "startup-sound.json"), "{}"); } : undefined });
   const browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
   const session = await browser.target().createCDPSession();
   const pages = new Set<import("puppeteer-core").Page>();

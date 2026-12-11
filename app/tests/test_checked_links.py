@@ -963,6 +963,293 @@ class Brackets(Base):
             self.assertEqual(S._refs_out(record, "refs", "facilitator"), {"Old title 0": "m300"})
 
 
+class MagicPins(Base):
+    """What a box holds and hands out for a box that names no card (R2, R9): pinned before
+    card links in boxes, and still true after."""
+
+    def post(self, kind, text, query="", box="m101"):
+        return self.agent("POST", "/magic", f"box={box}&kind={kind}" + query, text)
+
+    def test_a_markdown_box_with_no_title_keeps_and_hands_out_no_refs(self):
+        status, said = self.post("markdown", "# Plan\n\nNo card is named here.")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertNotIn("refs", record)
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("refs", body)
+        status, shown = self.agent("GET", "/magic", "box=m101")
+        self.assertEqual(status, 200, shown)
+        self.assertNotIn("refs", shown)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+
+    def test_a_text_box_naming_a_card_keeps_the_brackets_and_links_nothing(self):
+        status, said = self.post("text", "See [[Mic check]] and [[Mic chek]].")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertEqual(record["text"], "See [[Mic check]] and [[Mic chek]].")
+        self.assertNotIn("refs", record)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+        self.assertNotIn("waiting", S._box("m101"))
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertNotIn("refs", body)
+
+    def test_a_page_with_no_title_keeps_and_hands_out_no_refs(self):
+        status, said = self.post("html", "<p>Hello</p>")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m101", said["rev"]).read_text())
+        self.assertNotIn("refs", record)
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertNotIn("refs", body)
+        status, shown = self.agent("GET", "/magic", "box=m101")
+        self.assertNotIn("refs", shown)
+        self.assertEqual(S._card_links(S._box("m101")), [])
+
+    def test_a_box_posted_with_an_agent_name_and_no_title_is_the_same(self):
+        status, said = self.post("markdown", "plain words", "&agent=opus")
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("refs", json.loads(S._magic_file("m101", said["rev"]).read_text()))
+
+
+class PageScan(unittest.TestCase):
+    """_page_ref_scan: the titles a magic box's page names, read from what the agent sent."""
+
+    def scan(self, html):
+        return S._page_ref_scan(html)
+
+    def test_titles_in_the_pages_words_in_order_once_each(self):
+        self.assertEqual(self.scan("<p>See [[Mic check]] and [[Where we write]], then [[Mic check]] again.</p>"),
+                         (["Mic check", "Where we write"], set()))
+
+    def test_short_words_name_the_title_before_the_first_bar(self):
+        self.assertEqual(self.scan("<p>[[Mic check|the mic]] [[A|b|c]] [[Ann \\| plan]]</p>")[0], ["Mic check", "A", "Ann"])
+
+    def test_entities_are_read_as_drawn(self):
+        self.assertEqual(self.scan("<p>[[Tom &amp; Jerry]] and [[a &lt; b]]</p>")[0], ["Tom & Jerry", "a < b"])
+
+    def test_a_title_split_across_elements_is_no_title(self):
+        self.assertEqual(self.scan("<p>[[Mic <b>check]]</b> and [[Where</p><p>we write]]</p>"), ([], set()))
+
+    def test_the_skipped_elements_hold_no_title(self):
+        for tag in ("code", "pre", "textarea", "style", "title", "svg", "math"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.scan(f"<{tag}>[[Mic check]]</{tag}><p>[[Mic]]</p>"), (["Mic"], set()))
+        self.assertEqual(self.scan("<pre><code>[[A b]]</code>\n[[C d]]</pre>[[E f]]")[0], ["E f"])
+        self.assertEqual(self.scan("<svg><g><text>[[A b]]</text></g></svg>[[C d]]")[0], ["C d"])
+
+    def test_data_box_links_off_skips_an_element_a_script_and_all_it_holds(self):
+        page = ('<div data-box-links="off"><p>[[A b]]</p><div>[[C d]]</div></div>[[E f]]'
+                '<script data-box-links="off">var x = "[[G h]]";</script><script>var y = "[[I j]]";</script>'
+                '<p data-box-links=OFF>[[K l]]</p>[[M n]]')
+        self.assertEqual(self.scan(page)[0], ["E f", "I j", "M n"])
+        self.assertEqual(self.scan('<p data-box-links="on">[[A b]]</p>')[0], ["A b"])
+
+    def test_a_void_element_marked_off_skips_nothing_after_it(self):
+        self.assertEqual(self.scan('<br data-box-links="off">[[A b]]<img data-box-links="off">[[C d]]')[0], ["A b", "C d"])
+
+    def test_comments_and_attributes_are_never_read(self):
+        page = '<!-- [[A b]] --><a title="[[C d]]" href="#[[E f]]">[[G h]]</a><input value="[[I j]]">'
+        self.assertEqual(self.scan(page)[0], ["G h"])
+
+    def test_scripts_are_read_as_written_and_a_title_needs_a_letter(self):
+        page = "<script>var a = ['[[Mic check]]', [[1, 2]], [[ ]], [[10]], [[x1]]]; var t = '&amp; [[Tom &amp; Jerry]]';</script>"
+        self.assertEqual(self.scan(page)[0], ["Mic check", "x1", "Tom &amp; Jerry"])
+
+    def test_a_script_title_with_escaped_quotes_keeps_its_backslashes(self):
+        self.assertEqual(self.scan('<script>var a = "[[He said \\"hi\\"]]";</script>')[0], ['He said \\"hi\\"'])
+
+    def test_a_backslash_is_no_escape_in_a_page(self):
+        self.assertEqual(self.scan("<p>\\[[A b]]</p>")[0], ["A b"])
+
+    def test_triple_brackets_read_as_a_reply_does(self):
+        self.assertEqual(self.scan("<p>[[[Mic check]]]</p>")[0], ["Mic check"])
+
+    def test_new_marks_the_title_after_it_and_only_new(self):
+        self.assertEqual(self.scan("<p>new:: [[A b]] NEW::[[C d]] continues:: [[E f]] asks for:: [[G h]] renew:: [[I j]]</p>"),
+                         (["A b", "C d", "E f", "G h", "I j"], {"A b", "C d"}))
+        self.assertEqual(self.scan("<script>go('new:: [[A b]]')</script>"), (["A b"], {"A b"}))
+
+    def test_an_unclosed_code_skips_to_the_end_and_a_stray_end_tag_is_ignored(self):
+        self.assertEqual(self.scan("</div>[[A b]]<code>[[C d]]<p>[[E f]]"), (["A b"], set()))
+
+    def test_empty_and_ellipsis_titles_and_the_cap(self):
+        self.assertEqual(self.scan("<p>[[]] [[ ]] [[\u2026]] [[|x]]</p>"), ([], set()))
+        many = "".join(f"<p>[[Card number {i}]]</p>" for i in range(S.CARD_REFS_MAX + 30))
+        self.assertEqual(len(self.scan(many)[0]), S.CARD_REFS_MAX)
+
+    def test_a_page_with_no_brackets_or_nothing_names_nothing(self):
+        self.assertEqual(self.scan("<p>plain</p>"), ([], set()))
+        self.assertEqual(self.scan(""), ([], set()))
+
+
+class RefsTitles(Base):
+    def test_card_refs_titles_answers_what_card_refs_did(self):
+        text = "[[Mic check]] [[Mic chek]] new:: [[Brand new]] [[Demo work]] [[ ]]"
+        with S._lock:
+            for card in ("m101", "m105"):
+                box = S._box(card)
+                titles = S._card_ref_titles(text)
+                self.assertEqual(S._card_refs_titles(box, titles, S._card_ref_new(text)), S._card_refs(box, text))
+
+
+class MagicLinks(Base):
+    """A markdown box or an html page that names cards: the titles are checked, kept with the
+    revision, handed out live, and the card is linked to each card named (D2 to D6, D12, D13)."""
+
+    def post(self, kind, text, query="", box="m101", via=None):
+        send = via or self.agent
+        return send("POST", "/magic", f"box={box}&kind={kind}" + query, text)
+
+    def record(self, rev, box="m101"):
+        return json.loads(S._magic_file(box, rev).read_text())
+
+    def links(self, box="m101"):
+        return [(l["to"], l.get("agent")) for l in S._card_links(S._box(box))]
+
+    def test_a_markdown_box_keeps_its_refs_and_links_each_card_under_the_agents_name(self):
+        status, said = self.post("markdown", "# List\n\n- [[Mic check]]\n- [[Mic check|the mic]] and [[Where we write]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Mic check": "m102", "Where we write": "m101"})
+        self.assertEqual(self.links(), [("m102", "opus-x")])      # a card never links to itself
+        self.assertNotIn("refs", said)
+
+    def test_an_html_page_keeps_its_refs_from_its_words_and_its_scripts(self):
+        page = "<p>[[Mic check]]</p><code>[[Mic]]</code><script>list = [\"[[Ann's plan - draft]]\"]</script>"
+        status, said = self.post("html", page, "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Mic check": "m102", "Ann's plan - draft": "m103"})
+        self.assertEqual(self.links(), [("m102", "opus-x"), ("m103", "opus-x")])
+
+    def test_a_post_with_no_agent_name_links_under_box(self):
+        status, said = self.post("markdown", "[[Mic check]]")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links(), [("m102", "box")])
+
+    def test_a_title_no_card_has_yet_waits_on_the_card_and_connects_when_a_card_gets_it(self):
+        status, said = self.post("markdown", "[[Quarterly budget review]] [[Mic check]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Quarterly budget review": "", "Mic check": "m102"})
+        self.assertEqual(S._box("m101")["waiting"], {"Quarterly budget review": "opus-x"})
+        status, made = self.agent("POST", "/create", "project=facilitator", "Quarterly budget review")
+        self.assertEqual(status, 200, made)
+        self.assertEqual(sorted(self.links()), sorted([("m102", "opus-x"), (made["id"], "opus-x")]))
+        # read live: the waiting title now reads the card made since; the record keeps its "" for it
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertEqual(body["refs"], {"Quarterly budget review": made["id"], "Mic check": "m102"})
+        self.assertEqual(self.record(said["rev"])["refs"]["Quarterly budget review"], "")
+
+    def test_a_near_miss_is_refused_with_the_close_titles_and_nothing_is_kept(self):
+        self.post("markdown", "first words")
+        before = json.loads(json.dumps(S._box("m101")))
+        for kind, words in (("markdown", "See [[Mic chek]]."), ("html", "<p>See [[Mic chek]]</p><script>x</script>")):
+            status, said = self.post(kind, words, "&agent=opus-x")
+            self.assertEqual(status, 409, said)
+            self.assertTrue(said["error"].startswith("[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or " + HINT), said)
+            self.assertEqual(said["error"].endswith('A script whose [[ ]] name no card takes data-box-links="off".'), kind == "html")
+            self.assertEqual(S._box("m101"), before)
+            self.assertEqual(S._box("m101")["magic"]["rev"], 1)
+            self.assertFalse(S._magic_file("m101", 2).exists())
+
+    def test_the_title_check_runs_before_the_page_check(self):
+        with mock.patch.object(S, "_check_page", side_effect=AssertionError("the page was checked")):
+            status, said = self.post("html", "<p>[[Mic chek]]</p>", "&agent=opus-x")
+        self.assertEqual(status, 409, said)
+
+    def test_new_lets_a_future_card_through_and_anyway_does_not_skip_the_title_check(self):
+        status, said = self.post("markdown", "new:: [[Mic chek]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Mic chek": ""})
+        status, said = self.post("html", "<p>[[Mic chek]]</p>", "&agent=opus-x&anyway=wide+on+purpose")
+        self.assertEqual(status, 409, said)
+        status, said = self.post("html", "<p>new:: [[Mic chek]]</p>", "&agent=opus-x&anyway=wide+on+purpose")
+        self.assertEqual(status, 200, said)
+
+    def test_a_far_title_waits_as_in_a_reply(self):
+        status, said = self.post("markdown", "[[Quarterly budget review]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+
+    def test_a_script_whose_brackets_are_no_titles_takes_the_mark(self):
+        page = '<script data-box-links="off">x = "[[Mic chek]]"</script><p>[[Mic check]]</p>'
+        status, said = self.post("html", page, "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Mic check": "m102"})
+
+    def test_text_image_and_url_boxes_record_nothing(self):
+        status, said = self.post("text", "[[Mic check]] [[Mic chek]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("refs", self.record(said["rev"]))
+        self.assertEqual(self.links(), [])
+        status, said = self.post("image", "[[Mic check]]", "&agent=opus-x")
+        self.assertEqual(status, 415, said)
+        status, said = self.post("url", "https://127.0.0.1/[[Mic check]]", "&agent=opus-x")
+        self.assertNotEqual(status, 200)
+        self.assertEqual(self.links(), [])
+
+    def test_the_other_forms_are_plain_links_in_a_box(self):
+        status, said = self.post("markdown", "continues:: [[Mic check]] split from:: [[Where we write]] asks for:: [[Mic]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        links = S._card_links(S._box("m101"))
+        self.assertEqual([(l["to"], l.get("kind")) for l in links], [("m102", None), ("m104", None)])
+        self.assertNotIn("asks", S._asks_reading(S._box("m101")))
+
+    def test_a_second_revision_that_drops_a_title_keeps_the_link(self):
+        self.post("markdown", "[[Mic check]]", "&agent=opus-x")
+        status, said = self.post("markdown", "[[Mic]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links(), [("m102", "opus-x"), ("m104", "opus-x")])
+        self.assertEqual(self.record(said["rev"])["refs"], {"Mic": "m104"})
+        status, body = self.page("GET", "/magic/body", "box=m101")
+        self.assertEqual(body["refs"], {"Mic": "m104"})
+
+    def test_a_card_a_reply_already_linked_gains_no_second_link(self):
+        self.reply("See [[Mic check]]")
+        self.post("markdown", "[[Mic check]]", "&agent=opus-x")
+        self.assertEqual(len(S._card_links(S._box("m101"))), 1)
+
+    def test_body_and_show_hand_out_refs_live_after_a_rename(self):
+        status, said = self.post("html", "<p>[[Mic check]]</p>", "&agent=opus-x")
+        self.assertEqual(self.agent("POST", "/title", "box=m102", "Mic checked")[0], 200)
+        for who, path in ((self.page, "/magic/body"), (self.agent, "/magic")):
+            status, got = who("GET", path, "box=m101")
+            self.assertEqual((status, got["refs"]), (200, {"Mic check": "m102"}), path)
+
+    def test_a_failed_save_takes_the_links_back_with_the_box(self):
+        self.post("markdown", "first words")
+        with mock.patch.object(S, "_save", side_effect=S.SaveFailed("disk")):
+            try:
+                self.post("markdown", "[[Mic check]]", "&agent=opus-x")
+            except Exception:
+                pass
+        self.assertEqual(self.links(), [])
+        self.assertEqual(S._box("m101")["magic"]["rev"], 1)
+
+    def test_a_box_on_a_cards_in_the_bin_title_waits_for_the_restore(self):
+        self.assertEqual(self.page("POST", "/bin", "box=m106")[0], 200)
+        status, said = self.post("markdown", "[[Sensor wiring]]", "&agent=opus-x")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.record(said["rev"])["refs"], {"Sensor wiring": ""})
+
+
+class MagicLinksDoor(Door):
+    def test_a_box_on_a_servers_card_names_only_that_servers_cards(self):
+        status, said = self.door("POST", "/magic", "box=m105&kind=markdown&agent=claude", "[[Sensor wiring]] [[Mic check]]")
+        self.assertEqual(status, 200, said)
+        record = json.loads(S._magic_file("m105", said["rev"]).read_text())
+        self.assertEqual(record["refs"], {"Sensor wiring": "m106", "Mic check": ""})
+        self.assertEqual([(l["to"], l["agent"]) for l in S._card_links(S._box("m105"))], [("m106", "claude")])
+
+    def test_a_near_miss_through_the_door_names_only_the_lanes_titles(self):
+        status, said = self.door("POST", "/magic", "box=m105&kind=html&agent=claude", "<p>[[Sensor wirng]] [[Mic chek]]</p>")
+        self.assertEqual(status, 409, said)
+        self.assertIn("close: [[Sensor wiring]]", said["error"])
+        self.assertNotIn("Mic check", said["error"])
+
+    def test_the_mac_side_a_title_only_a_card_on_this_mac_has_is_refused_as_for_a_reply(self):
+        status, said = self.agent("POST", "/magic", "box=m105&kind=markdown&agent=opus-x", "[[Mic check]]")
+        self.assertEqual(status, 409, said)
+        self.assertIn("names a card on this Mac", said["error"])
+
+
 def tearDownModule():
     shutil.rmtree(LOGS, ignore_errors=True)
 

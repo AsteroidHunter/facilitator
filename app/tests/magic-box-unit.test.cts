@@ -1499,7 +1499,7 @@ test("an agent's page gets the sealing policy first, before anything it wrote", 
 test("the shared view builds its frames from those lists, and a site's frame carries no logins", () => {
   const view = read("card-logic.js");
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\)/);
-  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget, \{ store: storeOf\(box\) \}\)\)/);
+  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget, \{ store: storeOf\(box\), links \}\)\)/);
   assert.match(view, /frame\.setAttribute\("credentialless", ""\)/);
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.SITE_SANDBOX\)/);
   // the page's frame, a site's, and the hidden copy the check draws a page in (magicCheck), each sealed and never sent a referrer
@@ -1521,11 +1521,12 @@ function holderSide(page: string) {
   const frame: MagicBoxUnitHolderFrame = { contentWindow: null, srcdoc: "", setAttribute: (k, v) => { attrs[k] = v; },
     addEventListener: (type, f) => { on["frame " + type] = f; } };
   const parent = { postMessage: (...a: unknown[]) => up.push(a) };
-  const ctx = vm.createContext({ parent, addEventListener: (type, f) => { on[type] = f; },
+  const activation = { isActive: false };
+  const ctx = vm.createContext({ parent, navigator: { userActivation: activation }, addEventListener: (type, f) => { on[type] = f; },
     document: { createElement: tag => (assert.equal(tag, "iframe"), frame),
       body: { append: f => { appended.push(f); frame.contentWindow = inner; } } } } satisfies MagicBoxUnitSandbox);
   for (const s of scripts) vm.runInContext(s, ctx);
-  return { doc, scripts, up, down, on, attrs, appended, frame, inner, parent };
+  return { doc, scripts, up, down, on, attrs, appended, frame, inner, parent, activation };
 }
 
 test("an agent's page stands in a holder whose policy lets its frame be sent nowhere", () => {
@@ -1573,6 +1574,41 @@ test("the holder hands on what the page and the board post to each other, as it 
   h.on["frame load"]();
   h.on["frame load"]();
   assert.deepEqual(h.up.map(a => a.slice(0, 2)), [[true, "*"], [true, "*"]]);
+});
+
+test("the holder hands on a page's ask to open a card only while its own frame has a fresh click, tap or key", () => {
+  const h = holderSide("<p>x</p>");
+  const ask = { jsonrpc: "2.0", id: "open1abcdefgh", method: "page/open", params: { title: "Beta card" } };
+  // a click on the box's own controls gives the board's window activation, never the holder's
+  h.on.message({ source: h.inner, data: ask, ports: [] });
+  assert.deepEqual(h.up, [] as unknown[][], "no activation in the holder: the ask is not handed on");
+  // every other message still goes up, as before
+  h.on.message({ source: h.inner, data: { jsonrpc: "2.0", id: "copy1abcdefgh", method: "page/copy", params: { text: "x" } }, ports: [] });
+  assert.equal(h.up.length, 1);
+  // a click, tap or key in the page makes the holder active as well
+  h.up.length = 0;
+  h.activation.isActive = true;
+  h.on.message({ source: h.inner, data: ask, ports: [] });
+  assert.deepEqual(h.up.map(a => [a[0], a[1]]), [[ask, "*"]]);
+  // a browser with no activation to read refuses it, never allows it
+  const bare = holderSide("<p>y</p>");
+  bare.activation.isActive = true;
+  const ctx = vm.createContext({ parent: bare.parent, navigator: {}, addEventListener: (type: string, f: (e?: object) => void) => { bare.on[type] = f; },
+    document: { createElement: () => bare.frame, body: { append: () => { bare.frame.contentWindow = bare.inner; } } } });
+  vm.runInContext(bare.scripts[0], ctx);
+  bare.up.length = 0;
+  bare.on.message({ source: bare.inner, data: ask, ports: [] });
+  assert.deepEqual(bare.up, [] as unknown[][]);
+});
+
+test("a title no card has yet is drawn in a page at the strength the board draws it in a reply", () => {
+  const { pageDoc } = api();
+  const doc = pageDoc("<p>[[Beta card]]</p>", "w", false, false, false, { links: { "Beta card": { now: "Beta card" } } });
+  const css = fs.readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
+  const board = /--cardlink-wait:\s*color-mix\(in srgb,\s*var\(--cardlink\)\s*(\d+)%/i.exec(css);
+  assert.ok(board, "the board's faint link colour is found");
+  assert.ok(doc.includes("color-mix(in srgb,#5535CC " + board![1] + "%,transparent)"), "the page's faint colour is the board's " + board![1] + " percent");
+  assert.ok(!doc.includes("#5535CC 72%"));
 });
 
 test("the board counts the page's loads as its holder says them, and puts back a page that loaded without its word", () => {
@@ -5597,4 +5633,69 @@ test("the Mac's page says when it has drawn itself at a new size, the phone's do
   assert.match(routed, /else if \(hooks\.sized && e\.data\.startsWith\(run\.word \+ " drawn "\)\)\{[\s\S]*?if \(hooks\.drawn && w > 0 && h > 0\) hooks\.drawn\(w, h\);/);
   assert.match(read("index.html"), /drawn: \(w, h\) => magicDrawn\(w, h\),/);
   assert.ok(!read("m.html").includes("drawn: ("), "the phone's view has no such hook");
+});
+
+// ---- card titles in a page (MagicBox.readTitles, PAGE_LINKS, pageDoc's links) ---------------------
+
+test("a page that names no card is the document it always was, character for character", () => {
+  // sha256 (first 16 hex) of what premain's pageDoc gave for these calls
+  const html = "<p>x</p><script>var a=1</script>";
+  const { pageDoc } = api();
+  const crypto: typeof import("node:crypto") = require("node:crypto");
+  const sum = (doc: string) => crypto.createHash("sha256").update(doc).digest("hex").slice(0, 16);
+  const calls: [unknown[], string][] = [
+    [[html], "2be9f0db9c9271a7"], [[html, "w"], "07f855705de35093"], [[html, "w", true], "05eac6f950942112"],
+    [[html, "w", false, true], "a528c27b34e593e0"], [[html, "w", false, false, true], "319b0d2cda55ba80"],
+    [[html, "w", true, false, false, { store: { local: { a: "1" } } }], "a5aa0c7d7226c99c"],
+    [[html, "w", false, false, false, { check: true }], "48b8b17d97d0fb97"],
+  ];
+  for (const [args, want] of calls) {
+    assert.equal(sum((pageDoc as (...a: unknown[]) => string)(...args)), want, JSON.stringify(args).slice(0, 60));
+  }
+  // an empty links, no links and no word are the same document
+  assert.equal(pageDoc(html, "w", true, false, false, { links: {} }), pageDoc(html, "w", true));
+  assert.equal(pageDoc(html, "w", true, false, false, { links: null }), pageDoc(html, "w", true));
+  assert.equal(pageDoc(html, undefined, true, false, false, { links: { A: { now: "A" } } }), pageDoc(html, undefined, true));
+});
+
+test("a page that names cards gets the links script after the kit and before its own words, with titles and no id", () => {
+  const { pageDoc, PAGE_LINKS, readTitles } = api();
+  const links = { "Beta card": { now: "Beta card renamed" }, "Delta card": 0, "</script><b>": { now: "x" } };
+  const doc = pageDoc("<p>[[Beta card]]</p>", "w", true, false, false, { links });
+  const at = doc.indexOf("const LINKS = ");
+  assert.ok(at > 0 && doc.indexOf("const KEPT = ") < at && at < doc.indexOf("<p>[[Beta card]]</p>"), "kit, then links, then the page");
+  assert.ok(doc.includes(PAGE_LINKS) && doc.includes(readTitles.toString()), "the page runs the tested reader");
+  const given = doc.slice(at + "const LINKS = ".length, doc.indexOf("; function readTitles"));
+  assert.deepEqual(JSON.parse(given), links);
+  assert.ok(!doc.includes("</script><b>"), "a title cannot close the script");
+  assert.ok(!/"[mt]?\d+"/.test(given), "no id");
+  assert.equal(doc.split("<script>").length - 1, pageDoc("<p>x</p>", "w", true).split("<script>").length, "one more script");
+});
+
+test("readTitles reads a title as a reply does, and new:: before it", () => {
+  const { readTitles } = api();
+  const one = (text: string, has?: (t: string) => boolean) => JSON.parse(JSON.stringify(readTitles(text, has).map(m => [m.title, m.label, m.marked])));
+  assert.deepEqual(one("see [[Beta card]] now"), [["Beta card", "", false]]);
+  assert.deepEqual(one("[[Gamma card|the other one]] and [[A|b|c]]"), [["Gamma card", "the other one", false], ["A", "b|c", false]]);
+  assert.deepEqual(one("[[A \\| words]]"), [["A", "words", false]], "a backslash and spaces before the bar go");
+  assert.deepEqual(one("[[name[bot]]]"), [["name[bot]", "", false]], "brackets in pairs");
+  assert.deepEqual(one("[[a [ b]] [[|x]] [[]]"), [], "a lone bracket and an empty title name no card");
+  assert.deepEqual(one("[[ ]]"), [[" ", "", false]], "a title of spaces is read as a reply reads it (no card has it)");
+  assert.deepEqual(one("[[[Title]]]"), [["Title", "", false]], "[[[Title]]] is Title with a [ and a ] round it");
+  assert.deepEqual(one("[[[Title]]]", t => t === "[Title]"), [["[Title]", "", false]], "unless a card has that title");
+  const marked = readTitles("a new:: [[Delta card]] and renew:: [[Eps]] and NEW::[[Zed]]");
+  assert.deepEqual(JSON.parse(JSON.stringify(marked.map(m => [m.title, m.marked]))), [["Delta card", true], ["Eps", false], ["Zed", true]]);
+  assert.equal("a new:: [[Delta card]]".slice(marked[0].from, marked[0].end), "new:: [[Delta card]]");
+  assert.equal("a new:: [[Delta card]]".slice(marked[0].start, marked[0].end), "[[Delta card]]");
+  for (const form of ["continues", "split from", "merged into", "asks for"]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(readTitles(form + ":: [[Beta card]]").map(m => [m.title, m.marked, m.from]))), [["Beta card", false, form.length + 3]], form);
+  }
+  assert.deepEqual(one("\\[[Beta card]]"), [["Beta card", "", false]], "a page has no backslash escape");
+});
+
+test("readTitles runs the same as the page's copy of it", () => {
+  const { readTitles } = api();
+  const copy = new Function("return " + readTitles.toString())() as typeof readTitles;
+  for (const text of ["[[A]] new:: [[B|c]] [[[D]]]", "plain", "[[x"]) assert.deepEqual(JSON.parse(JSON.stringify(copy(text))), JSON.parse(JSON.stringify(readTitles(text))));
+  assert.ok(!/\b(?:MagicBox|root|globalThis)\b/.test(readTitles.toString()), "it uses nothing outside itself");
 });
