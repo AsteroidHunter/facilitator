@@ -166,6 +166,14 @@ test("a web address that is not https or not public is refused before anything i
   assert.deepEqual((await card("0"))!.magic, before!.magic);
 });
 
+test("a markdown box with a picture at a private address is refused and leaves the box as it was", async () => {
+  const before = await card("0");
+  const answer = await json(await open("0", "markdown", "goat\n![a goat](https://192.168.1.1/goat.png)"));
+  assert.equal(answer.status, 400);
+  assert.equal(typeof answer.body.error, "string");
+  assert.deepEqual((await card("0"))!.magic, before!.magic);
+});
+
 test("the transcript says a box was opened and closed, never what it held", async () => {
   await open("0", "markdown", "a secret plan", "&title=Secret");
   await fetch(`${board.origin}/magic/close?box=0`, { method: "POST" });

@@ -288,6 +288,53 @@ class Websites(unittest.TestCase):
             SERVER.MAGIC_IMAGE_MAX = real
         self.assertIsNone(SERVER._magic_picture_ext(b"<html>not a picture</html>"))
 
+    def test_a_markdown_boxs_web_pictures_are_downloaded_once_and_kept(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        hits = []
+        site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", png),
+                     "https://upload.example.org/gone.png": (404, "Content-Type: text/html", b"no")})
+        connect = site.connect
+
+        def counted(*a, **k):
+            hits.append(a)
+            return connect(*a, **k)
+        fetch = dict(resolve=lookup(PUBLIC), connect=counted)
+        text = ("![a goat](https://upload.example.org/Goat.png)\n"
+                "![again](<https://upload.example.org/Goat.png> \"title\")\n"
+                "![mine](/uploads/x.jpg) [a link](https://upload.example.org/gone.png)\n"
+                "```\n![fenced](https://upload.example.org/gone.png)\n```\n")
+        new, files = SERVER._magic_markdown_pictures(text, **fetch)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0][1], png)
+        name = files[0][0]
+        self.assertTrue(name.endswith("-Goat.png"), name)
+        self.assertEqual(new.count("(/uploads/" + name + ")"), 1)
+        self.assertIn("(</uploads/" + name + "> \"title\")", new)
+        self.assertIn("![mine](/uploads/x.jpg) [a link](https://upload.example.org/gone.png)", new)
+        self.assertIn("![fenced](https://upload.example.org/gone.png)", new)
+        self.assertEqual(len(hits), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            real = SERVER.UPLOADS
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            try:
+                SERVER._magic_keep_pictures(files)
+                self.assertEqual((SERVER.UPLOADS / name).read_bytes(), png)
+                self.assertEqual([p.name for p in SERVER.UPLOADS.iterdir()], [name])
+            finally:
+                SERVER.UPLOADS = real
+
+    def test_a_markdown_box_with_a_bad_picture_is_refused_whole(self):
+        site = Site({"https://upload.example.org/gone.png": (404, "Content-Type: text/html", b"no"),
+                     "https://upload.example.org/page.png": (200, "Content-Type: text/html", b"<html>x</html>")})
+        fetch = dict(resolve=lookup(PUBLIC), connect=site.connect)
+        for text, status in [("![x](https://upload.example.org/gone.png)", 502),
+                             ("![x](https://upload.example.org/page.png)", 415),
+                             ("hi\n![x](https://192.168.1.1/p.png)", 400)]:
+            with self.assertRaises(SERVER._MagicRefused, msg=text) as caught:
+                SERVER._magic_markdown_pictures(text, **fetch)
+            self.assertEqual(caught.exception.status, status, text)
+
+
 
 class Check(unittest.TestCase):
     def setUp(self):
