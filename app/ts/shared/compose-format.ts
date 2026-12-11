@@ -2358,7 +2358,7 @@
     "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "whiteSpace",
     "overflowWrap", "wordBreak", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
     "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "boxSizing", "color",
-    "transform", "transformOrigin"] as const;
+    "transform", "transformOrigin", "webkitMaskImage", "maskImage", "webkitMaskComposite", "maskComposite"] as const;
   const shades = new Map<HTMLElement, ComposeShade>();
   function shadeOn(ta: HTMLTextAreaElement, words: string) {
     const held = shades.get(ta);
@@ -2431,7 +2431,9 @@
     el.scrollLeft = ta.scrollLeft;
     const pieces = faint && faint.parentNode === el ? faint.getClientRects() : null;
     const last = pieces && pieces.length ? pieces[pieces.length - 1] : null;
-    if (last) {
+    const seen = follows.get(ta);
+    // the reader's scroll up from the newest words is left alone
+    if (last && !(seen && scrolledUp(seen, ta))) {
       const cs = getComputedStyle(el), box = el.getBoundingClientRect();
       const lh = parseFloat(cs.lineHeight) || 0;
       const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
@@ -2634,6 +2636,18 @@
       else shadeOff(el);
     }
     if (field && field.heard) { try { field.heard(); } catch (_) {} }
+    // the box follows the newest words (see "The box follows the words" below). The page
+    // has sized the row for them by now (heard), and the session is dropped only after,
+    // so the tick the end brings does not pull a box the reader scrolled up
+    if (el) {
+      if (state) {
+        let f = follows.get(el);
+        if (!f) { f = { band: null, left: null, turn: 0 }; follows.set(el, f); }
+        if (words) {
+          followTo(el, field, f, () => newestBand(el, field, null, true));
+        }
+      } else follows.delete(el);
+    }
   }
 
   // The row's words as it draws them: while it listens, the words heard so far
@@ -2735,7 +2749,7 @@
   // undo does not take it back (its text is written, not typed).
   // Answers the place at the end of the phrase (its end and the words before it), or false
   // when nothing was put in.
-  function insertWords(ta: unknown, text: string, place?: ComposePlace | null): false | ComposePlace {
+  function insertAt(ta: unknown, text: string, place?: ComposePlace | null): false | ComposePlace {
     const words = String(text == null ? "" : text).trim();
     const field = fieldOf(ta);
     if (!words) return false;
@@ -2781,6 +2795,171 @@
     spokenPut(el, spans, at, insert, words.length, el.value);
     readerChange(el);
     return after();
+  }
+
+  // ---- the box follows the words ------------------------------------------------
+  // While a row listens, the box keeps the newest words in view wherever its caret is,
+  // with no focus asked for, since the words land in a row nobody has the caret in. The
+  // reader who scrolls up by hand is left where they are, and the box follows again once
+  // the newest words are back in view. The rule asks no scroll listener and no caret: the
+  // newest words' line is measured at each update (the faint words, the phrase put in,
+  // late words after the listening), and the box goes on to it only if the line before it
+  // was still in view. The first update of a listening follows. Both faces, and the
+  // phone's row and the Mac's, run this one.
+  const follows = new Map<HTMLElement, ComposeFollow>();
+  const scrollerOf = (el: HTMLTextAreaElement, field: ComposeField | null): HTMLElement =>
+    (field && field.view && field.view.scrollDOM) || el;
+  // True while a listening is open on the row, for a page that would scroll it itself
+  function dictating(ta: unknown) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
+    return !!el && follows.has(el);
+  }
+  // the rect on the screen to a band in the scroller's own scrolled pixels
+  function bandOfRect(sc: HTMLElement, top: number, bottom: number): ComposeBand {
+    const box = sc.getBoundingClientRect();
+    const scale = sc.offsetHeight ? box.height / sc.offsetHeight : 1;
+    return { top: (top - box.top) / scale - sc.clientTop + sc.scrollTop,
+             bottom: (bottom - box.top) / scale - sc.clientTop + sc.scrollTop };
+  }
+  // the line the plain field's text stands on at a place, read off a hidden copy of the
+  // field laid out as it is, with a marker the width of nothing at the place
+  function mirrorBand(el: HTMLTextAreaElement, at: number): ComposeBand | null {
+    const parent = el.parentElement;
+    if (!parent || !el.offsetParent) return null;
+    const cs = getComputedStyle(el);
+    const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.3;
+    const mirror = document.createElement("div");
+    mirror.setAttribute("aria-hidden", "true");
+    mirror.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;" +
+      "overflow:hidden;height:auto;border-style:solid;border-color:transparent";
+    for (const name of SHADE_COPY) if (name !== "transform" && name !== "transformOrigin") mirror.style[name] = cs[name];
+    const gutter = Math.max(0, el.offsetWidth - el.clientWidth -
+      (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0));
+    mirror.style.width = Math.max(0, (parseFloat(cs.width) || 0) - gutter) + "px";
+    const mark = document.createElement("span");
+    mark.style.cssText = "display:inline-block;width:0;vertical-align:top;height:" + lh + "px";
+    mirror.append(document.createTextNode(el.value.slice(0, at)), mark);
+    parent.appendChild(mirror);
+    const top = mark.offsetTop;
+    mirror.remove();
+    return { top, bottom: top + lh };
+  }
+  // The line the newest words stand on, in the scroller's scrolled pixels: the faint words'
+  // last line while they stand (faint), else the line at a place, else the caret's. Null
+  // when the row has no box to measure in
+  function newestBand(el: HTMLTextAreaElement, field: ComposeField | null, at: number | null, faint: boolean) {
+    if (field && field.view) {
+      const view = field.view, sc = view.scrollDOM;
+      if (!sc || !sc.clientHeight) return null;
+      if (faint) {
+        const spans = view.dom.querySelectorAll(".cf-faint");
+        const rects = spans.length ? spans[spans.length - 1].getClientRects() : null;
+        if (rects && rects.length) {
+          const last = rects[rects.length - 1];
+          return bandOfRect(sc, last.top, last.bottom);
+        }
+      }
+      let coords = null;
+      try { coords = view.coordsAtPos(at == null ? view.state.selection.main.head : at, -1); } catch (_) { return null; }
+      return coords ? bandOfRect(sc, coords.top, coords.bottom) : null;
+    }
+    if (!el || !el.clientHeight) return null;
+    const shade = shades.get(el);
+    if (faint && shade && shade.faint && shade.faint.parentNode === shade.el) {
+      const rects = shade.faint.getClientRects();
+      if (rects.length) {
+        const last = rects[rects.length - 1];
+        return bandOfRect(shade.el, last.top, last.bottom);
+      }
+    }
+    return mirrorBand(el, at == null ? (el.selectionEnd == null ? el.value.length : el.selectionEnd) : at);
+  }
+  // True when the reader has scrolled away from the line the newest words stood on. A line
+  // below the plain row's reach, with the row scrolled to its foot, is not scrolled away
+  // from: the layer of faint words goes on past the field there (scrollShade)
+  function scrolledAway(band: ComposeBand, sc: HTMLElement) {
+    const top = sc.scrollTop, height = sc.clientHeight;
+    if (band.top >= top - 2 && band.bottom <= top + height + 2) return false;
+    if (band.bottom > top + height + 2 && top >= sc.scrollHeight - height - 2) return false;
+    return true;
+  }
+  // True while the reader's scroll up from the newest words is to be left alone: the line the
+  // newest words stood on is out of view and the box is not where this left it. A box where this
+  // left it is not the reader's (the editor measures its lines as it goes and moves the words
+  // under the scroll, which is not a scroll up)
+  function scrolledUp(f: ComposeFollow, sc: HTMLElement) {
+    if (!f.band || !scrolledAway(f.band, sc)) return false;
+    return f.left == null || Math.abs(sc.scrollTop - f.left) > 2;
+  }
+  // measure answers the newest words' line as it stands now. The editor measures the lines it
+  // has not drawn yet as it goes and may move the words under the scroll in the frame after, so
+  // the follow is made once more in the next frame, from where the box then stands, unless a later
+  // update has been made by then
+  function followTo(el: HTMLTextAreaElement, field: ComposeField | null, f: ComposeFollow,
+                    measure: () => ComposeBand | null, again = 2) {
+    const band = measure();
+    if (!band) return;
+    const sc = scrollerOf(el, field);
+    if (!sc.clientHeight) return;
+    const held = scrolledUp(f, sc);
+    f.band = band;
+    const turn = ++f.turn;
+    if (held) { f.left = null; return; }
+    const cs = getComputedStyle(sc);
+    const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+    const top = sc.scrollTop, height = sc.clientHeight, max = Math.max(0, sc.scrollHeight - height);
+    let want = top;
+    // the newest line and the foot padding under it in view; the line's head if it is taller.
+    // While the box can still scroll further down past the line (words below it, the caret
+    // in the middle of a draft), the foot fade's whole depth is kept clear under it instead,
+    // so the line being written is not drawn in the fade
+    let room = pb;
+    if (band.bottom + pb - height < max) {
+      const depth = (parseFloat(cs.getPropertyValue("--replyfade")) || 0) + (parseFloat(cs.getPropertyValue("--replyair")) || 0);
+      room = Math.max(pb, depth);
+    }
+    if (band.bottom + room > top + height) {
+      want = band.bottom + room - height;
+      if (want < max && max - want <= room) want = max;
+    }
+    if (band.top - pt < want) want = band.top - pt;
+    want = Math.min(max, Math.max(0, want));
+    if (Math.abs(want - top) > 0.5) sc.scrollTop = want;
+    f.left = sc.scrollTop;
+    if (again > 0 && field && field.view) requestAnimationFrame(() => {
+      if (f.turn !== turn || f.left == null || !el.isConnected) return;
+      f.left = sc.scrollTop;
+      followTo(el, field, f, measure, again - 1);
+    });
+  }
+  // The words a phrase put in, which the box follows too: while the row listens as the
+  // faint words do, and after it, for words that came late, only if the place they came
+  // to was in view
+  function insertWords(ta: unknown, text: string, place?: ComposePlace | null): false | ComposePlace {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
+    let f = el ? follows.get(el) : null;
+    let held: ComposeFollow | null = null;
+    if (el && !f) {
+      const sc = scrollerOf(el, field);
+      const was = sc && sc.clientHeight && String(text == null ? "" : text).trim()
+        ? newestBand(el, field, place && place.at <= (field && field.view ? field.view.state.doc.length : el.value.length) ? place.at : null, false) : null;
+      if (was && !scrolledAway(was, sc)) f = { band: was, left: null, turn: 0 };
+      // late words to a box scrolled away from their place: the phone's tick would bring the
+      // caret into view for them (no listening), so the box is held as a listening holds it
+      // while they go in
+      else if (was) held = { band: was, left: null, turn: 0 };
+    }
+    if (el && held) follows.set(el, held);
+    let put: false | ComposePlace;
+    try { put = insertAt(ta, text, place); }
+    finally { if (el && held && follows.get(el) === held) follows.delete(el); }
+    if (put && el && f) {
+      const at = put.at;
+      followTo(el, field, f, () => newestBand(el, field, at, false));
+    }
+    return put;
   }
 
   // Where insertWords would put a phrase in the row now: its caret, in the
@@ -2850,7 +3029,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, placeOf, caretOf, withWords, unType, dictated,
+    settled, available, outgoing, listening, dictating, shownText, heardHeight, drawnScroll, insertWords, placeOf, caretOf, withWords, unType, dictated,
     dictatedAt, dictatedFrom, outgoingAt, wordsFrom,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it

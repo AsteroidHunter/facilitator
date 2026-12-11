@@ -2927,11 +2927,14 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // stops at the caret's line and leaves the bottom padding out of sight,
       // the line pressed on the card's edge and the square, which is seated for
       // a row at its foot, standing a padding above it
+      // while words are being dictated the box follows them itself, wherever the caret
+      // is and unless the reader has scrolled up (ComposeFormat.dictating)
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
-          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+          ComposeFormat.focused(ta) && !ComposeFormat.dictating(ta)) ta.scrollTop = ta.scrollHeight;
       pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
+      pageStep("dropBand", () => dropBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
@@ -3043,6 +3046,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
+    armDropBand(ta);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -12585,6 +12589,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
