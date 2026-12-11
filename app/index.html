@@ -301,30 +301,19 @@
      chrome cuts the plain field's line without the ellipsis; the board's stage
      scales as a whole, so no line is cut at any window size.
      the line is set in the board's typewriter face, IBM Plex Mono (the one
-     Delivered uses), at the typed words' size: every letter is then one cell
-     wide, so the block the app draws on the line's first letter is the same
-     width for every line, a whole cell. the typed words keep their own face.
-     the face is wider than the system face the lines were cut for, so a line is
-     set against its own row, as the phone's is against the window: the longest
-     of the twenty (34 letters, 20.4 ems here) must fit whole at every text size
-     and every card width, so the size is the typed words' or the row over 20.6
-     ems, whichever is less (a hair over 20.4, so the longest is never cut by a
-     rounding). the row is the holder's own box (container-type, which carries the
-     inline-size containment it had) and, in the plain field, the field's own */
+     Delivered uses), at exactly the typed words' size and on one line, so it is
+     never smaller than what is typed. every letter is one cell wide, so the block
+     the app draws on the line's first letter is a whole cell for every line. a
+     line longer than the row is cut with an ellipsis (the longest of the twenty,
+     34 letters, is 20.4 ems; the row is the holder's own box, container-type,
+     which carries the inline-size containment it had, and in the plain field the
+     field's own). the typed words keep their own face */
   :is(.compose, .mcompose) textarea::placeholder,
   :is(.compose, .mcompose) .cffield .cm-placeholder{color:#F0F0F0; opacity:1;
     font-family:var(--mono);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   :is(.compose, .mcompose) .cffield .cm-placeholder{width:100%; box-sizing:border-box;
     container-type:inline-size; vertical-align:top}
-  :is(.compose, .mcompose) .cffield .cm-placeholder > span{font-size:min(1em, calc(100cqw / 20.6))}
-  /* the big card's plain field: the line keeps the typed words' line height, so a
-     smaller line sits higher in it; it is moved down by half Plex Mono's ascent less
-     descent for each pixel of size lost, so it stands on the typed words' baseline */
-  body.focus .box.sel .compose textarea{container-type:inline-size}
-  body.focus .box.sel .compose textarea::placeholder{
-    font:400 min(1em, calc(100cqw / 20.6))/calc(1.5 * 17px * var(--ts)) var(--mono);
-    transform:translateY(calc(.375 * (17px * var(--ts) - min(17px * var(--ts), 100cqw / 20.6))))}
   .sendbtn{
     flex:none; font:600 13px var(--sans); color:#fff; background:var(--accent);
     border:none; border-radius:9px; padding:9px 16px; cursor:pointer;
@@ -17989,8 +17978,12 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
   }
 
   function rangeAdvance(rg, line){
+    // a letter in a line cut with an ellipsis (an empty box's joke too long for its
+    // row) is reported twice, as the same rectangle: that is one letter, not two
     const rects = Array.from(rg.getClientRects())
-      .filter(r => r.width > 0 && r.height > 0);
+      .filter(r => r.width > 0 && r.height > 0)
+      .filter((r, i, all) => all.findIndex(q => q.left === r.left && q.top === r.top &&
+        q.width === r.width && q.height === r.height) === i);
     if (rects.length !== 1) return null;
     const rect = rects[0];
     if (line && !(rect.top < line.bottom && rect.bottom > line.top)) return null;

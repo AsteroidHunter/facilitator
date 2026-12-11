@@ -12891,8 +12891,12 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
   }
 
   function rangeAdvance(rg: Range, line?: DOMRect){
+    // a letter in a line cut with an ellipsis (an empty box's joke too long for its
+    // row) is reported twice, as the same rectangle: that is one letter, not two
     const rects = Array.from<DOMRect>(rg.getClientRects())
-      .filter(r => r.width > 0 && r.height > 0);
+      .filter(r => r.width > 0 && r.height > 0)
+      .filter((r, i, all) => all.findIndex(q => q.left === r.left && q.top === r.top &&
+        q.width === r.width && q.height === r.height) === i);
     if (rects.length !== 1) return null;
     const rect = rects[0];
     if (line && !(rect.top < line.bottom && rect.bottom > line.top)) return null;
