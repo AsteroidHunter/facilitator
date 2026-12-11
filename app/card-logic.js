@@ -2717,7 +2717,7 @@ function composeCells(ta){
 }
 // the line as the plain field shows it: whole where the page's engine cuts it itself
 function composeFit(ta, line){
-  if (!/Chrome\/|Chromium\//.test(navigator.userAgent || "")) return line;
+  if (typeof navigator === "undefined" || !/Chrome\/|Chromium\//.test(navigator.userAgent || "")) return line;
   const cells = composeCells(ta);
   return cells ? composeCut(line, cells) : line;
 }
