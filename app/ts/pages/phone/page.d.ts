@@ -81,6 +81,8 @@ interface PhoneMagicBox {
   cap?: number;
   // its two buttons' moves beside the box's own, or as it glides its parts' (phoneMagicMove)
   moveParts?: Animation[];
+  // a page's frame held at its landed size for a move (phoneMagicHoldPage), with what it had
+  pageHeld?: { frame: HTMLElement; body: HTMLElement; width: string; height: string; overflow: string } | null;
 }
 
 // a change the ticket drawer's observer hears (the MutationObserver on tickets): a change

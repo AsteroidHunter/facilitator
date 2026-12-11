@@ -553,7 +553,7 @@
        the places and sizes set in the layout mock: whole edit
        steps with every edge on a star line, so a drag from here snaps like any
        other. the list's top and height are only where it first stands: the
-       script seats it from 17 to 83 percent of the window's height
+       script seats it from 12.5 to 87.5 percent of the window's height
        (seatTicketBox) */
     --chip-y:0.118;
     --chips-x:calc(var(--ox) + var(--cw)*0.044);   --chips-w:calc(var(--cw)*0.216);
@@ -1290,21 +1290,50 @@
      outside this mask, and a line the ramp has taken nearly all the way out is
      still marked at full strength. the native caret is already put out by that
      same trick, so there is no second one left for the ramp to dim */
-  body.focus .box.sel :is(textarea, .cffield .cm-scroller).upfade{
+  /* the foot of the same row, the mirror of its head, worn only while text is
+     hidden below (.downfade, which dropBand in card-logic.js hangs on the field
+     while any of it can still be scrolled down to, and takes off again when none
+     can). the field's bottom edge sliced a line the way the top edge once did,
+     so the same four stops are laid the other way up from the foot: nothing
+     for --dnair at the edge, then the ramp --dnramp deep, full ink at its far
+     end. --downband is written on the field by dropBand off its own scroll, the
+     way --upband is, and spends only the room that is really left below, the
+     clear strip after the ramp's full depth, so at the end of the text the stops
+     collapse onto the edge and the last line is at full ink. the two layers are
+     intersected, so a row hidden above and below wears both, and a row with one
+     of the classes is masked by one real ramp and one that collapsed to full ink.
+     the same safety rule holds: no class, no mask */
+  body.focus .box.sel :is(textarea, .cffield .cm-scroller):is(.upfade, .downfade){
     --upair:clamp(0px, calc(var(--upband, 0px) - var(--replyfade)), var(--replyair));
     --upramp:min(var(--upband, 0px), var(--replyfade));
+    --dnair:clamp(0px, calc(var(--downband, 0px) - var(--replyfade)), var(--replyair));
+    --dnramp:min(var(--downband, 0px), var(--replyfade));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,0) var(--upair),
       rgba(0,0,0,.35) calc(var(--upair) + var(--upramp)*.38),
       rgba(0,0,0,.80) calc(var(--upair) + var(--upramp)*.72),
-      rgba(0,0,0,1) calc(var(--upair) + var(--upramp)));
+      rgba(0,0,0,1) calc(var(--upair) + var(--upramp))),
+    linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,0) var(--upair),
       rgba(0,0,0,.35) calc(var(--upair) + var(--upramp)*.38),
       rgba(0,0,0,.80) calc(var(--upair) + var(--upramp)*.72),
-      rgba(0,0,0,1) calc(var(--upair) + var(--upramp)));
+      rgba(0,0,0,1) calc(var(--upair) + var(--upramp))),
+    linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+    -webkit-mask-composite:source-in;
+    mask-composite:intersect;
   }
   /* the send control. the enclosure is a rounded square on the card's own
      corner, the same --card-corner the chips in the bar wear, over the card's
@@ -5033,7 +5062,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.386</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.392</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -8025,11 +8054,14 @@ function makeBox(b, i, state){
       // stops at the caret's line and leaves the bottom padding out of sight,
       // the line pressed on the card's edge and the square, which is seated for
       // a row at its foot, standing a padding above it
+      // while words are being dictated the box follows them itself, wherever the caret
+      // is and unless the reader has scrolled up (ComposeFormat.dictating)
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
-          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+          ComposeFormat.focused(ta) && !ComposeFormat.dictating(ta)) ta.scrollTop = ta.scrollHeight;
       pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
+      pageStep("dropBand", () => dropBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
@@ -8141,6 +8173,7 @@ function makeBox(b, i, state){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
+    armDropBand(ta);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -16171,9 +16204,11 @@ let ticketSeat = null;
 // the window's height and the lowest the board may stand in it, as the last fit saw them: a
 // height-only resize is frozen, so the list's share is of the height the board was fitted to
 let fitWindow = { height: 0, bottom: 0 };
-const TICKET_BOX_HEAD = 0.17, TICKET_BOX_FOOT = 0.83;   // the list's top and bottom, as shares of the window's height
+const TICKET_BOX_HEAD = 0.125, TICKET_BOX_FOOT = 0.875;   // the list's top and bottom, as shares of the window's height
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
+const CARD_WAS = { top: 51.84, height: 766.08 };   // the stylesheet's own place and height of the card, stage pixels
+const PLUS_FOOT = 36.4;   // stage pixels from the list's foot to where the plus ends, 7.5 above the card's bottom when the list stands at the card's bottom minus this
 const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
 let respMode = "wide";
 let phoneWanted = false;
@@ -16348,7 +16383,7 @@ function fitStage(){
 }
 
 // the ticket list's height and place: its top stands TICKET_BOX_HEAD of the window's
-// height down and its bottom TICKET_BOX_FOOT of it (17 and 83 percent, so 66 percent
+// height down and its bottom TICKET_BOX_FOOT of it (12.5 and 87.5 percent, so 75 percent
 // tall), whatever the stage's scale is, and no further up or down than the window
 // leaves it (the bar's foot and the frame's foot, each FRAME_CLEAR clear), so it never
 // leaves the window: a window too short for that height gives it the most that stays
@@ -16362,6 +16397,9 @@ function fitStage(){
 // pixel as the browser lays them out. it is seen again on every fit. the height
 // it is a share of is the window's as the last fit saw it, so a drag of the
 // window's height alone, which the fit leaves frozen, moves nothing here either.
+// while the card stands at its own place and size, the list's foot is also capped at the
+// card's bottom less PLUS_FOOT (36.4 stage pixels), so the plus under it never ends lower
+// than 7.5 stage pixels above the card's bottom. a card moved up or down, or made taller or shorter, by hand is never read.
 // the Spotify box (magic box 1), on screen under the list's top and across the
 // list, is a foot too: the list stops a star row above it (PLAYER_CLEAR), as the
 // starting layout has them, and keeps its top, so a list taller than the one that
@@ -16393,6 +16431,17 @@ function seatTicketBox(){
     const pr = player.getBoundingClientRect(), lr = box.getBoundingClientRect();
     if (pr.height >= 1 && pr.top > head && pr.left < lr.right && pr.right > lr.left)
       foot = Math.min(foot, pr.top - PLAYER_CLEAR * S);
+  }
+  // the plus stands under the list's foot, and the card's bottom does not follow the window's
+  // height as the list does: the list's foot goes no lower than the card's bottom less PLUS_FOOT,
+  // so the plus never ends lower than 7.5 stage pixels above the card's bottom. only for a card
+  // at its own place and size, checked as the list's own is: one moved up or down, or made taller or shorter, by hand is not read
+  const card = document.querySelector("main");
+  const own = (value, at) => value === "" || Math.abs(parseFloat(value) - at) <= 0.01;
+  if (card && own(card.style.top, CARD_WAS.top) && own(card.style.height, CARD_WAS.height)
+      && !card.classList.contains("region-off") && getComputedStyle(card).display !== "none"){
+    const cr = card.getBoundingClientRect();
+    if (cr.height >= 1) foot = Math.min(foot, cr.bottom - PLUS_FOOT * S);
   }
   const tall = Math.max(foot - head, MIN_TICKET_BOX);
   const origin = stage.getBoundingClientRect().y;
@@ -16814,6 +16863,7 @@ addEventListener("pointerup", () => {
       JSON.stringify({ w: parseFloat(dragging.el.style.width) || parseFloat(getComputedStyle(dragging.el).width),
         h: parseFloat(dragging.el.style.height) }));
   document.body.classList.remove("dragging");
+  if (regionId(dragging.el) === "main") seatTicketBox();   // the list's foot reads the card's place
   dragging = null;
 });
 
@@ -17666,6 +17716,8 @@ function openLinkedCard(id){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
