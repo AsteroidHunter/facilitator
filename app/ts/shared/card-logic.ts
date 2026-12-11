@@ -2711,7 +2711,8 @@ function composeCells(ta: HTMLTextAreaElement){
   if (!width) return 0;
   const css = getComputedStyle(ta);
   const room = width - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0);
-  const size = parseFloat(css.fontSize) || 0;
+  // the size the joke is drawn at: the small card draws its line smaller than the field's own text
+  const size = parseFloat(getComputedStyle(ta, "::placeholder").fontSize) || parseFloat(css.fontSize) || 0;
   return size > 0 && room > 0 ? Math.floor(room / (size * COMPOSE_CELL) + 1e-6) : 0;
 }
 // the line as the plain field shows it: whole where the page's engine cuts it itself

@@ -291,7 +291,7 @@ test("no size rule is left on the line in either page: it is the typed words' si
 
 // the card-logic functions that cut the plain field's line, run in a sandbox with a Chrome page's field:
 // width, side padding and size as the browser reports them, and the placeholder the page set
-function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/5.0 Chrome/158.0 Safari/537.36") {
+function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/5.0 Chrome/158.0 Safari/537.36", lineScale = 1) {
   const watchers: Array<() => void> = [];
   const noop = () => {};
   const ta: { clientWidth: number; placeholder: string } = { clientWidth: width, placeholder: "" };
@@ -306,7 +306,8 @@ function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/
   };
   const resizes: Array<() => void> = [];
   const style = { paddingLeft: pad + "px", paddingRight: pad + "px", fontSize: size + "px" };
-  sandbox.getComputedStyle = () => style;
+  // the line is drawn at lineScale of the field's text size (the small card: 88 percent), read live
+  sandbox.getComputedStyle = (_el: unknown, pseudo?: string) => pseudo === "::placeholder" ? { ...style, fontSize: parseFloat(style.fontSize) * lineScale + "px" } : style;
   sandbox.addEventListener = (type: string, fn: () => void) => { if (type === "resize") resizes.push(fn); };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -314,6 +315,18 @@ function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/
   const place = (line: string) => vm.runInContext("composePlace", sandbox)(ta, line) as void;
   return { ta, place, watchers, resizes, style, sandbox };
 }
+
+test("a plain field whose line is drawn smaller than its text counts the letters at the line's own size", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  // the small card: the field's text is 18.7 px, the line is 88 percent of it (16.46 px, a cell of 9.87 px);
+  // a 372 px row holds 37 cells, so 34 letters fit whole, where counted at 18.7 px (33 cells) it was cut
+  const small = plainField(396, 18.7, 12, undefined, 0.88);
+  small.place(line);
+  assert.equal(small.ta.placeholder, line, "a line that fits at the size it is drawn at stays whole");
+  const full = plainField(396, 18.7);
+  full.place(line);
+  assert.ok(full.ta.placeholder.endsWith("\u2026"), "the same field drawing at its own size cuts it");
+});
 
 test("the Mac's plain field cuts a long line to the letters that fit and ends it with a whole ellipsis", () => {
   const line = LINES.find(l => l.length === 34)!;
