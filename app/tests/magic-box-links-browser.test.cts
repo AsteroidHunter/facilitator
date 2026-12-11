@@ -23,6 +23,7 @@ const SEED = { title: "box links fixture", items: [
   { id: "b1", bucket: "now", title: "Beta card", project: "facilitator" },
   { id: "t1", bucket: "now", title: "Timer card", project: "facilitator" },
   { id: "m1", bucket: "now", title: "Markdown card", project: "facilitator" },
+  { id: "n1", bucket: "now", title: "Nudge card", project: "facilitator" },
   { id: "1.1", bucket: "now", title: "Gamma card", project: "pastureland", context: "Invented lane" },
 ] };
 // the page on Alpha: three titles in its words, one waiting, one in code, one its script writes
@@ -40,6 +41,11 @@ const TIMER = `<!doctype html><meta charset=utf-8><p id=out>none</p><button id=o
   const ask = t => parent.postMessage({ jsonrpc: "2.0", id: "timer" + (++n) + "abcdefgh", method: "page/open", params: { title: t } }, "*");
   setTimeout(() => ask("Beta card"), 700);
   setInterval(() => { for (const t of ["Gamma card", "not a card"]) ask(t); }, 300);
+</script>`;
+// a timer page that asks every 250 ms for a title it names, which is the one a click in the page may open
+const NUDGE = `<!doctype html><meta charset=utf-8><button id=ok>Press</button><p>[[Beta card]]</p><script>
+  let n = 0;
+  setInterval(() => parent.postMessage({ jsonrpc: "2.0", id: "nudge" + (++n) + "abcdefgh", method: "page/open", params: { title: "Beta card" } }, "*"), 250);
 </script>`;
 const MARKDOWN = "Read [[Beta card]], [[Gamma card|the other one]] and new:: [[Delta card]].\n\n`[[Beta card]]` stays as typed.";
 
@@ -69,9 +75,10 @@ async function shown(page: import("puppeteer-core").Page, marker: string) {
 const agent = async (route: string, body: string) => fx.api(route, body);
 
 before(async () => {
-  fx = await F.start({ seed: SEED });
+  fx = await F.start({ seed: SEED, quiet: true });
   assert.equal((await agent("/magic?box=a1&kind=html&agent=tester", PAGE)).status, 200);
   assert.equal((await agent("/magic?box=t1&kind=html&agent=tester", TIMER)).status, 200);
+  assert.equal((await agent("/magic?box=n1&kind=html&agent=tester", NUDGE)).status, 200);
   assert.equal((await agent("/magic?box=m1&kind=markdown&agent=tester", MARKDOWN)).status, 200);
   ({ page: mac } = await fx.open("/", { width: 1512, height: 982 }));
   await until(mac, () => typeof els !== "undefined" && !!els.a1 && !!els.b1, "the cards", 20000);
@@ -101,6 +108,7 @@ test("a page's titles are drawn as links in the board's colour, a waiting one fa
   assert.ok(read.links.every(l => l[4] === "rgb(85, 53, 204)"), "the board's link colour: " + JSON.stringify(read.links.map(l => l[4])));
   assert.deepEqual(read.wait.map(w => w[0]), ["Delta card"]);
   assert.notEqual(read.wait[0][1], "rgb(85, 53, 204)");
+  assert.match(read.wait[0][1], /^(?:rgba\(85, 53, 204, 0\.55\)|color\(srgb 0\.333\d* 0\.207\d* 0\.8 \/ 0\.55\))$/, "the faint title at 55 percent, as the board's faint links: " + read.wait[0][1]);
   assert.equal(read.words, "Read Beta card, then the other one and Delta card later.", "new:: is dropped");
   assert.equal(read.code, "[[Beta card]]");
   assert.equal(read.codeLinks, 0);
@@ -172,6 +180,29 @@ test("a page that asks by itself, or for a title it never named, opens nothing",
   assert.ok(codes.includes("-32602"), "a title it never named is refused: " + codes.join(","));
   assert.ok(!after.includes("opened"), "and none opened");
   assert.equal(await mac.evaluate(() => selectedId), "t1", "no card opened");
+});
+
+test("a timer page's ask after a click on the box's own expand button opens nothing, and one right after a click in the page opens the card", async () => {
+  // the harness's own evaluate counts as a click for every frame it reaches (its evaluate is run as a
+  // gesture), so what is read here is read with no gesture, and the activation of the steps before is let lapse
+  const cdp = await mac.target().createCDPSession();
+  const selected = async () => (await cdp.send("Runtime.evaluate", { expression: "selectedId", returnByValue: true, userGesture: false })).result.value;
+  await fx.reload(mac);
+  await pick(mac, "n1");
+  const frame = await shown(mac, "#ok");
+  await settle(6000);
+  assert.equal(await selected(), "n1", "idle, the timer opens nothing");
+  // a real click on the green button: the board's window has it, the page's holder does not
+  await mac.click("#magicbox .mbgrow");
+  await settle(2000);
+  assert.equal(await selected(), "n1", "the timer's ask after a click on the expand button opens nothing");
+  await still(mac, "mac-timer-after-expand");
+  await mac.click("#magicbox .mbgrow");
+  await settle(2000);
+  assert.equal(await selected(), "n1", "nor after putting it back");
+  // a real click in the page gives its frame the activation: the next ask opens Beta
+  await frame.click("#ok");
+  await until(mac, () => selectedId === "b1", "Beta opened after a click in the page", 10000);
 });
 
 test("a markdown box draws its titles as a reply's, and a click on one opens the card", async () => {

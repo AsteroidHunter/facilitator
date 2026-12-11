@@ -812,7 +812,7 @@ try {
   const SKIP = 'script, style, textarea, code, pre, title, svg, math, [contenteditable], [data-box-links=off], [data-box-card], [data-box-wait]';
   const has = t => own.call(LINKS, t);
   const sheet = document.createElement('style');
-  sheet.textContent = ':where([data-box-card]){color:#5535CC;text-decoration:none;cursor:pointer}:where([data-box-wait]){color:color-mix(in srgb,#5535CC 72%,transparent);text-decoration:none}';
+  sheet.textContent = ':where([data-box-card]){color:#5535CC;text-decoration:none;cursor:pointer}:where([data-box-wait]){color:color-mix(in srgb,#5535CC 55%,transparent);text-decoration:none}';
   (document.head || document.documentElement).append(sheet);
   const span = m => {
     const one = LINKS[m.title], e = document.createElement('span');
@@ -931,7 +931,10 @@ try {
       'const f = document.createElement("iframe");' +
       'f.setAttribute("sandbox", ' + JSON.stringify(PAGE_SANDBOX) + '); f.setAttribute("referrerpolicy", "no-referrer");' +
       'addEventListener("message", e => {' +
-      'if (e.source === f.contentWindow && e.data !== true) parent.postMessage(e.data, "*", [...e.ports]);' +
+      'if (e.source === f.contentWindow && e.data !== true) {' +
+      'const u = navigator.userActivation, d = e.data;' +
+      'if (d && d.method === "page/open" && !(u && u.isActive)) return;' +
+      'parent.postMessage(d, "*", [...e.ports]); }' +
       'else if (e.source === parent && f.contentWindow) f.contentWindow.postMessage(e.data, "*", [...e.ports]); });' +
       'f.addEventListener("load", () => parent.postMessage(true, "*"));' +
       'f.srcdoc = ' + P + '; document.body.append(f); })();</script>';

@@ -1521,11 +1521,12 @@ function holderSide(page: string) {
   const frame: MagicBoxUnitHolderFrame = { contentWindow: null, srcdoc: "", setAttribute: (k, v) => { attrs[k] = v; },
     addEventListener: (type, f) => { on["frame " + type] = f; } };
   const parent = { postMessage: (...a: unknown[]) => up.push(a) };
-  const ctx = vm.createContext({ parent, addEventListener: (type, f) => { on[type] = f; },
+  const activation = { isActive: false };
+  const ctx = vm.createContext({ parent, navigator: { userActivation: activation }, addEventListener: (type, f) => { on[type] = f; },
     document: { createElement: tag => (assert.equal(tag, "iframe"), frame),
       body: { append: f => { appended.push(f); frame.contentWindow = inner; } } } } satisfies MagicBoxUnitSandbox);
   for (const s of scripts) vm.runInContext(s, ctx);
-  return { doc, scripts, up, down, on, attrs, appended, frame, inner, parent };
+  return { doc, scripts, up, down, on, attrs, appended, frame, inner, parent, activation };
 }
 
 test("an agent's page stands in a holder whose policy lets its frame be sent nowhere", () => {
@@ -1573,6 +1574,41 @@ test("the holder hands on what the page and the board post to each other, as it 
   h.on["frame load"]();
   h.on["frame load"]();
   assert.deepEqual(h.up.map(a => a.slice(0, 2)), [[true, "*"], [true, "*"]]);
+});
+
+test("the holder hands on a page's ask to open a card only while its own frame has a fresh click, tap or key", () => {
+  const h = holderSide("<p>x</p>");
+  const ask = { jsonrpc: "2.0", id: "open1abcdefgh", method: "page/open", params: { title: "Beta card" } };
+  // a click on the box's own controls gives the board's window activation, never the holder's
+  h.on.message({ source: h.inner, data: ask, ports: [] });
+  assert.deepEqual(h.up, [] as unknown[][], "no activation in the holder: the ask is not handed on");
+  // every other message still goes up, as before
+  h.on.message({ source: h.inner, data: { jsonrpc: "2.0", id: "copy1abcdefgh", method: "page/copy", params: { text: "x" } }, ports: [] });
+  assert.equal(h.up.length, 1);
+  // a click, tap or key in the page makes the holder active as well
+  h.up.length = 0;
+  h.activation.isActive = true;
+  h.on.message({ source: h.inner, data: ask, ports: [] });
+  assert.deepEqual(h.up.map(a => [a[0], a[1]]), [[ask, "*"]]);
+  // a browser with no activation to read refuses it, never allows it
+  const bare = holderSide("<p>y</p>");
+  bare.activation.isActive = true;
+  const ctx = vm.createContext({ parent: bare.parent, navigator: {}, addEventListener: (type: string, f: (e?: object) => void) => { bare.on[type] = f; },
+    document: { createElement: () => bare.frame, body: { append: () => { bare.frame.contentWindow = bare.inner; } } } });
+  vm.runInContext(bare.scripts[0], ctx);
+  bare.up.length = 0;
+  bare.on.message({ source: bare.inner, data: ask, ports: [] });
+  assert.deepEqual(bare.up, [] as unknown[][]);
+});
+
+test("a title no card has yet is drawn in a page at the strength the board draws it in a reply", () => {
+  const { pageDoc } = api();
+  const doc = pageDoc("<p>[[Beta card]]</p>", "w", false, false, false, { links: { "Beta card": { now: "Beta card" } } });
+  const css = fs.readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
+  const board = /--cardlink-wait:\s*color-mix\(in srgb,\s*var\(--cardlink\)\s*(\d+)%/i.exec(css);
+  assert.ok(board, "the board's faint link colour is found");
+  assert.ok(doc.includes("color-mix(in srgb,#5535CC " + board![1] + "%,transparent)"), "the page's faint colour is the board's " + board![1] + " percent");
+  assert.ok(!doc.includes("#5535CC 72%"));
 });
 
 test("the board counts the page's loads as its holder says them, and puts back a page that loaded without its word", () => {
