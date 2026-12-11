@@ -177,9 +177,11 @@ function shellShape() {
     bodyTop: body.getBoundingClientRect().top, bodyHeight: body.getBoundingClientRect().height,
     kb: body.classList.contains("kb"), obstructed: body.classList.contains("obstructed"),
     lifting: body.classList.contains("lifting"),
-    inset: document.getElementById("page")!.style.getPropertyValue("--kb-inset"),   // the clearance is the page's own
+    // the clearance is the card pane's own, and the visual viewport's height is the typing row's: the page
+    // and the root hold the card list too, which a value written there restyles
+    inset: paneEl.style.getPropertyValue("--kb-inset"),
     shellTop: body.style.getPropertyValue("--shell-top"), shellH: body.style.getPropertyValue("--shell-h"),
-    vvh: document.documentElement.style.getPropertyValue("--vvh"),
+    vvh: (document.querySelector("article.box.sel .bottombar") as HTMLElement).style.getPropertyValue("--vvh"),
   };
 }
 
@@ -237,7 +239,7 @@ before(async () => {
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                      "index.html", "page.html"]) {
+                      "index.html"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
   }
   await mkdir(path.join(fixtureDir, "assets"));

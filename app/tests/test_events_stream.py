@@ -78,7 +78,7 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #           page names
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "trustedLanes", "folderTrouble", "busy", "queued", "title", "tabs",
-              "everListened", "workspaces", "pages", "quicknotes"},
+              "everListened", "workspaces", "pages"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "checks", "code", "appMove"},
     "clock": {"now", "listenerGap"},
@@ -88,7 +88,7 @@ DESK = {
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies", "sends",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
-              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
+              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "noted", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "writing", "state", "greenTs", "greenStop", "greenPaused", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
@@ -107,7 +107,7 @@ PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashe
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "sends", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
-              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "agentTs", "agent",
+              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "noted", "agentTs", "agent",
               "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "greenStop", "greenPaused", "magic",
               "testing", "pinnedTs", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
@@ -429,6 +429,13 @@ class Fields(Board):
             # a card with an open question about another, which moves only with a save
             self.assertEqual((await self.agent("POST", "/reply", "box=m3&agent=opus",
                                                b"asks for:: [[Second card]]\nWhich one?"))[0], 200)
+            # a card whose turn read a message and posted nothing, which keeps it there as read (noted);
+            # answered once first, as a card made before the board recorded batches says unknown until then
+            self.assertEqual((await self.agent("POST", "/reply", "box=m1&agent=opus", b"An answer"))[0], 200)
+            self.assertEqual((await self.page("POST", "/send", "box=m1", b"Sure."))[0], 200)
+            status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
+            self.assertEqual((status, got.get("box")), (200, "m1"))
+            self.assertEqual((await self.agent("POST", "/release", "box=m1"))[0], 200)
             _, whole = await self.page("GET", "/state")
             _, first = await self.page("GET", "/state", "since=")
             await self.page("POST", "/title", "box=m1", b"A new title")
@@ -445,8 +452,7 @@ class Fields(Board):
                                                                    "done": 5, "total": 10, "why": None}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
-                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}), \
-                mock.patch.object(S, "QUICK_NOTES_ON", True):
+                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}):
             readings = self.run_(go())
             with S._lock:
                 quiet = S._quiet_fields()

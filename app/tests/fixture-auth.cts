@@ -36,8 +36,8 @@ function appFolder(prefix: string) {
 // the server reads the real token logs, so only the tests that open home copy
 // it. The desktop pages load their settings store, board-settings.js, before
 // anything else. "Open a new folder"
-// fetches the folder picker and its sheet, on every page. The board and the
-// /page view hear the board's live line through board-line.js and its worker.
+// fetches the folder picker and its sheet, on every page. The board hears the
+// board's live line through board-line.js and its worker.
 // A board with no profile lays the onboarding over everything until it is
 // done, so a copied board is given one that has been through it, as a person's
 // board has; a test of the onboarding itself removes it (noProfile) before the

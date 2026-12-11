@@ -21,7 +21,7 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const IPHONE_13_MINI = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PAGE_FILES = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
-  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "dictation.js", "index.html", "page.html"];
+  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "dictation.js", "index.html"];
 const settle: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
 
 let outer: string, board: PhoneBoardFixtureServer, browser: import("puppeteer-core").Browser;

@@ -1,5 +1,5 @@
 /* The folder picker's sheet (folder-picker.js draws it): "Open a new folder"
-   on the Mac board, the typed page and the phone page. It is fetched with the
+   on the Mac board and the phone page. It is fetched with the
    picker the first time a folder is asked for, never on boot.
    The approved mocks are the spec, copied as measured: the panel is mocks A and
    B in one, a list or columns in its well, and the drop is the phone's file
@@ -415,6 +415,8 @@
 @keyframes fp-appear{to{opacity:1}}
 .fp-c .fp-err{position:absolute; z-index:6; left:0; right:0; top:0; padding:9px 14px; background:#fff; border-bottom:.8px solid #EFE2DC;
   font:400 calc(13px * var(--ts, 1))/1.35 var(--sans); color:var(--must)}
+/* a refused yes to the trust question is said under the question, in the flow, so it never covers the folder */
+.fp-c .fp-trust > .fp-err{position:static; flex:none; border-bottom:0; border-top:.8px solid #EFE2DC}
 /* the foot: one button across it, Open and the folder on show */
 .fp-c .fp-ft{flex:none; height:var(--fp-footh); display:flex; align-items:center; gap:8px; padding:0 12px; border-top:0}
 .fp-c .fp-open{flex:1 1 auto; min-width:0; height:48px; display:flex; align-items:center; justify-content:center; gap:.3em; padding:0 18px;

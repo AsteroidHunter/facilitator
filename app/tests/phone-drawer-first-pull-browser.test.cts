@@ -30,7 +30,7 @@ const CPU_SLOWDOWN = 4;      // the processor of a phone against this machine's
 const LONG_FRAME_MS = 50;    // a frame or a gap this long is a stutter the finger sees
 const WATCH_MS = 1500;       // from the first touch to this long after
 const PAGE_FILES = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
-                    "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html", "page.html"];
+                    "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html"];
 
 type Page = import("puppeteer-core").Page;
 let browser: import("puppeteer-core").Browser;

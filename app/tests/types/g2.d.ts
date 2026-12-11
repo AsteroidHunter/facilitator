@@ -553,13 +553,3 @@ interface ComposeFormattingViewportGeometry {
   pageLeft: number;
   scale: number;
 }
-// the typed page's reply line (a div the page writes in) while the editor stands in for
-// it: compose-format.js lays a field's face on it (its FACE), and the test makes the
-// face's selection call on it (document.querySelector(LINE).setSelectionRange(0, 0))
-type ComposeFormattingFacedLine = HTMLElement & Pick<HTMLTextAreaElement, "setSelectionRange">;
-
-// ---- page globals page-globals.d.ts lacks ------------------------------------------
-
-// the pages' own globals as the page callbacks read them, typed any as
-// page-globals.d.ts types its own: page.html's docSelect (compose-formatting-browser)
-declare var docSelect: any;

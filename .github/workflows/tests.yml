@@ -10,6 +10,14 @@ name: tests
 # from what each file contains, so new tests are picked up without editing a
 # list here. The browser suites stay local.
 #
+# The tests run as jobs side by side, each on a runner of its own: the Node
+# tests in one, and the Python tests in parts that take about the same time
+# by the seconds test-times.json keeps for each file. One after another they
+# take over two hours, past the hour a job has. The longest file,
+# test_operator_handoff.py, takes over half an hour by itself. When a part
+# comes near the hour, add one to the matrix and take the times again
+# (no-browser-tests.cjs says how); ci-test-parts.test.cts fails before then.
+#
 # The runner gets what ./install.sh would make for the tests: data/.venv built
 # by uv on Python 3.14 from app/requirements.txt, checked against its hashes,
 # with the tools that build a package from source checked against
@@ -39,11 +47,19 @@ permissions:
 
 jobs:
   no-browser:
+    name: no-browser (${{ matrix.tests }})
     runs-on: macos-latest
     timeout-minutes: 60
+    strategy:
+      # every part runs to its end, so one run shows every failure
+      fail-fast: false
+      matrix:
+        tests: [node, python 1/3, python 2/3, python 3/3]
     env:
       # The tests run the board's Python through this, as they do on the Mac
       FACILITATOR_TEST_PYTHON: ${{ github.workspace }}/data/.venv/bin/python3
+      # node, or python and its part, as no-browser-tests.cjs takes them
+      TESTS: ${{ matrix.tests }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -91,6 +107,7 @@ jobs:
         run: npm --prefix tools/typescript ci --ignore-scripts --no-audit --no-fund
 
       - name: Node tests
+        if: ${{ matrix.tests == 'node' }}
         run: |
           set -uo pipefail
           failed=()
@@ -106,14 +123,13 @@ jobs:
           [ "${#failed[@]}" -eq 0 ]
 
       - name: Python tests
-        # Run even when a Node test failed, so one run shows both
-        if: ${{ !cancelled() && steps.venv.outcome == 'success' }}
+        if: ${{ startsWith(matrix.tests, 'python') && !cancelled() && steps.venv.outcome == 'success' }}
         working-directory: app
         run: |
           set -uo pipefail
           failed=()
           count=0
-          for file in $(node ../.github/workflows/no-browser-tests.cjs python); do
+          for file in $(node ../.github/workflows/no-browser-tests.cjs $TESTS); do
             file="${file#app/}"
             count=$((count + 1))
             echo "::group::$file"
@@ -128,5 +144,5 @@ jobs:
         # app/cm-markdown.js built again from tools/typescript/cm-markdown-entry.mts
         # with the pinned esbuild and packages; any byte that differs from the
         # committed file fails. Runs even when a test failed, so one run shows all
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        if: ${{ matrix.tests == 'node' && !cancelled() && steps.tools.outcome == 'success' }}
         run: node tools/typescript/cm-markdown.mts --check

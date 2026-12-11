@@ -1,29 +1,5 @@
 // types for the board's tests of batch a3, global, types only
 
-// a card as quick-note-refs.test.cts hands it to card-logic.js's quick note functions:
-// its id and title only
-interface QuickNoteRefsBox {
-  id: string;
-  title: string;
-}
-// a quick note as quick-note-refs.test.cts makes one: its id, the card it is on and
-// when it was touched last
-interface QuickNoteRefsNote {
-  id: string;
-  card: string | null;
-  updated: number;
-}
-// card-logic.js's quick note functions, as quick-note-refs.test.cts takes them out of
-// its vm sandbox (quickNoteRef, quickNoteCard, quickNoteAttachStep, quickNotesByCard,
-// quickNotesNewestFirst)
-interface QuickNoteRefsLogic {
-  quickNoteRef(text: string | null | undefined): string | null;
-  quickNoteCard(boxes: QuickNoteRefsBox[] | null | undefined, num: string | null): QuickNoteRefsBox | null;
-  quickNoteAttachStep(before: string, after: string, card: string | null, boxes: QuickNoteRefsBox[]): { attach?: string; detach?: boolean; missing?: string } | null;
-  quickNotesNewestFirst(notes: QuickNoteRefsNote[] | null | undefined): QuickNoteRefsNote[];
-  quickNotesByCard(notes: QuickNoteRefsNote[] | null | undefined): Record<string, QuickNoteRefsNote[]>;
-}
-
 // an element remote-fade-unit.test.cts's fake document makes (createElement): the fade's
 // line, which the page gives an id, words and a role
 interface RemoteFadeElement {

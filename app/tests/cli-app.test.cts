@@ -676,7 +676,7 @@ test("app install in the app's own board folder says there is nothing to install
 // the folder here stands in for a Uno board's cloned folder: the rebuild runs the same
 // steps (npm ci and the Electron download only when asked, then build:uno)
 test("the app's rebuild runs on the pinned node, not the one an old record names, where the board's PATH has none",
-  { skip: !DARWIN }, async () => {
+  { skip: !DARWIN }, async (t) => {
     // the pinned Node as install_node leaves it in data/build-node, with node and npm that write down their calls
     await mkdir(path.join(clone, "app", "agent_operator"), { recursive: true });
     for (const name of ["fetch.py", "node.json"])
@@ -715,7 +715,12 @@ test("the app's rebuild runs on the pinned node, not the one an old record names
       "print(json.dumps({'bare': bare, 'now': now, 'failed': failed}))",
     ].join("\n"), { RECORDED_CALLS: calls });
     const facts = lastJson(got.out);
-    assert.equal(facts.bare, null, "this Mac has a node on the board's PATH, so the test proves nothing");
+    if (facts.bare !== null) {
+      // a Mac with a node on the board's own PATH (GitHub's macOS runners have Homebrew's in
+      // /opt/homebrew/bin) can never show a rebuild that needs none there, so the case is skipped
+      await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+      return t.skip(`this Mac has a node on the board's PATH (${facts.bare}), so the case proves nothing here`);
+    }
     assert.deepEqual(facts.now, [{ source: "s", packages: "p" }, null]);
     assert.equal(facts.failed, null);
     const written = (await readFile(calls, "utf8")).trim().split("\n");

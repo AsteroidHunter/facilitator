@@ -159,8 +159,8 @@ test("a startup that loses the port cannot migrate under the running legacy serv
     const thread: ThreadAnswer = await (await fetch(origin + "/thread?box=m1&n=20")).json();
     const latest = thread.messages.filter(message => message.kind === "agent").at(-1)!;
     assert.equal(latest.text, "Late full");
-    assert.equal(latest.replyFull, "Late full");
     assert.equal(latest.replyShort, "Late compact");
+    assert.equal("replyFull" in latest, false, "the reply's full words are sent once, as text");
 
     const transcript = (await readFile(path.join(outer, "data", "transcript.jsonl"), "utf8")).trim().split("\n")
       .map(line => JSON.parse(line));
@@ -224,11 +224,12 @@ test("a truncated transcript tail stays separate from the durable schema boundar
       JSON.stringify({ kind: "agent", box: "m1", text: laterText }) + "\n");
     const thread: ThreadAnswer = await (await fetch(origin + "/thread?box=m1&n=20")).json();
     const agents = thread.messages.filter(message => message.kind === "agent");
-    assert.deepEqual([agents[0].replyShort, agents[0].replyFull],
+    assert.deepEqual([agents[0].replyShort, agents[0].text],
       ["Old compact", "Old full"]);
+    assert.equal("replyFull" in agents[0], false);
     assert.equal(agents[1].text, laterText);
-    assert.equal(agents[1].replyShort, laterText);
-    assert.equal(agents[1].replyFull, laterText);
+    assert.equal("replyShort" in agents[1], false, "a reply after the marker has no different small-card version");
+    assert.equal("replyFull" in agents[1], false);
   } finally {
     await stop(run);
     await rm(outer, { recursive: true, force: true });

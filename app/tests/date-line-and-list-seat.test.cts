@@ -1,5 +1,5 @@
 // The Mac board's top row carries the date as one line ("3:47:47 PM  Tue, Dec 1st"), just left of the
-// search bar, and the ticket list stands from 17 to 83 percent of the window's height (66 percent tall).
+// search bar, and the ticket list stands from 12.5 to 87.5 percent of the window's height (75 percent tall).
 // Source checks, and the real functions run in a fake page: nothing starts a browser.
 //
 // What it guards:
@@ -12,7 +12,7 @@
 //   - the line is cut off whole, not part of it, when the room for it is short, and it stays wherever the
 //     top bar does: the board, the home page and a blank page all show it, and nothing hides or fades it
 //   - tickClock writes the time and then the short day and date, ordinals and 12 o'clock included
-//   - seatTicketBox puts the list's top at 17 percent and its bottom at 83 percent of the window's height,
+//   - seatTicketBox puts the list's top at 12.5 percent and its bottom at 87.5 percent of the window's height,
 //     wherever the card stands, keeps it inside the window and a star row above the Spotify box when that
 //     stands under it, leaves a list arranged by hand alone, and is lifted off for the fit's measure
 //   - a seated list taken in hand by a drag or a resize is saved with both its place and its size
@@ -153,7 +153,8 @@ test("tickClock writes the time, then the short day and date", () => {
 // the stage is drawn at S, its top at origin on the screen; a stage length l is l * S on the screen. the box's
 // rectangle is read off the style it is given, as the browser lays it
 function page({ S = 1, origin = 41, height = 949, bottom = 926, top = "", boxHeight = "",
-  off = false, player = null as { top: number; left: number; right: number; off?: boolean } | null } = {}) {
+  off = false, player = null as { top: number; left: number; right: number; off?: boolean } | null,
+  card = null as { bottom: number; off?: boolean; top?: string; height?: string } | null } = {}) {
   const box = {
     style: { top, height: boxHeight },
     classList: { contains: (c: string) => off && c === "region-off" },
@@ -166,41 +167,44 @@ function page({ S = 1, origin = 41, height = 949, bottom = 926, top = "", boxHei
   // the Spotify box, in screen pixels, 126.72 stage pixels tall; the list's own left and right are 76 and 439
   const magic1 = player && { classList: { contains: (c: string) => !!player.off && c === "region-off" },
     getBoundingClientRect: () => ({ top: player.top, bottom: player.top + 126.72 * S, left: player.left, right: player.right, height: 126.72 * S }) };
+  // the card (the main element), on screen: only its bottom matters to the seat
+  const main = card && { style: { top: card.top ?? "", height: card.height ?? "" }, classList: { contains: (c: string) => !!card.off && c === "region-off" },
+    getBoundingClientRect: () => ({ top: 100, bottom: card.bottom, height: card.bottom - 100 }) };
   const sandbox: any = {
     document: { getElementById: (id: string) => id === "tickets" ? box : id === "stage" ? stage : id === "magic1" ? magic1 : null,
-      querySelector: () => null },
+      querySelector: (sel: string) => sel === "main" ? main : null },
     getComputedStyle: () => ({ display: "block" }), FOCUS: true, stageScale: S,
   };
   vm.createContext(sandbox);
   vm.runInContext([line("let ticketSeat = "), line("let fitWindow = "), line("const TICKET_BOX_HEAD = "), line("const TICKET_BOX_WAS = "),
-    line("const MIN_TICKET_BOX = "), line("const PLAYER_CLEAR = "), "const STAGE_BAR = 41, FRAME_CLEAR = 16;", fnSource("function liftTicketSeat()"), fnSource("function seatTicketBox()"),
+    line("const MIN_TICKET_BOX = "), line("const CARD_WAS = "), line("const PLUS_FOOT = "), line("const PLAYER_CLEAR = "), "const STAGE_BAR = 41, FRAME_CLEAR = 16;", fnSource("function liftTicketSeat()"), fnSource("function seatTicketBox()"),
     `fitWindow = { height: ${height}, bottom: ${bottom} };`,
     "this.seat = seatTicketBox; this.lift = liftTicketSeat; this.seatNow = () => ticketSeat;"].join("\n"), sandbox);
   const edges = () => { const r = box.getBoundingClientRect(); return { top: r.top / height, bottom: r.bottom / height }; };
   return { box, sandbox, edges, set: (o: Record<string, unknown>) => Object.assign(sandbox, o) };
 }
 
-test("the list's top is 17 percent and its bottom 83 percent of the window's height, at every window size", () => {
+test("the list's top is 12.5 percent and its bottom 87.5 percent of the window's height, at every window size", () => {
   for (const [S, origin, height, bottom] of [
     [1, 41, 949, 926], [1, 41, 900, 877], [0.9, 41, 800, 777], [0.655, 41, 600, 577], [1, 41, 1080, 1057], [1, 79, 1440, 1417]]) {
     const p = page({ S, origin, height, bottom });
     p.sandbox.seat();
     const { top, bottom: foot } = p.edges();
-    assert.ok(Math.abs(top - 0.17) < 1 / 64 * S / height + 1e-9, `${height}: the top is ${top} of the window, expected 0.17`);
-    assert.ok(Math.abs(foot - 0.83) < 2 / 64 * S / height + 1e-9, `${height}: the bottom is ${foot} of the window, expected 0.83`);
-    assert.ok(Math.abs(foot - top - 0.66) < 2 / 64 * S / height + 1e-9, `${height}: ${foot - top} tall, expected 0.66`);
+    assert.ok(Math.abs(top - 0.125) < 1 / 64 * S / height + 1e-9, `${height}: the top is ${top} of the window, expected 0.125`);
+    assert.ok(Math.abs(foot - 0.875) < 2 / 64 * S / height + 1e-9, `${height}: the bottom is ${foot} of the window, expected 0.875`);
+    assert.ok(Math.abs(foot - top - 0.75) < 2 / 64 * S / height + 1e-9, `${height}: ${foot - top} tall, expected 0.75`);
     assert.ok(p.sandbox.seatNow(), "the seat is remembered");
   }
 });
 
 test("a window too short for that keeps the list inside the bar's foot and the frame's", () => {
-  // 17 percent of a 300 px window is 51 px down, over the bar's foot at 57: the top is held at 57, the foot at 83 percent
+  // 12.5 percent of a 300 px window is 37.5 px down, over the bar's foot at 57: the top is held at 57, the foot at 87.5 percent
   const p = page({ height: 300, bottom: 277 });
   p.sandbox.seat();
   const r = p.box.getBoundingClientRect();
   assert.ok(Math.abs(r.top - 57) < 1 / 64 + 1e-9, `the top is ${r.top}`);
-  assert.ok(Math.abs(r.bottom - 0.83 * 300) < 2 / 64 + 1e-9, `the bottom is ${r.bottom}`);
-  // a frame whose foot is above 83 percent holds the bottom there
+  assert.ok(Math.abs(r.bottom - 0.875 * 300) < 2 / 64 + 1e-9, `the bottom is ${r.bottom}`);
+  // a frame whose foot is above 87.5 percent holds the bottom there
   const low = page({ height: 700, bottom: 540 });
   low.sandbox.seat();
   assert.ok(low.box.getBoundingClientRect().bottom <= 540 + 1 / 64 + 1e-9);
@@ -211,32 +215,62 @@ test("a window too short for that keeps the list inside the bar's foot and the f
 });
 
 test("the Spotify box under the list stops its foot a star row above it and keeps its top", () => {
-  // a 1512 by 949 window: the box at its starting place, 737.95 down, over the list's foot at 83 percent (787.67)
+  // a 1512 by 949 window: the box at its starting place, 737.95 down, over the list's foot at 87.5 percent (830.4)
   const p = page({ player: { top: 737.95, left: 149.47, right: 429.39 } });
   p.sandbox.seat();
   const r = p.box.getBoundingClientRect();
   assert.ok(Math.abs(r.bottom - (737.95 - 11.52)) < 0.05, `the list's foot is ${r.bottom}, a star row above the box at 737.95`);
-  assert.ok(Math.abs(r.top / 949 - 0.17) < 1 / 64 / 949 + 1e-9, "and its top is still 17 percent");
+  assert.ok(Math.abs(r.top / 949 - 0.125) < 1 / 64 / 949 + 1e-9, "and its top is still 12.5 percent");
   // at a smaller scale the star row is the stage's, so it is smaller on the screen too
   const small = page({ S: 0.8, height: 720, bottom: 697, player: { top: 560, left: 120, right: 345 } });
   small.sandbox.seat();
   assert.ok(Math.abs(small.box.getBoundingClientRect().bottom - (560 - 11.52 * 0.8)) < 0.05);
   // a box lower than the list's foot is no limit: it is seated as with none
-  const lower = page({ player: { top: 820, left: 149.47, right: 429.39 } });
+  const lower = page({ player: { top: 880, left: 149.47, right: 429.39 } });
   lower.sandbox.seat();
-  assert.ok(Math.abs(lower.box.getBoundingClientRect().bottom / 949 - 0.83) < 2 / 64 / 949 + 1e-9);
+  assert.ok(Math.abs(lower.box.getBoundingClientRect().bottom / 949 - 0.875) < 2 / 64 / 949 + 1e-9);
   // put away, beside the list, or above the list's top: the list is seated as with no box at all
-  for (const player of [{ top: 737.95, left: 149.47, right: 429.39, off: true }, { top: 737.95, left: 460, right: 700 }, { top: 120, left: 149.47, right: 429.39 }]) {
+  for (const player of [{ top: 737.95, left: 149.47, right: 429.39, off: true }, { top: 737.95, left: 460, right: 700 }, { top: 100, left: 149.47, right: 429.39 }]) {
     const q = page({ player });
     q.sandbox.seat();
-    assert.ok(Math.abs(q.box.getBoundingClientRect().bottom / 949 - 0.83) < 2 / 64 / 949 + 1e-9, JSON.stringify(player));
+    assert.ok(Math.abs(q.box.getBoundingClientRect().bottom / 949 - 0.875) < 2 / 64 / 949 + 1e-9, JSON.stringify(player));
   }
 });
 
-test("the list is not on the card's middle: the card's height and place do not move it", () => {
-  const seat = fnSource("function seatTicketBox()");
-  assert.doesNotMatch(seat, /querySelector\("main"\)|getBoundingClientRect\(\)[^;]*card|middle/, "the seat never reads the card");
-  assert.doesNotMatch(HTML, /ResizeObserver\(\(\) => seatTicketBox/, "and does not follow the card's size");
+test("the list's foot is capped at the card's bottom less 36.4 stage pixels, so the plus keeps its place above the card's bottom", () => {
+  // the mock's 1512 by 940 window: 87.5 percent is 822.5 and the card's bottom 858.91, so the cap is exactly 822.51 and moves nothing
+  const mock = page({ height: 940, bottom: 917, card: { bottom: 858.91 } });
+  mock.sandbox.seat();
+  assert.ok(Math.abs(mock.box.getBoundingClientRect().bottom - 822.5) < 2 / 64 + 1e-9, "at 940 the list stays at 87.5 percent");
+  // a 1512 by 949 window: 87.5 percent is 830.4, below the card's bottom less 36.4 (822.51): the foot is held there
+  const real = page({ height: 949, bottom: 926, card: { bottom: 858.91 } });
+  real.sandbox.seat();
+  assert.ok(Math.abs(real.box.getBoundingClientRect().bottom - 822.51) < 2 / 64 + 1e-9, `the foot is ${real.box.getBoundingClientRect().bottom}`);
+  assert.ok(Math.abs(real.edges().top - 0.125) < 1 / 64 / 949 + 1e-9, "and the top is still 12.5 percent");
+  // the cap is in stage pixels: at a scale of 0.8 it is 36.4 * 0.8 on the screen
+  const small = page({ S: 0.8, height: 900, bottom: 877, card: { bottom: 700 } });
+  small.sandbox.seat();
+  assert.ok(Math.abs(small.box.getBoundingClientRect().bottom - (700 - 36.4 * 0.8)) < 2 / 64 + 1e-9);
+  // a card lower than that is no limit, and no card, or a put-away card, leaves the seat as it was
+  for (const card of [{ bottom: 1200 }, { bottom: 600, off: true }, null]) {
+    const q = page({ card });
+    q.sandbox.seat();
+    assert.ok(Math.abs(q.edges().bottom - 0.875) < 2 / 64 / 949 + 1e-9, JSON.stringify(card));
+  }
+  // a card at the stylesheet's own place, written out, is capped as ever
+  const own = page({ height: 949, bottom: 926, card: { bottom: 858.91, top: "51.84px", height: "766.08px" } });
+  own.sandbox.seat();
+  assert.ok(Math.abs(own.box.getBoundingClientRect().bottom - 822.51) < 2 / 64 + 1e-9);
+  // a card arranged by hand (moved up or down, or made taller or shorter) is never read: the list stays at 87.5 percent
+  for (const card of [{ bottom: 700, top: "30px" }, { bottom: 500, height: "460.8px" }]) {
+    const q = page({ card: { ...card } });
+    q.sandbox.seat();
+    assert.ok(Math.abs(q.edges().bottom - 0.875) < 2 / 64 / 949 + 1e-9, "the seat does not read a card arranged by hand " + JSON.stringify(card));
+  }
+  // a drag of the card ends by seating the list, so a card dragged back to its own place is capped again
+  assert.match(HTML, /document\.body\.classList\.remove\("dragging"\);\n  if \(regionId\(dragging\.el\) === "main"\) seatTicketBox\(\);[^\n]*\n  dragging = null;/, "the drag's pointerup seats the list for the card");
+  // the card's own size does not move the list's top, and the seat does not follow it with an observer
+  assert.doesNotMatch(HTML, /ResizeObserver\(\(\) => seatTicketBox/, "the list does not follow the card's size");
 });
 
 test("a seated list taken in hand is saved whole: a drag saves its size with its place, a resize its place with its size", () => {
@@ -249,7 +283,7 @@ test("the stylesheet's own top and height, or none, are an unarranged list; any 
     const p = page({ top, boxHeight: height });
     p.sandbox.seat();
     assert.notEqual(p.box.style.height, height || "", `seated over ${top} ${height}`);
-    assert.ok(Math.abs(p.edges().top - 0.17) < 0.001);
+    assert.ok(Math.abs(p.edges().top - 0.125) < 0.001);
   }
   for (const [top, height] of [["97.92px", "115.2px"], ["172.8px", "400.32px"], ["200px", "512.64px"], ["", "400px"]]) {
     const p = page({ top, boxHeight: height });
@@ -270,7 +304,7 @@ test("a seat is lifted off for the fit's measure and put back as the tab held it
   p.sandbox.seat(); const once = [p.box.style.top, p.box.style.height];
   p.sandbox.seat();
   assert.deepEqual([p.box.style.top, p.box.style.height], once);
-  assert.ok(Math.abs(p.edges().top - 0.17) < 0.001);
+  assert.ok(Math.abs(p.edges().top - 0.125) < 0.001);
   // something else wrote the list's place (a drag): the seat is not lifted over it and the list is not seated again
   p.box.style.top = "10px";
   p.sandbox.lift();
@@ -297,7 +331,8 @@ test("the fit measures with the seat lifted and seats once the window's height a
 });
 
 test("the docs say what the list's height and the top bar's date line are", () => {
-  assert.match(DOCS, /The list stands 66 percent of the window's height tall, from 17 percent down the window to 83 percent/);
+  assert.match(DOCS, /The list stands 75 percent of the window's height tall, from 12.5 percent down the window to 87.5 percent/);
+  assert.match(DOCS, /in a window taller than about 940 px the list stops so the plus ends just above the open card's bottom/);
   assert.doesNotMatch(DOCS, /73\.4|middle of the open card/);
   assert.match(DOCS, /Just before the search bar, one line shows the time and then the day and date, for example "3:47:47 PM  Tue, Dec 1st"/);
   assert.doesNotMatch(DOCS, /clockbox|three-line|the clock/i);

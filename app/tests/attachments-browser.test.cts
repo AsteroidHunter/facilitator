@@ -96,7 +96,7 @@ before(async () => {
   assert.notEqual(source, patched);
   await writeFile(path.join(app, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
-  for (const name of ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "cm-markdown.js",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "cm-markdown.js",
     "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css"])
     await copyFile(path.join(ROOT, name), path.join(app, name));
   await mkdir(path.join(app, "assets"));
@@ -574,25 +574,6 @@ test("a reloaded chat cannot silently send a file set that never finished upload
     assert.equal(result.missing, 1); assert.equal(result.sent, false);
     assert.equal(result.failed, true); assert.equal(result.text, "Keep the text");
     assert.match(result.notice, /Attach them again/);
-  } finally { await closePage(page); }
-});
-
-test("the document page's existing drop path accepts a PDF and preserves raw message text", async () => {
-  const id = await createCard("Document page attachment fixture");
-  const page = await openPage("/page?doc=1");
-  try {
-    await page.waitForFunction(id => !!els[id], {}, id);
-    await page.evaluate(({ id, bytes }) => {
-      const data = new DataTransfer();
-      data.items.add(new File([new Uint8Array(bytes)], "document-drop.pdf", { type: "application/pdf" }));
-      els[id].ta.value = "Document draft";
-      els[id].ta.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
-    }, { id, bytes: [...PDF] });
-    await page.waitForFunction(id => els[id].ta.value.includes("document-drop.pdf"), {}, id);
-    const raw = await page.evaluate(id => els[id].ta.value, id);
-    assert.match(raw, /^Document draft\n\/uploads\/.*document-drop\.pdf\n$/);
-    const html = await page.evaluate(raw => CardMarkdown.render(raw), raw);
-    assert.match(html, /attachment-document/); assert.doesNotMatch(html, /<img/);
   } finally { await closePage(page); }
 });
 

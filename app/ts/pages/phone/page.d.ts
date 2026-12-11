@@ -56,7 +56,7 @@ interface MagicFetch {
 // made for it on the line after it), the card and revision it shows, the last fetch asked, each card's fetch, whether it is drawn, whether
 // it is held to come out once it can, the fetch the cards beside it wait for, the picture
 // on show, and around its expanding: its move on the way, its foot in the drawer, the
-// focus it goes back to and the one the press came from, the shade, its cast and the shade's timer, and
+// focus it goes back to and the one the press came from, the shade, its cut and the shade's timer, and
 // the most it may be tall
 interface PhoneMagicBox {
   el: HTMLElement;
@@ -74,12 +74,15 @@ interface PhoneMagicBox {
   bigFrom?: Element | null;
   pressFrom?: Element | null;
   shade?: HTMLElement;
-  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
-  cast?: HTMLElement;
+  // the four boxes round it, the outermost first, which lift it over the page and cut it as
+  // it glides (phoneMagicLift, boxGlide, .mbcut)
+  cut: HTMLElement[];
   shadeDown?: number;
   cap?: number;
   // its two buttons' moves beside the box's own, or as it glides its parts' (phoneMagicMove)
   moveParts?: Animation[];
+  // a page's frame held at its landed size for a move (phoneMagicHoldPage), with what it had
+  pageHeld?: { frame: HTMLElement; body: HTMLElement; width: string; height: string; overflow: string } | null;
 }
 
 // a change the ticket drawer's observer hears (the MutationObserver on tickets): a change

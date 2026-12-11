@@ -41,6 +41,7 @@ interface AnsweredPanelStyle {
   visibility?: string;
   clipPath?: string;
   overflow?: string;
+  maskImage?: string;
 }
 // the box a test gives a stand-in element of its own (rect), the way a picture has
 // one: its top and its foot, and its sides where the test names them

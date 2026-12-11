@@ -178,6 +178,23 @@ class Board(E.Board):
         self.assertEqual(lanes.CRASH_WHY["own"], "own")
         self.assertEqual(lanes.START_STEPS["own"], "program")
 
+    def test_a_gemini_notice_of_kind_sign_in_gets_the_drafted_words_and_claudes_and_codexs_stay(self):
+        # the words are a draft, each in one named constant (server.py CRASH_WHY, CRASH_SIGNED_OUT_FIX)
+        async def go():
+            await self.crash({"restartable": False, "why": "sign-in", "agent": "gemini"})
+            [notice] = await self.readings()
+            self.assertEqual(notice["text"], "Your agent for facilitator stopped and couldn't be restarted: "
+                             "%s isn't signed in. Sign in to it (in Terminal: agy), then send a new message on "
+                             "the card." % S.GEMINI_NAME)
+            self.assertEqual(notice["report"]["step"], "agent could not be restarted (sign-in): gemini")
+            self.assertFalse(notice["restartable"])
+            await self.crash({"restartable": False, "why": "sign-in", "agent": "claude"})
+            [notice] = await self.readings()
+            self.assertEqual(notice["text"], SIGNED_OUT)
+        self.run_(go())
+        self.assertEqual(lanes.CRASH_WHY["sign-in"], "sign-in")
+        self.assertEqual(lanes.START_STEPS["sign-in"], "sign-in")
+
     def test_a_later_notice_for_the_same_agent_replaces_the_earlier_and_another_agents_stays(self):
         async def go():
             with S._lock:

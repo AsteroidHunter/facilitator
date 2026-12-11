@@ -35,7 +35,7 @@ test("a title written in code, behind a backslash or across brackets names nothi
   assert.doesNotMatch(markdown.render("```\n[[Garden plan]]\n```", refs), /cardlink/);
   assert.doesNotMatch(markdown.render("    [[Garden plan]]", refs), /cardlink/);
   assert.doesNotMatch(markdown.render("[[Garden [plan]]", { "Garden [plan": "m1" }), /cardlink/,
-    "a title cannot hold a bracket");
+    "a title cannot hold a bracket that has no pair");
   assert.doesNotMatch(markdown.render("[[Garden\nplan]]", { "Garden\nplan": "m1" }), /cardlink/,
     "a title cannot run over a line");
   assert.doesNotMatch(markdown.render("[[]]", { "": "m1" }), /cardlink/);
@@ -69,11 +69,14 @@ test("a function stands for the refs, and is asked only about titles that are wr
   assert.equal(html, `<p>${link("m1", "A")} <code class="inlinecode">[[B]]</code> [[C]] [[D]]</p>`);
 });
 
-const wait = (title: string) => `<span class="cardwait">${title}</span>`;
+const wait = (title: string) => `<span class="cardwait" role="link" data-wait="${title}">${title}</span>`;
 
-test("a title no card has yet is drawn fainter, as no link and with nothing to open", () => {
+test("a title no card has yet is drawn fainter, as a link that makes the card (it carries its title, not a card)", () => {
   assert.equal(markdown.render("see [[Later card]] now", { "Later card": "" }), `<p>see ${wait("Later card")} now</p>`);
-  assert.doesNotMatch(markdown.render("[[Later card]]", { "Later card": "" }), /data-card|role=|class="cardlink"/);
+  assert.doesNotMatch(markdown.render("[[Later card]]", { "Later card": "" }), /data-card|class="cardlink"/);
+  assert.match(markdown.render("[[Later card]]", { "Later card": "" }), /role="link" data-wait="Later card"/);
+  // the title is written into the page's markup as an attribute: a quote or a bracket in it cannot break out
+  assert.match(markdown.render('[[Say "hi" <b> & go]]', { 'Say "hi" <b> & go': "" }), /data-wait="Say &quot;hi&quot; &lt;b&gt; &amp; go"/);
   assert.equal(markdown.render("[[Made]] and [[Later card]] and [[Typed]]", { Made: "m3", "Later card": "" }),
     `<p>${link("m3", "Made")} and ${wait("Later card")} and [[Typed]]</p>`, "a waiting title is not a title with no entry");
   assert.equal(markdown.render("[[<b>&]]", { "<b>&": "" }), `<p>${wait("&lt;b&gt;&amp;")}</p>`, "the title is escaped");
@@ -211,6 +214,80 @@ test("a card with no title to give, a waiting title, code and a title with no en
   assert.equal(markdown.render("[[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`, "one render's titles are not another's");
 });
 
+// ---- a title with square brackets in it -------------------------------------------------------
+
+test("a title with brackets that come in pairs is drawn as a link, in the reply the board showed raw", () => {
+  const refs = { "facilitator-build[bot]": "m9" };
+  assert.equal(markdown.render("2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet.", refs),
+    `<ol start="2"><li>Builds, ${link("m9", "facilitator-build[bot]")}: the account isn&#39;t set up yet.</li></ol>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]]]", refs), `<p>${link("m9", "facilitator-build[bot]")}</p>`);
+  assert.equal(markdown.render("**[[facilitator-build[bot]]]** and _[[facilitator-build[bot]]]_", refs),
+    `<p><b>${link("m9", "facilitator-build[bot]")}</b> and <em>${link("m9", "facilitator-build[bot]")}</em></p>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]]]]", refs), `<p>${link("m9", "facilitator-build[bot]")}]</p>`,
+    "a bracket after the link is the words' own");
+});
+
+test("a title may begin with a pair, hold several, and carry short words that hold one", () => {
+  const refs = { "[WIP] draft": "m7", "A [b] c [d]": "m8", "facilitator-build[bot]": "m9", "Plan": "m10" };
+  assert.equal(markdown.render("[[[WIP] draft]]", refs), `<p>${link("m7", "[WIP] draft")}</p>`);
+  assert.equal(markdown.render("See [[A [b] c [d]]].", refs), `<p>See ${link("m8", "A [b] c [d]")}.</p>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]|the bot]]", refs),
+    '<p><span class="cardlink" role="link" data-card="m9" data-tip="facilitator-build[bot]" data-tip-plain="">the bot</span></p>');
+  assert.equal(markdown.render("[[Plan|the [x] plan]]", refs),
+    '<p><span class="cardlink" role="link" data-card="m10" data-tip="Plan" data-tip-plain="">the [x] plan</span></p>',
+    "short words may hold a pair as well");
+});
+
+test("a title with brackets in it is read after the forms, in a table, and as a waiting title", () => {
+  const refs = { "facilitator-build[bot]": "m9", "Later [x]": "", "a[b]": "" };
+  assert.equal(markdown.render("continues:: [[facilitator-build[bot]]]", refs), `<p>(Continued from ${link("m9", "facilitator-build[bot]")}.)</p>`);
+  assert.equal(markdown.render("asks for:: [[facilitator-build[bot]]]", refs), `<p><em>Asks for ${link("m9", "facilitator-build[bot]")}.</em></p>`);
+  assert.equal(markdown.render("new:: [[a[b]]]", refs), `<p>${wait("a[b]")}</p>`);
+  assert.equal(markdown.render("see [[Later [x]]] soon", refs), `<p>see ${wait("Later [x]")} soon</p>`);
+  assert.match(markdown.render("| a | b |\n| --- | --- |\n| [[facilitator-build[bot]]] | [[facilitator-build[bot]|the bot]] |", refs),
+    /<td><span class="cardlink" role="link" data-card="m9">facilitator-build\[bot\]<\/span><\/td><td><span class="cardlink"[^>]*>the bot<\/span><\/td>/);
+  assert.equal(markdown.render("`[[facilitator-build[bot]]]` \\[[facilitator-build[bot]]]", refs),
+    '<p><code class="inlinecode">[[facilitator-build[bot]]]</code> [[facilitator-build[bot]]]</p>', "code and a backslash hide it, as for any title");
+});
+
+test("a title with brackets is asked for by a function standing for the refs", () => {
+  const asked: string[] = [];
+  const html = markdown.render("[[Plain]] [[facilitator-build[bot]]] [[a [b](http://e.com)]]", title => {
+    asked.push(title);
+    return title === "facilitator-build[bot]" ? "m9" : null;
+  });
+  assert.deepEqual([...new Set(asked)], ["Plain", "facilitator-build[bot]"]);
+  assert.match(html, new RegExp(`${link("m9", "facilitator-build\\[bot\\]")}`));
+});
+
+test("brackets that do not pair up, or are a link's own, stay as typed and every other title reads as it did", () => {
+  const refs = { "Garden plan": "m12", "Garden [plan": "m1", "a ]b": "m2", "a [b [c] d]": "m3", "a [b](http://e.com)": "m4", "x": "m5", "[x]": "" };
+  for (const words of ["[[Garden [plan]]", "[[a ]b]]", "[[a [b [c] d]]]", "[[a [b](http://e.com)]]"]) {
+    assert.doesNotMatch(markdown.render(words, refs), /cardlink|cardwait/, words);
+  }
+  assert.match(markdown.render("[[a [b](http://e.com)]]", refs), /<a href="http:\/\/e.com\/"/, "a link inside the brackets stays a link");
+  assert.equal(markdown.render("[see [[Garden plan]]]", refs), `<p>[see ${link("m12", "Garden plan")}]</p>`);
+  assert.equal(markdown.render("[[a [[Garden plan]] c]]", refs), `<p>[[a ${link("m12", "Garden plan")} c]]</p>`);
+  assert.equal(markdown.render("[[Garden plan]]]", refs), `<p>${link("m12", "Garden plan")}]</p>`);
+});
+
+test("[[[Title]]] stays the link to Title with a bracket on each side, unless a card has the title [Title]", () => {
+  const refs: Record<string, string> = { "Garden plan": "m12" };
+  assert.equal(markdown.render("[[[Garden plan]]]", refs), `<p>[${link("m12", "Garden plan")}]</p>`);
+  assert.equal(markdown.render("[[[Garden plan]]]", { ...refs, "[Garden plan]": "" }), `<p>[${link("m12", "Garden plan")}]</p>`,
+    "a title no card has stays no choice");
+  assert.equal(markdown.render("[[[Garden plan]]]", { ...refs, "[Garden plan]": "m30" }), `<p>${link("m30", "[Garden plan]")}</p>`,
+    "a card titled [Garden plan] is the one named");
+  assert.equal(markdown.render("[[[Garden plan] draft]]", { ...refs, "[Garden plan] draft": "m31" }), `<p>${link("m31", "[Garden plan] draft")}</p>`);
+});
+
+test("the whole [[...]] written at a place is told, brackets in the title or not", () => {
+  assert.equal(markdown.cardLinkAt("a [[b]] c", 2), "[[b]]");
+  assert.equal(markdown.cardLinkAt("a [[b[c]]] d", 2), "[[b[c]]]");
+  assert.equal(markdown.cardLinkAt("a [[b[c]] d", 2), null);
+  assert.equal(markdown.cardLinkAt("a [[b]] c", 3), null);
+});
+
 // ---- card-logic.js's two plain functions for the list under [[ ----------------------------
 
 const noop = () => {};
@@ -224,7 +301,8 @@ const sandbox: Record<string, any> = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require("node:path").resolve(__dirname, "..", "card-logic.js"), "utf8"), sandbox);
-const { cardLinkQuery, cardLinkMatches, cardIdForTitle, histRefs } = sandbox;
+sandbox.CardMarkdown = markdown;
+const { cardLinkQuery, cardLinkMatches, cardIdForTitle, histRefs, sentRefsFor, sentNewMarks } = sandbox;
 
 test("the brackets being written are found at the caret", () => {
   assert.deepEqual({ ...cardLinkQuery("see [[Gar", 9) }, { from: 6, to: 9, query: "Gar" });
@@ -293,6 +371,63 @@ test("a title is read against the cards on the board: the lane's own first, \"\"
   assert.equal(cardIdForTitle(" padded", "facilitator"), null, "a title with a space at its end is no card's");
   sandbox.lastState = null;
   assert.equal(cardIdForTitle("Garden plan", null), "", "with no board read, nothing has the title");
+});
+
+// ---- the machine a title is written on ----------------------------------------------------
+
+const machines = () => ({
+  projects: [ { id: "facilitator", name: "facilitator", dir: "/Users/you/f" },
+    { id: "demo", name: "demo", dir: "/home/you/demo", server: "lab" },
+    { id: "farm", name: "farm", dir: "/home/you/farm", server: "lab2" } ],
+  boxes: [
+    { id: "m1", title: "Mac only", project: "facilitator" }, { id: "m2", title: "Demo work", project: "demo" },
+    { id: "m3", title: "Shared by servers", project: "demo" }, { id: "m4", title: "Shared by servers", project: "farm" },
+    { id: "m5", title: "Both machines", project: "facilitator" }, { id: "m6", title: "Both machines", project: "demo" },
+    { id: "m7", title: "Farm work", project: "farm" } ] });
+
+test("a title on a card on this Mac names the one card on a server in a send, and nothing else crosses", () => {
+  sandbox.lastState = machines();
+  assert.equal(cardIdForTitle("Demo work", "facilitator"), "", "a reading of a waiting title stays on the card's machine");
+  assert.equal(cardIdForTitle("Demo work", "facilitator", true), "m2", "a send names the one card on a server");
+  assert.equal(cardIdForTitle("Demo work", null, true), "m2", "no card is this Mac's");
+  assert.equal(cardIdForTitle("Shared by servers", "facilitator", true), "", "two cards on servers are no choice");
+  assert.equal(cardIdForTitle("Both machines", "facilitator", true), "m5", "a card on this Mac first");
+  assert.equal(cardIdForTitle("Mac only", "facilitator", true), "m1");
+  assert.equal(cardIdForTitle("Not yet", "facilitator", true), "", "a title no card has yet");
+  assert.equal(cardIdForTitle(" padded", "facilitator", true), null);
+});
+
+test("a title on a card on a server names only that server's cards, in a send or a reading", () => {
+  sandbox.lastState = machines();
+  for (const across of [false, true]) {
+    assert.equal(cardIdForTitle("Mac only", "demo", across), "", "never a card on this Mac");
+    assert.equal(cardIdForTitle("Farm work", "demo", across), "", "nor a card on another server");
+    assert.equal(cardIdForTitle("Demo work", "demo", across), "m2");
+    assert.equal(cardIdForTitle("Shared by servers", "demo", across), "m3", "the card in the lane's own server");
+    assert.equal(cardIdForTitle("Shared by servers", "farm", across), "m4");
+    assert.equal(cardIdForTitle("Both machines", "demo", across), "m6");
+  }
+  sandbox.lastState = null;
+});
+
+test("a send's refs follow the board's rules, with new:: keeping a title waiting", () => {
+  sandbox.lastState = machines();
+  assert.deepEqual({ ...sentRefsFor("See [[Demo work]] and [[Shared by servers]] and [[Later]].", null) },
+    { "Demo work": "m2", "Shared by servers": "", "Later": "" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo work]] but [[Mac only]].", null) },
+    { "Demo work": "", "Mac only": "m1" }, "new:: marks a title as still to be made, whatever card has it");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A]] New:: [[B]] renew:: [[C]] [[D]]")), ["A", "B"]);
+  sandbox.lastState = null;
+});
+
+test("a history page's waiting titles are read on the card's own machine only", () => {
+  sandbox.lastState = machines();
+  const list = Object.assign(["page"], { meta: [ { refs: { "Demo work": "", "Mac only": "", "Kept": "m9" } } ] });
+  assert.deepEqual({ ...histRefs(list, 1, "facilitator") }, { "Demo work": "", "Mac only": "m1", "Kept": "m9" },
+    "a card on this Mac does not read an unlinked card on a server (the board's answer carries a linked one)");
+  assert.deepEqual({ ...histRefs(list, 1, "demo") }, { "Demo work": "m2", "Mac only": "", "Kept": "m9" },
+    "and a card on a server does not read a card on this Mac");
+  sandbox.lastState = null;
 });
 
 test("a history page's waiting titles are read against the cards now, and its other ids are kept", () => {
@@ -494,4 +629,62 @@ test("in a plain row the list stands by its last line while the caret is at the 
   // a plain row of one line is the whole row, as it was
   const one = listCase({ height: 900 }, { top: 660, bottom: 700 }, { top: 670, bottom: 690 }, true);
   assert.equal(one.type("[[").bottom, 660 - 6);
+});
+
+// ---- short words on a card link: the list, a send's own reading ---------------------------
+
+test("the list shuts once a bar is typed after [[, and a pick inside the title keeps the short words", () => {
+  assert.equal(cardLinkQuery("[[Gar|", 6), null, "past the bar the person is typing short words");
+  assert.equal(cardLinkQuery("[[Garden plan|gar", 17), null);
+  assert.equal(cardLinkQuery("[[Garden plan | gar]]", 18), null);
+  assert.deepEqual({ ...cardLinkQuery("[[Gar|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
+    "the pick ends at the bar and keeps |words]]");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar\\|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
+    "a backslash before the bar is kept, for a table");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar]] x", 5) }, { from: 2, to: 7, query: "Gar" }, "no bar: the whole title, as before");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar", 5) }, { from: 2, to: 5, query: "Gar" });
+  assert.deepEqual({ ...cardLinkQuery("[[Gar x|words]] [[y]]", 5) }, { from: 2, to: 7, query: "Gar", words: true },
+    "the rest of the title up to the bar is replaced");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar]]|b|", 6) }, { from: 3, to: 8, query: "Gar" },
+    "a bar right after the closing brackets is the table's: the pick takes the brackets and writes them again");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar|b|c|", 6) }, { from: 3, to: 6, query: "Gar" },
+    "with no closing brackets the pick closes the title, whatever follows");
+});
+
+test("a title holding a bar is left out of the list, as one holding a bracket is", () => {
+  const more = [...cards, { id: "m9", title: "Plan a|b", project: "facilitator", ts: 99 }];
+  assert.deepEqual(ids(cardLinkMatches(more, "plan", "m8", "facilitator")), ids(cardLinkMatches(cards, "plan", "m8", "facilitator")));
+  assert.ok(!titles(cardLinkMatches(more, "a|b", "m8", null)).length);
+});
+
+test("a send names its cards by the title before the bar, and new:: marks that title", () => {
+  sandbox.lastState = machines();
+  assert.deepEqual({ ...sentRefsFor("See [[Demo work|demo]] and [[Later | soon]] and [[Mac only\\|x]].", null) },
+    { "Demo work": "m2", "Later": "", "Mac only": "m1" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo work|demo]] but [[Mac only|mac]].", null) },
+    { "Demo work": "", "Mac only": "m1" }, "new:: marks the title, not the words");
+  assert.equal(sentRefsFor("[[|words]] and [[Demo work]]", null)?.["Demo work"], "m2");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A|a]] New:: [[B | b]] new:: [[|c]] renew:: [[C|c]] [[D|d]]")), ["A", "B"]);
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A]] New:: [[B]]")), ["A", "B"], "no bar: as before");
+  sandbox.lastState = null;
+});
+
+test("a send names a card whose title holds brackets, and new:: marks such a title", () => {
+  sandbox.lastState = { boxes: [ { id: "m1", title: "facilitator-build[bot]", project: "facilitator" },
+    { id: "m2", title: "Garden plan", project: "facilitator" }, { id: "m3", title: "[WIP]", project: "facilitator" } ] };
+  assert.deepEqual({ ...sentRefsFor("See [[facilitator-build[bot]]] and [[Later [x]]] and [[Garden plan]].", null) },
+    { "facilitator-build[bot]": "m1", "Later [x]": "", "Garden plan": "m2" });
+  assert.deepEqual({ ...sentRefsFor("[[[Garden plan]]] and [[[WIP]]]", null) }, { "Garden plan": "m2", "[Garden plan]": "", "[WIP]": "m3" },
+    "[[[Title]]] is the link to Title unless a card has the title [Title]: the waiting [Title] is asked about and left undrawn");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[a[b]]] New:: [[[c] d|e]] renew:: [[f[g]]] new:: [[h[i]]")), ["a[b]", "[c] d"]);
+  sandbox.lastState = null;
+});
+
+test("new:: keeps a title with brackets waiting over a card on a server, as it keeps any", () => {
+  const state = machines();
+  state.boxes.push({ id: "m8", title: "Demo [x]", project: "demo" });
+  sandbox.lastState = state;
+  assert.deepEqual({ ...sentRefsFor("See [[Demo [x]]].", null) }, { "Demo [x]": "m8" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo [x]]].", null) }, { "Demo [x]": "" });
+  sandbox.lastState = null;
 });

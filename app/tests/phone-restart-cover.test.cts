@@ -204,6 +204,8 @@ function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
     location: page.place,
     setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
     Date: { now: page.clock.now },
+    // the same clock for the page's own (performance.now), which a reading drawn stamps (readingAt, the input trail's rm)
+    performance: { now: page.clock.now },
   };
 }
 
@@ -303,7 +305,7 @@ test("one reading not answered never brings the cover up, a second in a row does
 });
 
 // a planned restart takes up to about 4.4 s from the signal to the new board's first answer: a board that is back by
-// then is never said to be away, and the page's red line (longAway) says the same, on the board's page and /page too
+// then is never said to be away, and the page's red line (longAway) says the same, on the board's page too
 test("readings not answered for 4.4 s and then an answer bring no cover, 6 s of them do", () => {
   const { page, p, answered } = pageParts();
   answered("E1");

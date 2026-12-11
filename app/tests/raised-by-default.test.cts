@@ -99,6 +99,8 @@ function phone() {
     },
     syncPhoneHistory: noop, wearEditor: noop, openAtHead: noop, seatScroll: noop,
     renderTabs: noop, reachLater: noop, apply: noop,
+    // the page's own letting go of a field (the caret stays in the box through a send)
+    letGo: (el: { blur(): void }) => el.blur(),
     pickInRow: (st: typeof state, project: string) => st.boxes.find(b => b.project === project),
     menuOut: () => null,
     // less motion asked for, so a project switch is the plain cut and the

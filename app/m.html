@@ -620,8 +620,11 @@
   @media (min-width:420px){ :root, #page, #projmenu{--dock-side:calc(20 * var(--u))} }
   /* the search Command + F opens is the Mac board's own (card-tokens.css), set apart on this page by
      three values: the shade behind it darker, the glass white all through, and the room it keeps
-     inside the screen as the on-screen keyboard leaves it (--vvh) */
-  :root{--search-shade:42%; --search-white:1; --search-room:var(--vvh, 100vh)}
+     inside the screen as the on-screen keyboard leaves it (--vvh, the visual viewport's height, which
+     the script writes on the panel itself and on each card's typing row, the two places that read it:
+     on the root it restyled the whole page, the card list too, at every keyboard edge) */
+  :root{--search-shade:42%; --search-white:1}
+  #searchpanel{--search-room:var(--vvh, 100vh)}
   /* the page and the list lay the shared tokens out at --rest of full size.
      a line is laid out at a whole number of pixels, its height rounded down, so
      type set at --rest of its size with its ratio unchanged would lose most of a
@@ -720,20 +723,17 @@
        focused, any bottom area lost from the measured visual viewport is used
        instead, whether it is a small hardware-keyboard accessory strip or the
        full on-screen keyboard. --kb-inset is the measured loss written by the
-       script. the clearance moves on the platform keyboard's clock and curve,
-       --kb-anim */
+       script, on the card pane (see the lift below). the clearance moves on the
+       platform keyboard's clock and curve, --kb-anim */
     --pad-b:var(--dock-band);
-    --kb-inset:0px;
-    /* the gap the compose bar keeps above the keyboard is the app's own thin
-       margin, and above a paired keyboard's bar it is nothing: the bar takes
-       the row's own band, so the card's foot does not move for it. the foot
-       travels the resting clearance less that gap less the keyboard's measured
-       inset; at rest it is nothing */
-    --kb-gap:0px;
-    --kb-lift:0px;
     /* the platform keyboard's own clock and curve, fitted to a recording of it,
        leaving rest at no speed and landing at rest at no speed */
     --kb-anim:.22s cubic-bezier(.45,0,.55,1);
+    /* the same for the card's foot going back down. the keyboard's own drop
+       is longer and leaves faster than its rise (fitted to 14 recorded drops),
+       so the foot runs on that curve from the moment the box drops, and the
+       rise keeps --kb-anim as it is */
+    --kb-anim-down:.28s cubic-bezier(.2,.04,.2,1);
     /* The page and the exposed canvas share one paper. A page-only highlight
        would reveal a seam when the page draws back. */
     background:var(--paper);
@@ -759,7 +759,13 @@
      bottom clearance never changes, so the card's top edge is untouched by a
      keyboard. the small accessory strip is measured on the same rule as the full
      keyboard, and one no taller than the row's band lifts nothing. the value is
-     set on the page, which holds --kb-inset, and inherits to the card pane.
+     the card pane's own, as are the inset, the gap and the foot's curve, each
+     registered to stay on the pane (the @property rules below): the page also
+     holds the card list, and a custom property written on an element is worked
+     out again for everything inside it, so with them on the page each keyboard
+     edge restyled every row of the list. on the iPhone simulator, with 940
+     cards, that was 33 ms at the close and 69 ms more in the frame the foot's
+     run starts in, and a phone takes several times that.
      it is a rise or it is nothing, never a fall. the inset goes to nothing at
      focus loss while the pane is still held for the close's settle window, and
      the bare arithmetic there is the resting clearance itself: the foot would
@@ -768,8 +774,21 @@
      --rest-gap above the screen's, a share of the box's height, and that is
      added to the resting clearance, since the card's foot stands that much
      further up from the screen's edge than the clearance alone puts it */
-  body.obstructed #page, body.lifting #page{--kb-lift:min(0px, calc(var(--pad-b) + var(--shell-h) * var(--sink) / 2 - var(--kb-gap) - var(--kb-inset)))}
-  body.kb #page{--kb-gap:var(--app-inset)}
+  @property --kb-inset{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --kb-gap{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --kb-lift{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --kb-foot-anim{syntax:"*"; inherits:false}
+  /* the gap the compose bar keeps above the keyboard is the app's own thin
+     margin, and above a paired keyboard's bar it is nothing: the bar takes
+     the row's own band, so the card's foot does not move for it. the foot
+     travels the resting clearance less that gap less the keyboard's measured
+     inset; at rest it is nothing. --kb-foot-anim is the curve the foot's
+     margin uses: the rise's while the keyboard is up, the drop's otherwise,
+     since a transition runs on the style it lands in */
+  #pane{--kb-foot-anim:var(--kb-anim)}
+  body:not(.obstructed) #pane{--kb-foot-anim:var(--kb-anim-down)}
+  body.obstructed #pane, body.lifting #pane{--kb-lift:min(0px, calc(var(--pad-b) + var(--shell-h) * var(--sink) / 2 - var(--kb-gap) - var(--kb-inset)))}
+  body.kb #pane{--kb-gap:var(--app-inset)}
   /* the box while the viewport is obstructed, and through the close's settle window.
      the top follows the visual viewport, for the phone that slides the layout
      viewport under the keyboard; the height is the learned full-screen height
@@ -1135,7 +1154,7 @@
        no longer show is still reachable. the margin is the lift turned over,
        since the lift is a rise and this is the room a rise leaves */
     margin-bottom:calc(0px - var(--kb-lift, 0px));
-    transition:margin-bottom var(--kb-anim);
+    transition:margin-bottom var(--kb-foot-anim);
   }
   /* the card list pulled out drops the card by --list-drop, as far as the
      section on show needs and never further than the room the list is laid
@@ -1150,10 +1169,10 @@
      shuts the list, and a touch of the card's own controls too */
   #pane{
     transform:translate(0, calc(var(--list-v) * var(--list-drop, 0px)));
-    transition:margin-bottom var(--kb-anim), transform var(--drawer-run-ms, var(--drawer-ms)) var(--drawer-run-ease, var(--drawer-tap));
+    transition:margin-bottom var(--kb-foot-anim), transform var(--drawer-run-ms, var(--drawer-ms)) var(--drawer-run-ease, var(--drawer-tap));
   }
-  body.menurelease #pane{transition:margin-bottom var(--kb-anim), transform var(--drawer-run-ms, var(--drawer-ms)) var(--drawer-run-ease, var(--drawer-drag))}
-  body.listkeys #pane, body.listhold #pane, body.menudrag #pane{transition:margin-bottom var(--kb-anim)}
+  body.menurelease #pane{transition:margin-bottom var(--kb-foot-anim), transform var(--drawer-run-ms, var(--drawer-ms)) var(--drawer-run-ease, var(--drawer-drag))}
+  body.listkeys #pane, body.listhold #pane, body.menudrag #pane{transition:margin-bottom var(--kb-foot-anim)}
   body.listout #pane{will-change:transform}
   body.listout #pane, body.listout #pane *{pointer-events:none !important}
   /* Card touches land on the page. Keep that surface still during a flick;
@@ -1212,11 +1231,49 @@
      at whatever size the page stands */
   @property --replyfade{syntax:"<length>"; inherits:true; initial-value:0px}
   .box.sel{display:flex; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3)}
+  /* the white at the foot of the card, set by the reader (the Export of Dec 10, the iPhone's own column), the
+     desktop's names and the same rules (index.html): from the lowest letters you can see down to the bar's
+     line, from the line down to the tops of the typed letters, and from the typed letters' lowest ink down to
+     the card's edge, and the answer's fade at its foot, the words gone at --replyair, half there at 22 and
+     whole at 35 over the line, written from the hidden edge. the three gaps are in --u, the page's own pixel,
+     so a phone of another width keeps their proportions; the fade's two heights are the reader's numbers
+     as set */
+  .box.sel, .box.cardswipe{
+    --foot-above:calc(15 * var(--u) * var(--ts) / 1.1); --foot-below:calc(14 * var(--u) * var(--ts) / 1.1); --foot-under:calc(16 * var(--u) * var(--ts) / 1.1);
+    --foot-fade-half:calc((22px - var(--replyair)) * var(--ts) / 1.1); --foot-fade-top:calc((35px - var(--replyair)) * var(--ts) / 1.1);
+    --reply-ink-low:calc(var(--reply-size) * .41); --mark-foot:calc(3.8 * var(--u));
+    --foot-end:calc(var(--foot-above) - var(--replyair) - var(--reply-ink-low));
+    --seat-foot:calc(var(--foot-above) - var(--mark-foot));
+    --row-pt:max(0px, calc(var(--foot-below) - .332em));
+    --row-pb:max(0px, calc(var(--foot-under) - .314em));
+    /* the row's floor (--row-min, the tap height) is taller than one typed line and its two paddings once the text
+       is small: the spare is written as --row-spare, drawn as bottom padding on the field (so the whole row stays
+       tappable) and taken back out of the row's layout by an equal negative bottom margin, so it never opens the
+       white under the letters. one line is 1.5 of the type's size, the paddings are the foot's two measures less
+       .332 and .314 of it */
+    --row-spare:max(0px, calc(var(--row-min) - var(--reply-size) * .854 - var(--foot-below) - var(--foot-under)));
+    --plus-lift:calc(var(--foot-under) + var(--reply-size) * .436 - var(--row-min) / 2);
+  }
+  .box.sel .replyview, .box.cardswipe .replyview{
+    --fd-cap:calc(var(--foot-above) - var(--replyair) - var(--reply-size) * .18 + var(--foot-left, 999px));
+    --fd-half:min(var(--foot-fade-half), var(--fd-cap));
+    --fd-top:min(var(--foot-fade-top), var(--fd-cap));
+    --fd-35:calc(var(--fd-half) * .77027);
+    --fd-80:calc(var(--fd-half) + (var(--fd-top) - var(--fd-half)) * .44737);
+  }
   /* While swiping, the complete card surfaces move. The stationary pane keeps
      its layout but gives up its fill and outline, exposing paper between the
      two independently clipped cards. Their borders replace the pane's border
      without changing the content's resting dimensions. the pull out is the
-     pane's edge as drawn, so each card's edge lands on the pane's own. */
+     pane's edge as drawn, so each card's edge lands on the pane's own.
+     the glide after the finger lifts eases the two numbers the drag writes,
+     not the transform made of them: a transform transition is one the
+     iPhone's WebKit runs on its own, and while it ran the card left out
+     Delivered under the newest bubble, which came back as the card landed.
+     eased this way the page draws each frame of the glide as it draws the
+     drag's, where the word was always drawn */
+  @property --card-swipe-x{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --card-swipe-z{syntax:"<number>"; inherits:false; initial-value:1}
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
@@ -1224,7 +1281,7 @@
     box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
-    transform-origin:50% 50%; transition:transform .24s cubic-bezier(.22,.72,.2,1);
+    transform-origin:50% 50%; transition:--card-swipe-x .24s cubic-bezier(.22,.72,.2,1), --card-swipe-z .24s cubic-bezier(.22,.72,.2,1);
     will-change:transform; pointer-events:none;
   }
   .box.cardswipe-in{z-index:3}
@@ -1253,7 +1310,7 @@
   body.home #cards, body.home #cards *, body.home #empty{visibility:hidden}
   /* Home has no ticket menu, including the frames of a slide it interrupted. */
   body.home #tikwin{display:none}
-  body.home #pane{transform:none; transition:margin-bottom var(--kb-anim)}
+  body.home #pane{transform:none; transition:margin-bottom var(--kb-foot-anim)}
   body.home #dockbed > i{transition:none}
   body.home #home{display:flex; flex-direction:column; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:4;
     overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain}
@@ -1479,9 +1536,10 @@
         rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
         rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
         rgba(0,0,0,1) var(--upband, 0px),
-        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--replyfade)),
-        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--replyfade)*.72),
-        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--replyfade)*.38),
+        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--fd-top)),
+        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--fd-80)),
+        rgba(0,0,0,.5) calc(100% - var(--boxband, 0px) - var(--fd-half)),
+        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--fd-35)),
         rgba(0,0,0,0) calc(100% - var(--boxband, 0px))),
       linear-gradient(to right,
         rgba(0,0,0,1) calc(var(--boxleft) - var(--replyfade)),
@@ -1498,9 +1556,10 @@
         rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
         rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
         rgba(0,0,0,1) var(--upband, 0px),
-        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--replyfade)),
-        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--replyfade)*.72),
-        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--replyfade)*.38),
+        rgba(0,0,0,1) calc(100% - var(--boxband, 0px) - var(--fd-top)),
+        rgba(0,0,0,.80) calc(100% - var(--boxband, 0px) - var(--fd-80)),
+        rgba(0,0,0,.5) calc(100% - var(--boxband, 0px) - var(--fd-half)),
+        rgba(0,0,0,.35) calc(100% - var(--boxband, 0px) - var(--fd-35)),
         rgba(0,0,0,0) calc(100% - var(--boxband, 0px))),
       linear-gradient(to right,
         rgba(0,0,0,1) calc(var(--boxleft) - var(--replyfade)),
@@ -1528,7 +1587,7 @@
      padding, so room held there once pushed the scroller down past the card,
      and --boxband, read off the scroller's foot, grew with it and masked the
      answer out */
-  .replyview::after{content:""; flex:none; height:calc(var(--answ-slack, 0px) + var(--boxband, 0px) + var(--replyfade, 0px))}
+  .replyview::after{content:""; flex:none; height:calc(var(--answ-slack, 0px) + var(--boxband, 0px) + var(--foot-end, var(--replyfade, 0px)))}
   /* a waiting bubble opening or cut back in the card's foot: the foot draws the answer's fade for the
      run (card-tokens.css, .footrun), so the answer keeps its head fade and is cut hard under the
      foot, and nothing on it changes on a frame of the run */
@@ -1574,7 +1633,7 @@
      scrolls inside, ending on a whole line under the board's fades */
   .sentwrap{
     display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
-    padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
+    padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--seat-foot, var(--sp-s)) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
   .sentwrap > :not(.open){flex:none}
@@ -1627,7 +1686,7 @@
     --widen:calc(28 * var(--u) + var(--sp-s));
   }
   .clipbtn{
-    flex:none; width:calc(28 * var(--u)); height:var(--row-min); padding:0; border:none;
+    flex:none; width:calc(28 * var(--u)); height:var(--row-min); margin-top:calc(-1 * (var(--row-spare, 0px) + var(--plus-lift, 0px))); margin-bottom:var(--plus-lift, 0px); padding:0; border:none;
     background:none; border-radius:var(--card-corner); color:var(--ink);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     position:relative; isolation:isolate; transition:transform .11s var(--gentle), opacity .3s var(--gentle);
@@ -1749,10 +1808,10 @@
   textarea{
     flex:1; min-width:0; resize:none; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
     background:transparent; border:none; outline:none;
-    padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
+    padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) calc(var(--row-pb, var(--sp-s)) + var(--row-spare, 0px)); margin:0 calc(-4 * var(--u)) calc(-1 * var(--row-spare, 0px));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb textarea{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
+  body.kb textarea{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)) + var(--row-spare, 0px))}
   /* the same row with its typed formatting on. the editor is the vendored
      codemirror bundle and its scroller stands in for the field, so every rule
      the row had is written on that one element and its box, its scroll and its
@@ -1760,20 +1819,48 @@
      the seat the row keeps in the bar */
   .cffield{flex:1; min-width:0; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink)}
   .compose .cffield .cm-scroller{
-    background:transparent; border:none; padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
+    background:transparent; border:none; padding:var(--row-pt, var(--sp-s)) calc(4 * var(--u)) calc(var(--row-pb, var(--sp-s)) + var(--row-spare, 0px)); margin:0 calc(-4 * var(--u)) calc(-1 * var(--row-spare, 0px));
     min-height:var(--row-min); max-height:calc(36vh * var(--rest));
     max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
-  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
+  body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + var(--row-pt, var(--sp-s)) + var(--row-pb, var(--sp-s)) + var(--row-spare, 0px))}
+  /* the foot of the typing row fades out while text is hidden below it (.downfade,
+     which dropBand in card-logic.js hangs on the row while any can still be scrolled
+     down to), the way the Mac's row does, so the bottom edge no longer slices a line.
+     --downband is the room left below, capped at the ramp and its clear strip; with none
+     left the class is off and the row wears no mask at all */
+  .compose :is(textarea:not(.twin), .cffield .cm-scroller).downfade{
+    --dnair:calc(var(--row-spare, 0px) + clamp(0px, calc(var(--downband, 0px) - var(--row-spare, 0px) - var(--replyfade)), var(--replyair)));
+    --dnramp:clamp(0px, calc(var(--downband, 0px) - var(--row-spare, 0px)), var(--replyfade));
+    -webkit-mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,1) calc(100% - var(--dnair) - var(--dnramp)),
+      rgba(0,0,0,.80) calc(100% - var(--dnair) - var(--dnramp)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--dnair) - var(--dnramp)*.38),
+      rgba(0,0,0,0) calc(100% - var(--dnair)),
+      rgba(0,0,0,0) 100%);
+  }
   textarea::placeholder{color:#B4AA99}
   /* a card's empty typing box shows its own line (composeLine in card-logic.js)
      in a light grey, #F0F0F0, on one line and cut with an ellipsis where the
      row is too narrow, so the row never grows for it. the editor's line takes
      the line's width and lends the editor none of its own, or the editor would
-     widen to the words and its scroller would slice them */
+     widen to the words and its scroller would slice them.
+     the line is set in the board's typewriter face, IBM Plex Mono (the one
+     Delivered uses), as the Mac board's is, so the same line looks the same on
+     both; the typed words keep their own face */
   .compose textarea::placeholder, .compose .cffield .cm-placeholder{color:#F0F0F0; opacity:1;
+    font-family:var(--mono);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .compose .cffield .cm-placeholder{width:100%; box-sizing:border-box; contain:inline-size; vertical-align:top}
+  /* the line is set at exactly the typed words' size, on one line, and a line
+     longer than the row is cut with an ellipsis; the editor's line keeps the
+     line box of the typed words, so it stands on the same baseline */
   /* the phone skips its caret reveal, the scroll of the whole page that
      brings a freshly focused field into view, when the field is at opacity 0
      on that frame: one fiftieth of a second blink on focus, a frame the eye
@@ -1960,16 +2047,30 @@
   #mbface:is(.big, .moving){position:fixed; inset:auto; margin:0; padding:0; color:inherit; max-width:none; max-height:none}
   #mbshade{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;
     background:color-mix(in srgb, var(--ink) 24%, transparent); -webkit-tap-highlight-color:transparent}
-  /* a box showing a picture glides (boxGlide, card-logic.js) cut out of the
-     whole screen's layout, its own edge line and shadow cut away with the
-     rest, and its cast draws them round it on the way: in the top layer with
-     it, just under it and over the shade, the whole screen's size, its copy
-     laid out where the box is, given the box's moves and face, and its outline
-     drawn round that copy by the filter the move gives the cast. the copy is
-     seen only on the way, and the filter comes off as the box lands */
-  #mbcast{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0; background:none;
-    overflow:visible; pointer-events:none}
-  #mbcast > div{position:absolute; background:var(--card); opacity:0}
+  /* the box goes up over the page in the outermost of the four boxes round
+     it (.mbcut, phoneMagicLift), which are no boxes at all in the drawer.
+     lifted, that one is a clear layer over the whole screen that takes no
+     tap, the browser's own look for the layer set aside, and the box in it
+     stands where its own place puts it on the screen, as it stood when it
+     went up itself.
+     a box showing a picture glides (boxGlide, card-logic.js) cut out of the
+     whole screen's layout by the four, each cutting one corner of the
+     rectangle on its way and rounded as its inside is. they are only slid,
+     so the cut moves on the same frame as the box and its buttons: a clip
+     eased on the compositor waited on the page, a frame or more behind, and
+     a Chromium (the Mac app's narrow view, Android) drew the box cut short
+     with its bar and buttons missing as it opened. the box stands still in
+     the innermost, its inside's top left corner on that box's (the place the
+     move gives it, --mbcut-at), and the outermost draws its outline round
+     what they cut (the filter the move gives it). the four, the filter and
+     the box's place in them come off as it lands */
+  .mbcut{display:contents}
+  .mbcut:popover-open{display:block; position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;
+    background:none; color:inherit; overflow:visible; max-width:none; max-height:none; pointer-events:none}
+  .mbcut:popover-open #mbface{pointer-events:auto}
+  .mbcut.gliding, .mbcut.gliding .mbcut{display:block; position:absolute; left:0; top:0; overflow:hidden; pointer-events:none}
+  .mbcut.gliding{position:fixed; right:auto; bottom:auto}
+  .mbcut.gliding #mbface{position:absolute; translate:var(--mbcut-at)}
   /* on its way out and back (phoneMagicMove) the box is laid out inside as it
      is in the drawer, and what it holds is cut to its own corners (.magicbox's
      overflow), so its corners alone ease to square */
@@ -2012,19 +2113,19 @@
   #mbface.loading .mbbody[data-kind="html"]{margin:0}
   #mbface.full.loading .mbbody[data-kind="html"]{margin-top:env(safe-area-inset-top, 0px)}
   #tickets.boxface > #tikhead, #tickets.boxface > #tiklist{display:none}
-  #tickets.boxface > #mbface{display:flex; flex:none; align-self:center}
+  #tickets.boxface #mbface{display:flex; flex:none; align-self:center}
   /* a page in the box stays laid out at the box's width, unseen and taking no
      touch, while the drawer wears the list's face, laid over the drawer's top
      as the swap lays it (below). put away, it would be laid out at no width
      at all and say its height for that, and the box, which takes the page's
      own height, would come out at that size and change it on its way */
-  #tickets:not(.boxface, .swapface) > #mbface:has(> .mbbody[data-kind="html"]){display:flex; flex:none; position:absolute;
+  #tickets:not(.boxface, .swapface) #mbface:has(> .mbbody[data-kind="html"]){display:flex; flex:none; position:absolute;
     top:0; left:0; right:0; margin:0 auto; visibility:hidden}
   /* while the drawer changes face (drawerSwapFace) both faces are on show and
      each is moved on its own: the list in its place, and the box laid over it
      from the drawer's top, centred, where it hangs when it is out alone */
   #tickets.swapface > #tikhead, #tickets.swapface > #tiklist{display:flex}
-  #tickets.swapface > #mbface{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto}
+  #tickets.swapface #mbface{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto}
   #tickets[data-side="right"]{
     transform:translate3d(calc((1 - var(--list-v)) * (var(--pg-r) + 100% * (1 + var(--list-share)) / (2 * var(--list-share)))),
       calc(-1 * (var(--list-v) * var(--list-drop, 0px) + var(--tik-lift, 0px))), 0)}
@@ -2330,22 +2431,29 @@
   .pinlayer .pinrow svg{width:calc(18 * var(--u)); height:calc(18 * var(--u))}
   .pinlayer .pinrow:active{background:color-mix(in srgb, var(--ink) 6%, transparent)}
   @media (prefers-reduced-motion: reduce){.pinshade, .pinlift, .pinlayer .pinmenu{transition:none}}
-  /* a short row: a pinned ticket in the strip above, and a question card in its group that does not wait on the reader
-     (answered or settled). every other ticket, a settled one too, is a full row; so is a question card
-     waiting on the reader. the gap between two tickets is 7 (20261130) */
+  /* a short row: a pinned ticket in the strip above with the question cards under it there (whatever their state),
+     and, in the sections, a question card in its group that does not wait on the reader (answered or settled).
+     every other ticket, a settled one too, is a full row; so is a question card in a section waiting on the
+     reader. the gap between two tickets is 7 (20261130) */
   .trow.short{height:calc(52 * var(--u) * .62)}
   .tikpane.allpinned .tempty{display:none}
   /* a ticket far from where its section is scrolled (the page marks it .far, 6-phone.ts) keeps
-     its box and its fixed size, and what is inside it is kept out of style, layout and paint,
-     as the sections off screen are kept above. a ticket the page has not marked is drawn, so a
-     mark that comes late costs a drawing and never leaves a ticket empty. it wears no transform
-     either: at rest the glass's scale below is 1, the same as none, and a far ticket is never
-     picked or seen. in the phone's browser (WebKit) each frame that moves the list cost time
-     that grows with the square of the tickets wearing a transform: on the iOS Simulator, with
-     1,182 tickets in a project, about 44ms a frame, and the pull and its glides ran at 22
-     frames a second; with only the unmarked ones wearing it, about 2ms. the shown ticket's
-     lift (#tickets .trow.on) comes later and still wins over this */
-  #tickets .trow.far{content-visibility:hidden; transform:none}
+     its box and its fixed size, and what is inside it is not in the page (display none), so it
+     takes no style, layout or paint, as the sections off screen are kept above. a ticket the
+     page has not marked is drawn, so a mark that comes late costs a drawing and never leaves a
+     ticket empty. it wears no transform either: at rest the glass's scale below is 1, the same
+     as none, and a far ticket is never picked or seen. in the phone's browser (WebKit) each
+     frame that moves the list cost time that grows with the square of the tickets wearing a
+     transform: on the iOS Simulator, with 1,182 tickets in a project, about 44ms a frame, and
+     the pull and its glides ran at 22 frames a second; with only the unmarked ones wearing it,
+     about 2ms. nor is it placed (position), contained, faded (a done card's) or set apart
+     (isolation), or hidden by content-visibility: WebKit gives a box with any of those a layer
+     of its own, and every frame the page lays out walks every layer in it, so with each of the
+     list's tickets a layer, the card's foot going down as the keyboard closed paid about 12ms a
+     frame for the shut list (iOS Simulator, 940 cards open) and moved at 34 frames a second.
+     the shown ticket's lift (#tickets .trow.on) comes later and still wins over this */
+  #tickets .trow.far{position:static; contain:none; transform:none; opacity:1; isolation:auto}
+  #tickets .trow.far > *, #tickets .trow.far::before, #tickets .trow.far::after{display:none}
   /* Clear glass: only a hairline and a soft outside shadow. Enlarge the real
      ticket, including its text and fold, without changing its layout size.
      One animated number also cancels that scale on the glass at every frame,
@@ -2651,7 +2759,10 @@ for (const type of ["gesturestart", "gesturechange"])
     <!-- the card's magic box, which this same drawer brings down in place of the
          list when it is pulled out for the box. its bar comes after what it
          holds, at its foot, with the cross at its left and the button that
-         expands it at its right -->
+         expands it at its right. the four boxes round it are no boxes at rest
+         (.mbcut): the outermost lifts it over the page, and they cut it as it
+         glides (boxGlide) -->
+    <div class="mbcut"><div class="mbcut"><div class="mbcut"><div class="mbcut">
     <section id="mbface" class="magicbox" aria-label="magic box">
       <div class="mbbody"></div>
       <div class="mbbar">
@@ -2659,6 +2770,7 @@ for (const type of ["gesturestart", "gesturechange"])
         <button type="button" class="mbgrow" aria-label="Expand the magic box"></button>
       </div>
     </section>
+    </div></div></div></div>
   </aside></div>
   <!-- the row of buttons along the bottom: the card list, the open project and
        its list, the search, a new card, and the settings -->
@@ -2935,8 +3047,9 @@ const lostFiles = [
   ["/card-logic.js", typeof settingsPage],
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
-// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js)
-noticeHost.phone = true;
+// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js); a page
+// whose card-logic.js did not load has no notices and goes on to the white screen below
+if (typeof noticeHost !== "undefined") noticeHost.phone = true;
 let pageRetry = null;
 // what the page knows beyond the board not answering, for the white screen's words:
 // "page" (its own script threw before the first board), "signin" or "refused" (the
@@ -2979,9 +3092,21 @@ if (typeof coverTakes === "function") coverTakes(document.getElementById("server
 function boardDrawn(){
   try { return drewBoard; } catch (_) { return false; }
 }
+// the worker's message listener is added further down too: until the script has got there it
+// is not listening
+function tapListened(){
+  try { return tapListening; } catch (_) { return false; }
+}
 function pageBroken(){
   if (boardDrawn()) return;
   if (!pageRetry){
+    // a tap's card handed to a page that did not start (a shared file that never loaded stops the
+    // script before the listener that takes it) is answered no, so the worker lets the tap's address
+    // load, as it does for a page that cannot take it: a page that said nothing would hold the tap
+    // for good, and the card would never be shown
+    navigator.serviceWorker?.addEventListener("message", e => {
+      if (e.data?.box && !boardDrawn() && !tapListened()) e.ports?.[0]?.postMessage(false);
+    });
     pageRetry = downRetry(document.querySelector("#serverdown .retry"), async () => {
       if (document.hidden) return false;
       try {
@@ -3298,6 +3423,7 @@ function watchBand(el){
   // once it stops
   let lastBand = null;
   const write = () => {
+    footLeft(el.replyview);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap));
     if (band !== lastBand){ lastBand = band; el.box.style.setProperty("--boxband", band + "px"); }
   };
@@ -3331,7 +3457,19 @@ function watchBand(el){
 // the read is kept on the node once it lands, but never an empty read: the value
 // is written on the shown card and a card is built before it is shown, so the
 // first read on a fresh card comes back with nothing and has to be taken again
+// how much of the answer is left to scroll, written back on its scroller as --foot-left, whole pixels and held
+// at 120: the fade at the answer's foot may not reach over the last line (the ramp's cap in this sheet,
+// --fd-cap), and the last line is only on its resting place once nothing is left to scroll, so close to the
+// end the fade shortens with what is left, a pixel for a pixel (the desktop's rule, index.html footLeft)
+function footLeft(node){
+  if (!node.classList.contains("replyview")) return;
+  const left = Math.min(120, Math.max(0, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)));
+  if (left === node._left) return;
+  node._left = left;
+  node.style.setProperty("--foot-left", left + "px");
+}
 function riseBand(node){
+  footLeft(node);
   if (!node._fade){
     const fade = parseFloat(getComputedStyle(node).getPropertyValue("--replyfade")) || 0;
     if (fade) node._fade = fade;
@@ -3400,6 +3538,8 @@ function titleTapCaret(t, y){
 }
 
 // ---- the card ----------------------------------------------------------------
+// the visual viewport's height as applyShell last wrote it, for the typing row of a card built after that
+let vvhNow = "";
 function makeBox(b){
   noteDoing("card");
   const box = h("article", "box");
@@ -3466,6 +3606,7 @@ function makeBox(b){
   // the files picked for the next message, over the typing row
   const tray = h("div", "tray");
   const bottombar = h("div", "bottombar");
+  if (vvhNow) bottombar.style.setProperty("--vvh", vvhNow);
   const clipfile = h("input", "clipfile");
   clipfile.type = "file";
   clipfile.accept = CardMarkdown.ATTACHMENT_ACCEPT;
@@ -3478,7 +3619,7 @@ function makeBox(b){
   const compose = h("div", "compose");
   const ta = h("textarea");
   ta.rows = 1;
-  ta.placeholder = composeLine(b.id);
+  composePlace(ta, composeLine(b.id));
   // the mark the caret-reveal blink and the per-keystroke re-arm read, so
   // whichever field is focused, this plain one or the editor content standing in
   // for it, is the one the reveal is kept off. the editor marks its content too
@@ -3547,10 +3688,14 @@ function makeBox(b){
   const tick = typed => {
     const grew = fitRow(ta, twin);
     if (ComposeFormat.focused(ta) && (grew || (typed && document.body.classList.contains("obstructed")))) blinkRow(ta);
-    revealCaret(ta, twin);
+    // while words are being dictated the row follows them itself, unless the reader has
+    // scrolled up (ComposeFormat.dictating); typing keeps the caret's line in view
+    if (!ComposeFormat.dictating(ta)) revealCaret(ta, twin);
     seatSquare(ta, send);
+    dropBand(ta);
     send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || phoneArrowAgainFor(b.id));
   };
+  armDropBand(ta);
   ta.addEventListener("input", () => {
     clearPhoneEnterAgain();
     tick(true);
@@ -3604,6 +3749,7 @@ function makeBox(b){
     }
     // the second press counts from this one, a send that waits for the last spoken
     // words included, which has its operation from the press (phoneAgainOn)
+    sendPressed(b.id, "enter", ta);
     const op = doSend(b.id, { advance: false });
     notePhoneEnter("handler", e, op ? "send" : "held", ta, !!op, hadDraft);
     if (op) phoneAgainOn(b.id, "enter", op, now);
@@ -3613,24 +3759,41 @@ function makeBox(b){
   // document.fonts.ready asked before they arrive answers at once
   webFacesLanded().then(() => tick());
   tick();
-  send.addEventListener("pointerdown", e => {
+  // the arrow keeps the caret in the box. where a press puts the focus is decided at
+  // its mouse press, and only a refused mouse press keeps it: an iPhone moved the caret
+  // to the arrow on most sends while the pointer press was refused (WebKit bugs 316402
+  // and 322721). the pointer press is left alone, since refusing it holds back the very
+  // mouse press that can be refused; the click still sends. the press opens the box's
+  // hand-back for the send (the caret stays in the box through a send, below)
+  send.addEventListener("pointerdown", () => {
     tracePhone("note", "send", { box: b.id });
-    if (ComposeFormat.focused(ta)) e.preventDefault();
+    sendPressed(b.id, "arrow", ta);
+  });
+  send.addEventListener("mousedown", e => {
+    const keep = ComposeFormat.focused(ta);
+    if (keep) e.preventDefault();
+    sendPressRefused(b.id, keep);
   });
   send.addEventListener("click", () => composerArrow(b.id));
   // the bare row around the arrow keeps the caret in the box the way the arrow does.
   // the arrow is small, and a thumb that lands a few points beside it still sends: the
   // phone hands the mouse press and the click to the nearest button, while the pointer
   // press lands on the row's bare frame (the row, the box's frame, or the card's foot at
-  // the row's height). nothing refused that press, so the mouse press gave the arrow the
-  // caret and the keyboard went down with the send. refused here, the mouse press never
-  // comes and the click still reaches the arrow; the words, the buttons and the card
-  // above the row keep their own presses
-  pendwrap.addEventListener("pointerdown", e => {
-    if (!ComposeFormat.focused(ta)) return;
+  // the row's height). a mouse press that comes to the bare row is refused here, and one
+  // the phone hands to the arrow is refused by the arrow; the click still reaches the
+  // arrow. the words, the buttons and the card above the row keep their own presses
+  const bareRow = (e) => {
     const t = e.target;
-    if (t === bottombar || t === compose || (t === pendwrap && e.clientY >= bottombar.getBoundingClientRect().top)) e.preventDefault();
+    return t === bottombar || t === compose || (t === pendwrap && e.clientY >= bottombar.getBoundingClientRect().top);
+  };
+  pendwrap.addEventListener("pointerdown", e => {
+    if (ComposeFormat.focused(ta) && bareRow(e)) sendPressed(b.id, "row", ta);
   });
+  pendwrap.addEventListener("mousedown", e => {
+    if (ComposeFormat.focused(ta) && bareRow(e)) e.preventDefault();
+  });
+  // and should the caret leave the box all the same just after a send, it is handed back
+  compose.addEventListener("focusout", e => handBack(b.id, e));
   // a tap that comes down while the last picker is still being taken down is
   // held whole, its click included (the file picker's session, after makeBox)
   let plusHeld = false;
@@ -3703,9 +3866,11 @@ function makeBox(b){
   card.replyTop = 0;
   replyview.addEventListener("scroll", () => { card.replyTop = replyview.scrollTop; }, { passive: true });
   if (kept && kept.top) card.scrollDue = { raw: kept.raw, top: kept.top };
+  // the files of the card's row taken down while this page was open (trayDrop), then
   // the words and files left unsent on this card before a reload or a close,
   // the shelf's words first. inside the Mac the board hands its drafts over
   // itself (mac-phone-view.js), so the store is not read there
+  trayUnpark(card, b.id);
   if (!macHost) draftRestore(card, b.id);
   syncOmniCard(els[b.id], b);
   paintSectionChips(els[b.id], b);
@@ -3836,7 +4001,7 @@ function dropCard(id, gone){
   dropAnswered(el, null);
   el.sentRoom = null;
   dropSent(el);
-  // an upload for a card that is gone has nowhere to land
+  // its uploads are let go, and its files wait for the card's next row (trayDrop)
   trayDrop(el);
   if (arrivedCard === el) arrivedCard = null;
   editorsWorn.delete(id);
@@ -4157,6 +4322,97 @@ function composerArrow(id){
   const op = doSend(id, { advance: false });
   if (op) phoneAgainOn(id, "arrow", op);
 }
+// ---- the caret stays in the box through a send ----------------------------------------
+// a send keeps the keyboard up. the arrow and the bare row refuse the mouse press that
+// would take the caret (makeBox), and past that the box takes the caret straight back
+// when it loses it in the three seconds after a send's press: to the arrow, to the rest
+// of the card's foot or to nothing, with no finger put down on the page since the press,
+// no Escape, Tab or shortcut key pressed, and the page in front. the phone's own records
+// showed both ways the keyboard went: the caret jumping to the arrow at the press, and
+// the box let go of with nothing focused a moment after the send, while a reading of the
+// board was being drawn, with the on-screen keyboard and a paired one alike. the caret
+// is put back in the focusout and not the blur: the phone is told of a blur just after
+// the blur event, so a focus inside it would leave the phone believing the box let go,
+// while by the focusout it has only been told it will be, and a focus then takes that
+// back before the keyboard is touched. the page's own letting go (letGo) is never undone,
+// and a keyboard that goes down soon after a hand-back all the same (its own key, or a
+// swipe down) lets the box go too, so no caret is left in a box with no keyboard
+const KEEP_CARET_MS = 3000;     // how long after a send's press a lost caret is handed back
+const BACK_LOST_MS = 1500;      // a keyboard down this soon after a hand-back went down all the same
+const BACKS_PER_SEND = 3;       // a box let go of more often than this in one send is let go
+const PRESS_SEND_MS = 2000;     // a send this soon after a press of the arrow, the row or Enter is that press's
+let keepCaret = null;
+let sendPress = null;
+let lastBack = null;
+let letGoing = null, letGoWhy = "", handingBack = false;
+let pageTouchAt = -1e9;
+let sendAt = null;      // the last send's press, or the send itself (the input trail's sm)
+let readingAt = null;   // when a reading of the board was last drawn (its rm)
+// a press of the arrow or the bare row, or an Enter that sends, with the caret in the box
+function sendPressed(id, via, ta){
+  const now = performance.now();
+  sendPress = { box: id, via, at: now, held: document.activeElement };
+  sendAt = now;
+  if (ComposeFormat.focused(ta)) keepCaret = { box: id, at: now, backs: 0 };
+}
+function sendPressRefused(id, refused){
+  if (sendPress && sendPress.box === id) sendPress.refused = refused;
+}
+// a send: its record in the input trail, and the box's hand-back counted from it
+function sendNoted(id, el){
+  const now = performance.now();
+  const press = sendPress && sendPress.box === id && now - sendPress.at < PRESS_SEND_MS ? sendPress : null;
+  sendPress = null;
+  sendAt = now;
+  trailPhone("send", press ? press.via : "other", press ? press.held : undefined, document.activeElement, press?.refused);
+  if (ComposeFormat.focused(el.ta)) keepCaret = { box: id, at: now, backs: 0 };
+}
+// the page's own letting go of a field, which the hand-back leaves alone. why names the
+// call that lets go, which the input trail reads for the blur's record (letGoCaller),
+// so a blur made through here says which of the page's calls made it and not "letGo"
+function letGo(el, why){
+  if (!el || typeof (el).blur !== "function") return;
+  letGoing = el; letGoWhy = why;
+  try { (el).blur(); } finally { letGoing = null; letGoWhy = ""; }
+}
+function letGoCaller(){ return letGoWhy; }
+function handBack(id, e){
+  const el = els[id], keep = keepCaret;
+  if (!el || !keep || keep.box !== id || handingBack) return;
+  const box = e.target;
+  if (box !== el.field.focusEl() || box === letGoing || !box.isConnected) return;
+  const now = performance.now();
+  if (now - keep.at > KEEP_CARET_MS || keep.backs >= BACKS_PER_SEND) return;
+  if (document.hidden || !document.hasFocus()) return;
+  // a caret going into another field, or anywhere off the card's foot, was sent there
+  const to = e.relatedTarget;
+  if (to && (!el.pendwrap.contains(to) || to.isContentEditable || to.matches("textarea, input, select"))) return;
+  keep.backs++;
+  handingBack = true;
+  try { box.focus({ preventScroll: true }); } finally { handingBack = false; }
+  if (document.activeElement !== box) return;
+  lastBack = { box: id, at: now, kb: !!appliedSoftKeyboard };
+  trailPhone("back", "done", to, now - keep.at, lastBack.kb);
+}
+// the on-screen keyboard went down soon after a hand-back with no touch since: the phone
+// ended the typing itself, and the box lets the caret go with it
+function backLost(){
+  const back = lastBack;
+  lastBack = null;
+  if (!back || !back.kb || performance.now() - back.at > BACK_LOST_MS || pageTouchAt > back.at) return;
+  const el = els[back.box];
+  if (!el || !el.field.focused()) return;
+  trailPhone("back", "lost", null, performance.now() - back.at);
+  letGo(el.field.focusEl(), "backLost");
+}
+// a finger on the page, a key that does something other than type, or the page put
+// away ends the hand-back; a press of the arrow or the row opens it again after this
+document.addEventListener("pointerdown", () => { keepCaret = null; pageTouchAt = performance.now(); },
+  { capture: true, passive: true });
+addEventListener("keydown", e => {
+  if (e.isTrusted && (e.key === "Escape" || e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey)) keepCaret = null;
+}, true);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keepCaret = lastBack = null; });
 // ---- what the phone has asked the board and not yet heard back on -----------------
 // the phone is a room and a radio away from the board. a tap has to show
 // something now, and the words have to land once, whatever the radio does to
@@ -4643,8 +4899,12 @@ function landStand(op, rec, result){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
-  if (els[real] && els[real] !== els[stand]) dropCard(real, true);
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
+  if (els[real] && els[real] !== els[stand]){
+    if (els[stand]) trayCarry(els[real], els[stand]);
+    dropCard(real, true);
+  }
   if (lastState) lastState.boxes = lastState.boxes.filter(b => b === rec || b.id !== real);
   Object.assign(rec, result.card || {}, { id: real });
   delete rec.standIn;
@@ -4654,6 +4914,7 @@ function landStand(op, rec, result){
     els[real] = el; delete els[stand];
     el.box.id = "box-" + real;
     if (editorsWorn.delete(stand)) editorsWorn.add(real);
+    if (el.trayItems.length) el.trayCard = real;   // a send held for its files goes to the board's card
   }
   for (const pane of document.querySelectorAll(".tikpane")){
     const kept = phonePanes.get(pane), part = kept?.rows.get(stand);
@@ -4819,6 +5080,7 @@ function doSend(id, opts){
   if (!el){ endPhoneTrace(trace); return; }
   const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
+  sendNoted(id, el);   // its record, and the box's hand-back from here
   const to = { box: id, ta: el.ta };
   const speech = !!phoneDictation && phoneDictation.waits(to);
   // a file still on its way and words still to come from speech to text: the words stay in the
@@ -5313,7 +5575,7 @@ function unselectShown(){
   if (browsing || !id || !els[id]) return;
   setBrowsing(true);
   const held = document.activeElement;
-  if (held && held !== document.body && els[id].box.contains(held)) held.blur();
+  if (held && held !== document.body && els[id].box.contains(held)) letGo(held, "unselectShown");
 }
 // the reader is in this card's composer, by a tap, the caret landing there or
 // a key typed: the card on screen is selected if it was only browsed, and the
@@ -5950,7 +6212,7 @@ const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
-const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a double arrow
 function rowMarks(b, s, busy){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -6035,7 +6297,7 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
     const sheet = document.getElementById("tiksheet");
     paintViewTabs();
     if (!sheet) return;
-    if (shown){
+    if (shown && !pinStripHeld()){
       let trace = null, began = false, spin = false;
       const touch = () => {
         if (began) return;
@@ -6110,7 +6372,7 @@ function paintPhoneStrip(state, pool, touch){
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    // a question card under a pinned card is a short row like the pinned card, whatever state it is in
     const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
     return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
@@ -6184,6 +6446,10 @@ const PIN_PRESS_MS = 480, PIN_SLOP = 10;
 const PIN_TAP_SLOP = 3;   // a tap a little above or below a pinned row's pin box still unpins: the gap between two rows is its own
 let pinPress = null;
 let pinMenu = null;
+// the finger that held a pinned ticket of the strip until the menu came, and is still down: it may yet slide
+// and take the ticket up (pinArm); once it has, the ticket follows it until it lifts (pinDragging)
+let pinArm = null;
+let pinDragging = false;
 function pinPressEnd(){
   if (!pinPress) return;
   clearTimeout(pinPress.timer);
@@ -6563,7 +6829,7 @@ function pinExtra(){
   const most = Math.round(document.body.clientHeight * PIN_REACH);
   return Math.max(0, Math.min(most, Math.ceil(listExtra + lack - .5)));
 }
-function fitList(now){
+function fitList(now, idle){
   fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
@@ -6590,8 +6856,8 @@ function fitList(now){
   playList();
 }
 fitList(true);
-addEventListener("resize", () => fitList());
-addEventListener("orientationchange", () => fitList());
+addEventListener("resize", () => { fitList(); warmBoxFit(); });
+addEventListener("orientationchange", () => { fitList(); warmBoxFit(); });
 // how the list runs, after a tap or a release: the slowdown of a reference
 // app's jump to the latest message (its createGlide), a weight on a
 // damped spring. its damping is held just over critical, so it slows into its
@@ -6832,7 +7098,9 @@ function paintMenu(panel, v){
     // one on screen, so a card just sent on stays where it stood in the list, as
     // it does in the Mac's list, until another card is shown or a row is tapped
     // (holdListOrder, card-logic.js). it opens on that card's ticket
-    // (centreShownTicket), set here before the list is drawn
+    // (centreShownTicket), set here before the list is drawn. the fit it makes with the box
+    // face out is made only if what that fit stands on changed since it was read at rest
+    // (warmList, fitList in the box's drawer)
     if (v > 0 && !panel.classList.contains("live")){
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
@@ -6862,7 +7130,7 @@ function dismissEditor(){
   const at = document.activeElement;
   if (!editing() || !at || typeof at.blur !== "function") return;
   const trace = tracePhone("begin", "phase", { action: "drawer", part: "blur" });
-  at.blur();
+  letGo(at, "dismissEditor");
   endPhoneTrace(trace, { action: "drawer", part: "blur" });
 }
 // a run, begun by a tap or by the release of a drag. the settings' release runs
@@ -7844,6 +8112,7 @@ function apply(state){
   renderTabs(state);
   renderTickets(state);
   syncSpinner();   // a card's clock may have come on or gone while the drawer, and so its rows, were shut
+  warmBoxFit();   // the drawer's fit with the box face, read at rest when the list changed
   queueListWarm();   // the list drawn at rest, after a load or a return (the card list drawn at rest, below)
   if (state.title && document.title !== state.title) document.title = state.title;
   // and the name an iPhone offers when the page is added to the home screen:
@@ -7875,12 +8144,16 @@ function apply(state){
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
 const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
-let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
-for (const type of ["touchstart", "touchend", "touchcancel"])
-  document.addEventListener(type, e => { listWarmFingers = (e).touches.length; }, { capture: true, passive: true });
+let listWarmFingers = 0, listWarmTouched = -Infinity;    // fingers down, and the time of the last touch event: a press is never kept waiting by this
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"])
+  window.addEventListener(type, e => {
+    listWarmTouched = performance.now();
+    if (type !== "touchmove") listWarmFingers = (e).touches.length;
+  }, { capture: true, passive: true });
 function listWarmStill(){
   return !document.hidden && !window.macPhoneInactive && !!lastState && menuAvailable(tickets) &&
-    !curtain.isConnected && !listWarmFingers && !pullGoing() && !listMoving() && !cardsMoving();
+    !curtain.isConnected && !listWarmFingers && performance.now() - listWarmTouched > 100 && !pullGoing() && !listMoving() && !cardsMoving() &&
+    !document.body.classList.contains("obstructed");   // the keyboard is up: its touches never reach the page
 }
 function queueListWarm(ms = LIST_WARM_MS){
   if (!listWarm.due) return;
@@ -7891,15 +8164,27 @@ function warmList(){
   listWarm.timer = 0;
   if (!listWarm.due || !listWarmStill()) return;   // still due: the next reading or return asks again
   listWarm.due = false;
-  // a list already out was drawn by its open; a box face lays no list out (display:none)
-  if (ticketsShown() || tickets.classList.contains("boxface")) return;
+  // a list already out was drawn by its open
+  if (ticketsShown()) return;
+  // a box face lays no list out (display:none), but its fit lays the list out to be read
+  // (listFoot), 10 to 13ms with 530 cards, inside the first frame of a pull: so it is read here,
+  // at rest, and the pull reads it again only if what it stands on has changed (fitList, below)
+  const box = tickets.classList.contains("boxface");
   renderTickets(lastState, "warm", true);
   // the open's reads come after the frame that lays the new rows out, so they find it done
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (ticketsShown() || !lastState) return;
-    fitList(true);
-    centreShownTicket();
+    if (!listWarmStill()){ listWarm.due = true; queueListWarm(); return; }   // a finger or the keyboard came in these two frames
+    fitList(true, box && tickets.classList.contains("boxface"));
+    if (!box) centreShownTicket();
   }));
+}
+// the box face's fit read at rest again: after the list or the window changed while the drawer
+// is shut, once the page is still (warmList)
+function warmBoxFit(){
+  if (!tickets.classList.contains("boxface") || ticketsShown()) return;
+  listWarm.due = true;
+  queueListWarm();
 }
 // back at the front: drawn again at rest once the fresh reading is in (apply asks too)
 document.addEventListener("visibilitychange", () => { if (!document.hidden){ listWarm.due = true; queueListWarm(); } });
@@ -7968,6 +8253,9 @@ function openCardLink(id){
   const b = lastState?.boxes.find(x => x.id === id);
   if (!b || !validProjects.has(b.project) || (macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject)) return false;
   if (homeOpen) setHome(false);
+  // a project not trusted in this page yet (a server's, on every load) asks its folder question
+  // before the tab opens; the card opens when it is answered (true: it is on its way), not just the project's own
+  if (b.project !== activeProject && trustHold(lastState, b.project, () => openCardLink(id), null, trustPlace())) return true;
   if (b.project !== activeProject) setTab(b.project);
   if (activeProject !== b.project) return false;
   const section = cardSection(b);
@@ -7976,6 +8264,14 @@ function openCardLink(id){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
+// each press on a title goes in the board's log (linkpress): the card, whether it opened, why
+// not, the keys held and whether a finger made it, so a press that opened nothing is on record
+cardLinkPressed = (id, press) => {
+  const report = cardLinkPressReport(id, press);
+  if (report) window.reportNotice?.(report);
+};
 // back and forward step through the cards this page has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
@@ -8924,6 +9220,7 @@ async function readBoard(){
       // exists. a pass that threw leaves it false and the curtain stays, with the
       // globe still turning and still black: the board answered, so this is not a
       // connection to report, it is a page that has not finished
+      readingAt = performance.now();
       if (drewBoard) void startupRendered();
     } finally { if (timing) tracePhone("jobEnd", timing); }
   }
@@ -9252,12 +9549,27 @@ let dockBackAt = Infinity, dockBackTimer = null, keyboardSeen = false;
 // full screen the readings have learned
 if (macHost) window.inputTrail = null;
 trailPhone("setEnabled", phoneDeveloperMode);
+// the card a reply box belongs to, in the trail's words: the card on screen and chosen
+// (shown), on screen and only browsed to (browsed), another card (off), or a box no built
+// card holds any more (gone)
+function trailCard(el){
+  const id = Object.keys(els).find(k => els[k].box.contains(el));
+  return !id ? "gone" : id !== shownId ? "off" : browsing ? "browsed" : "shown";
+}
 trailPhone("configure", {
   reply: el => !!el.closest?.(".compose") && (el.matches("textarea") || el.isContentEditable),
   keyboard: () => {
     const vv = window.visualViewport;
     return Math.max(0, (baseline || window.innerHeight) - (vv ? vv.height : window.innerHeight));
   },
+  // the card's foot around the box: its arrow, and the rest of it (the row, the sent panel)
+  part: el => !el.closest?.(".pendwrap") ? "" : el.matches(".sendbtn") ? "send" : "row",
+  since: () => {
+    const now = performance.now();
+    return { send: sendAt === null ? null : now - sendAt, reading: readingAt === null ? null : now - readingAt };
+  },
+  card: trailCard,
+  why: letGoCaller,
 });
 
 // Enter evidence stays in the existing private incident recorder. This reads
@@ -9402,8 +9714,17 @@ function applyShell(obstructed, top, height, base){
   body.classList.toggle("obstructed", obstructed);
   body.classList.toggle("kb", softKeyboard);
   body.classList.toggle("lifting", lifting);
-  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("page").style.setProperty("--kb-inset", inset + "px"); }
-  document.documentElement.style.setProperty("--vvh", height + "px");
+  // each value is written on the element that reads it, and the list's rows are inside neither: written
+  // on the page or the root, every keyboard edge restyled the whole list (m.html, at the lift's rule).
+  // the inset is the card pane's; the visual viewport's height is each typing row's cap and the
+  // search panel's room
+  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("pane").style.setProperty("--kb-inset", inset + "px"); }
+  const vvh = height + "px";
+  if (vvh !== vvhNow){
+    vvhNow = vvh;
+    for (const id of Object.keys(els)) els[id].bottombar.style.setProperty("--vvh", vvh);
+    document.getElementById("searchpanel").style.setProperty("--vvh", vvh);
+  }
   if (obstructed || lifting){
     const t = Math.round(top), hgt = Math.round(base);
     if (t !== appliedTop || hgt !== appliedHeight){
@@ -9489,6 +9810,7 @@ function correctionPass(retry){
 }
 function keyboardClosed(){
   trailPhone("closed");
+  backLost();   // a keyboard that went down soon after the box took the caret back
   if (closeRetry) clearTimeout(closeRetry);
   shoveClears = 0;
   settingsPutBack();
@@ -9641,6 +9963,68 @@ document.addEventListener("pointerup", e => {
 // a finger the phone takes for a scroll brings no keyboard
 document.addEventListener("pointercancel", e => {
   if (dockPress && e.pointerId === dockPress.pointer) dockPress = null;
+}, { capture: true, passive: true });
+// A press held on a reply row as long as a speech to text hold takes (Dictation.HOLD_MS) that could not
+// talk, for the input trail (developer mode only): speech to text off on this page, the keyboard up,
+// the caret in the box, the card's name being typed, or the finger on the row but off the field
+// itself (replyHoldBox); and a Space held in a reply box while speech to text is off, the on-screen
+// keyboard reads up or the box has words picked. Written as the press ends, with how long it was held
+// and the one word of why (talk refuse), so a hold that started nothing leaves its cause; a tap, a
+// scroll and a press that talked leave nothing here. Fixed words and a time, never a word typed
+let refusedPress = null;
+let refusedSpace = null;
+function talkRefusedWhy(at) {
+  if (macHost) return null;
+  if (!document.body.classList.contains("speechon")) return "off";
+  if (document.body.classList.contains("kb")) return "keyboard";
+  const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
+  if (!field) return "field";
+  for (const el of Object.values(els)) {
+    if (!el.bottombar.contains(field)) continue;
+    if (el.titleEl.isContentEditable) return "title";
+    return ComposeFormat.focused(el.ta) ? "caret" : null;
+  }
+  return "field";
+}
+function talkRefusedEnd(e){
+  const press = refusedPress;
+  if (!press || e.pointerId !== press.pointer) return;
+  refusedPress = null;
+  const ms = performance.now() - press.at;
+  if (Dictation && ms >= Dictation.HOLD_MS) trailPhone("talk", "refuse", "finger", ms, press.why);
+}
+document.addEventListener("pointerdown", e => {
+  refusedPress = null;
+  if (e.pointerType !== "touch" || !e.target.closest?.(".compose") || e.target.closest("button")) return;
+  const why = talkRefusedWhy(e.target);
+  if (why) refusedPress = { pointer: e.pointerId, at: performance.now(), why, x: e.clientX, y: e.clientY };
+}, { capture: true, passive: true });
+// moved off where it came down: a scroll, not a press held to talk
+document.addEventListener("pointermove", e => {
+  const press = refusedPress;
+  if (press && e.pointerId === press.pointer && Math.hypot(e.clientX - press.x, e.clientY - press.y) > (Dictation ? Dictation.MOVE_PX : 10)) refusedPress = null;
+}, { capture: true, passive: true });
+document.addEventListener("pointerup", talkRefusedEnd, { capture: true, passive: true });
+// the phone taking a long press for itself (its magnifier, its menu) ends it as a lift does
+document.addEventListener("pointercancel", talkRefusedEnd, { capture: true, passive: true });
+document.addEventListener("keydown", e => {
+  if (e.key !== " " || e.repeat) return;
+  refusedSpace = null;
+  if (macHost || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  for (const el of Object.values(els)) {
+    if (!ComposeFormat.focused(el.ta)) continue;
+    const ta = el.ta;
+    const why = !document.body.classList.contains("speechon") ? "off" : document.body.classList.contains("kb") ? "keyboard"
+      : ta.selectionStart !== ta.selectionEnd ? "select" : null;
+    if (why) refusedSpace = { at: performance.now(), why };
+    return;
+  }
+}, { capture: true, passive: true });
+document.addEventListener("keyup", e => {
+  if (e.key !== " " || !refusedSpace) return;
+  const ms = performance.now() - refusedSpace.at, why = refusedSpace.why;
+  refusedSpace = null;
+  if (Dictation && ms >= Dictation.HOLD_MS) trailPhone("talk", "refuse", "space", ms, why);
 }, { capture: true, passive: true });
 function dockHeld(){
   const now = performance.now();
@@ -10089,7 +10473,6 @@ const phoneShortcutActions = {
   cardsDrawer(e){ toggleMenuKey(e, tickets); },
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, phoneShortcutTyping(e.target));
   },
   plainNavigate(e, shortcut){
@@ -10142,7 +10525,7 @@ const phoneShortcutActions = {
   // which stays on screen browsed. a key something else answered first, or
   // one held down to repeat, is not this one
   escape(e){
-    if (phoneShortcutTyping(e.target)) e.target.blur();
+    if (phoneShortcutTyping(e.target)) letGo(e.target, "escapeKey");
     else if (!e.defaultPrevented && !e.repeat && phoneResponseCard()) unselectShown();
   },
   // Enter selects the card on screen and puts the caret in its reply box. a
@@ -10268,7 +10651,6 @@ const menuShortcutActions = {
   navigate(e, shortcut){
     if (!drawerOpen()) return;
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
     drawerRows().find(r => r.dataset.id === selectedId)?.scrollIntoView({ block: "nearest" });
   },
@@ -10303,7 +10685,7 @@ const menuShortcutActions = {
   },
   escape(e){
     e.preventDefault();
-    if (phoneShortcutTyping(e.target)){ e.target.blur(); return; }
+    if (phoneShortcutTyping(e.target)){ letGo(e.target, "menuEscapeKey"); return; }
     const out = menuOut();
     if (out) hideMenu(out);
   },
@@ -10478,6 +10860,7 @@ listenResponseScroll();
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
+let tapListening = false;
 if (!macHost && "serviceWorker" in navigator){
   const identifyWorker = () => {
     const controller = navigator.serviceWorker.controller;
@@ -10502,6 +10885,7 @@ if (!macHost && "serviceWorker" in navigator){
     tapArrived(e.data.box, e.data.tap, "message");
     e.ports?.[0]?.postMessage(true);
   });
+  tapListening = true;
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
@@ -10594,7 +10978,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     if (held.el instanceof HTMLTextAreaElement) held.el.readOnly = held.was === "readonly";
     else if (held.was === null) held.el.removeAttribute("contenteditable");
     else held.el.setAttribute("contenteditable", held.was);
-    if (document.activeElement === held.el) held.el.blur();
+    if (document.activeElement === held.el) letGo(held.el, "holdRelease");
   },
   recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   shown: () => shownId,
@@ -10606,12 +10990,20 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
   // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
   // "playback" while a card's audio or video plays), and again once the off sound that took the
-  // phone's audio for a moment is over (soundOver)
+  // phone's audio for a moment is over (soundOver). on the phone the on sound is made first, before
+  // the audio goes to recording, so the switch is read before it (beforeCue)
+  beforeCue: () => soundRead(),
   beforeMic: () => {
     soundRead();
     phoneAudio.record();
   },
   afterMic: () => { phoneAudio.recorded(); },
+  // a hold's microphone refused without the question, which an iPhone does to every hold of a page
+  // load after its question was cancelled three times in it: the page loads itself again, once, the
+  // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
+  // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
+  // brings nothing back
+  reload: macHost ? undefined : still => pageReload(still),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place
@@ -10620,6 +11012,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   talked: () => activityTouch(),
   // the soft sounds of the microphone turning on and off follow the board's sound switch
   muted: () => soundMuted,
+  // what became of each press that may start speech to text, and each step of a listening, in the
+  // input trail (developer mode only): fixed words and times, never a word heard or typed
+  trail: (step, way, ms, why) => { trailPhone("talk", step, way, ms, why); },
 }) : null;
 function speechWatch(data){
   if (phoneDictation){
@@ -11465,8 +11860,8 @@ if (macHost) {
     if (e.touches.length !== 1) return;
     const row = pinRowAt(e.target);
     if (!row) return;
-    const t = e.touches[0];
-    pinPress = { id: row.dataset.id, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
+    const t = e.touches[0], x = t.clientX, y = t.clientY;
+    pinPress = { id: row.dataset.id, x, y, timer: setTimeout(() => {
       pinPress = null;
       // a finger already pulling the list shut is no long press; one held still is the menu's
       // from here, and moved after this it no longer pulls the list shut
@@ -11474,13 +11869,85 @@ if (macHost) {
       cancelMenuDrag(tickets);
       swallow();
       pinMenuOpen(row);
+      // a pinned ticket of the strip: the same finger, still down, that slides up or down takes it up
+      // (below), as the lift of a long press does in the apps the rows are drawn after
+      const mine = pinSortRow(row);
+      if (mine){ pinArm = { row: mine, y }; pinSortArmed = true; }
     }, PIN_PRESS_MS) };
   }, { passive: true });
+  // the drag of a pinned ticket: the finger that held it until the menu came and then slides. The menu
+  // goes, the ticket follows the finger (the shared drag, pinSortBegin) and the others step aside. The
+  // moves of that finger are the drag's, so the list under it is not scrolled (not passive)
   list?.addEventListener("touchmove", e => {
     const t = e.touches[0];
     if (pinPress && t && Math.hypot(t.clientX - pinPress.x, t.clientY - pinPress.y) > PIN_SLOP) pinPressEnd();
+    if (!t || e.touches.length !== 1) return;
+    if (pinArm && !pinDragging){
+      if (Math.abs(t.clientY - pinArm.y) <= PIN_SLOP){ if (e.cancelable) e.preventDefault(); return; }
+      const row = pinArm.row, y = pinArm.y;
+      pinArm = null;
+      if (row.isConnected && pinSortBegin(row, y)){
+        pinMenuShut();
+        pinDragging = true;
+      }
+      pinSortArmed = false;
+      pinSortRelease();
+    }
+    if (pinDragging){
+      if (e.cancelable) e.preventDefault();
+      pinSortMove(t.clientY);
+    }
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, e => {
+    pinPressEnd();
+    pinArm = null;
+    pinSortArmed = false;
+    if (!pinDragging){ pinSortRelease(); return; }
+    pinDragging = false;
+    pinSortEnd(e.type === "touchend");
+    // the click the lift may end in opens nothing
+    swallow();
   }, { passive: true });
-  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, pinPressEnd, { passive: true });
+  // the same drag with a mouse or a trackpad, as the Mac's board has it (5-board.ts): the Mac app's narrow view
+  // is this page and is driven by a pointer, which sends no touch. A press on a pinned ticket of the strip that
+  // moves 4 px takes it up; a still click opens the card as ever and a press on the pin still unpins
+  {
+    let press = null;
+    let taken = false;   // a drag just ended: the click it makes is no press on a ticket
+    addEventListener("pointerdown", () => { taken = false; }, true);
+    list?.addEventListener("pointerdown", e => {
+      press = null;
+      if (e.button !== 0 || e.pointerType !== "mouse" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || pinSort) return;
+      const row = pinSortRow(e.target);
+      if (!row || pinTapRow(e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+      press = { row, x: e.clientX, y: e.clientY };
+    });
+    addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse") return;
+      if (pinSort){ pinSortMove(e.clientY); return; }
+      if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+      const p = press;
+      press = null;
+      if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+      taken = true;
+      getSelection()?.removeAllRanges();
+      pinSortMove(e.clientY);
+    });
+    addEventListener("pointerup", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(true); });
+    addEventListener("pointercancel", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(false); });
+    addEventListener("blur", () => { press = null; if (!pinDragging) pinSortEnd(false); });
+    addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !pinSort || pinDragging) return;
+      e.preventDefault(); e.stopPropagation();
+      pinSortEnd(false);
+    }, true);
+    addEventListener("selectstart", e => { if (pinSort && !pinDragging) e.preventDefault(); });
+    addEventListener("click", e => {
+      if (!taken) return;
+      taken = false;
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+  }
   // a phone's long press is no contextmenu on every browser, and where it is (Android, a
   // desktop browser's right click) it opens the same menu, and the browser's own stays shut
   list?.addEventListener("contextmenu", e => {
@@ -11620,6 +12087,9 @@ if (parent === window) {
 const MAGIC_EDGE = 28;   // the pull's own strip, EDGE in the drawer's gesture
 const PB = { el: document.getElementById("mbface"), id: null, rev: 0, asked: 0,
   bodies: new Map(), drawn: false, held: false, after: null };
+// the four boxes round it, the outermost first: the outermost lifts it over the page
+// (phoneMagicLift), and the four cut it to the rectangle on its way as it glides (boxGlide)
+PB.cut = [...document.querySelectorAll(".mbcut")];
 // a tap on a picture in the box expands it as the green button does (expand),
 // and the picture zooms in it once it has landed (moving)
 PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
@@ -11689,12 +12159,19 @@ function phoneMagicCard(){
 // already on is left as it is: the box wearing it is fitted whenever what it
 // holds or its room changes, and as it comes on show (fitList), so a pull
 // from its edge starts with nothing measured
+// the box face put on at a touch or a key reads the list's foot first, while the list is
+// still laid out, and the face's fit as it goes on and the open's first fit take it from
+// there (listFoot, in the box's drawer, below)
+let footKeptUse = false, keepListFoot = () => {};
 function drawerFace(box){
   if (tickets.classList.contains("live") || tickets.classList.contains("open")) return;
   if (tickets.classList.contains("boxface") === box) return;
+  if (box) keepListFoot();
   tickets.classList.toggle("boxface", box);
   tickets.dataset.side = box ? "right" : "left";
-  if (box) phoneMagicFit();
+  if (!box) return;
+  footKeptUse = true;
+  try { phoneMagicFit(); } finally { footKeptUse = false; }
 }
 function phoneMagicSync(){
   const b = phoneMagicCard();
@@ -11967,12 +12444,16 @@ function phoneMagicHeld(){
 // hidden. a box held for its size comes out once it is fitted
 let phoneMagicCap = () => Infinity;
 // a box on its way between the drawer and its expanded place (phoneMagicMove)
-// is fitted once it lands, so nothing is measured off it as it moves
-function phoneMagicFit(){
+// is fitted once it lands, so nothing is measured off it as it moves. one
+// about to glide back into the drawer (going) is fitted to the cap it last had
+// there, and the drawer is left as it stands: reading the cap and fitting the
+// drawer lay the hidden card list out, which held the box 30 to 50ms on the
+// Simulator before it set off, and both are done again as it lands
+function phoneMagicFit(going){
   phoneMagicLoading();
   if (PB.move) return;
   if (PB.view.big){ phoneMagicPlaceBig(); return; }
-  const cap = phoneMagicCap();
+  const cap = going && PB.cap !== undefined ? PB.cap : phoneMagicCap();
   const room = { width: tickets.clientWidth, height: Math.min(tickets.clientHeight, cap) };
   if (!room.width || !(room.height > 0)) return;
   PB.cap = cap;
@@ -11980,7 +12461,7 @@ function phoneMagicFit(){
   const at = frame ? MagicBox.fit({ width: room.width - frame.across, height: room.height }, frame.want) : MagicBox.fit(room, want);
   Object.assign(PB.el.style, { width: at.width + (frame ? frame.across : 0) + "px", height: at.height + "px",
     visibility: PB.view.waiting() ? "hidden" : "" });
-  if (tickets.classList.contains("boxface")) fitList();
+  if (tickets.classList.contains("boxface") && !going) fitList();
   if (PB.held) phoneMagicHeld();
 }
 addEventListener("resize", () => phoneMagicFit());
@@ -12092,35 +12573,26 @@ function phoneMagicShade(){
   shade.setAttribute("aria-hidden", "true");
   shade.addEventListener("click", () => phoneMagicSmall(true));
   for (const type of ["touchstart", "mousedown"]) shade.addEventListener(type, e => e.stopPropagation(), { passive: true });
-  // and the box's cast, which draws its outline as a picture in it glides
-  // (boxGlide, #mbcast): in the top layer with it, just under it
-  const cast = PB.cast = document.createElement("div");
-  cast.id = "mbcast";
-  cast.setAttribute("popover", "manual");
-  cast.setAttribute("aria-hidden", "true");
-  cast.append(document.createElement("div"));
-  document.body.append(shade, cast);
+  document.body.append(shade);
   return shade;
 }
-// the box lifted into the top layer (on), over the shade, with its cast just under
-// it, or put back out of it with its cast, whose outline comes off. the cast is out
-// of the top layer whenever the box is, so it goes up after the shade and before the
-// box, which is what stands it between them
+// the box lifted into the top layer (on), over the shade, or put back out of it: the
+// outermost of the four boxes round it goes up with the box in it, a clear layer over
+// the whole screen there (.mbcut:popover-open), so a glide's cut is in the top layer
+// with the box and cuts it. it goes up after the shade, which stands it over that
 function phoneMagicLift(on){
-  const cast = PB.cast;
+  const top = PB.cut[0];
   if (on){
-    PB.el.setAttribute("popover", "manual");
-    if (cast && !cast.matches(":popover-open")) cast.showPopover();
-    PB.el.showPopover();
+    top.setAttribute("popover", "manual");
+    if (!top.matches(":popover-open")) top.showPopover();
     return;
   }
-  try { PB.el.hidePopover(); } catch (e) {}
-  PB.el.removeAttribute("popover");
-  if (cast){ try { cast.hidePopover(); } catch (e) {} cast.style.filter = ""; }
+  try { top.hidePopover(); } catch (e) {}
+  top.removeAttribute("popover");
 }
-// the parts of the box that glide with it (the view's parts, boxGlide), and its cast
+// the parts of the box that glide with it (the view's parts, boxGlide), and its cut
 function phoneMagicParts() {
-  return { ...PB.view.parts(), cast: PB.cast };
+  return { ...PB.view.parts(), cut: PB.cut };
 }
 // the box zoomed between its place in the drawer and its expanded one, as the
 // board's is (magicMove, index.html), on a picture's time and curve as it
@@ -12135,17 +12607,29 @@ function phoneMagicParts() {
 // a picture shown alone glides instead, as the board's does (boxGlide,
 // card-logic.js): laid out on the whole screen (.full) both ways, as it lands
 // going out, and drawn out of that one layout by the compositor alone, cut to
-// the rectangle on its path, its corner easing to square, its bar, buttons,
-// picture and save button moved with it and its outline drawn round it by its
-// cast. going back, where it lands is read off its place in the drawer before
-// it is laid out on the whole screen again. the old move eased its own left,
+// the rectangle on its path by the four boxes round it, which are slid on the
+// compositor, their corners eased between the drawer's and the screen's square ones
+// on the page's thread (the corners turn square as the box grows and round as it
+// shrinks, as they always did), its bar, buttons, picture and save button moved with
+// it and its outline drawn round it by the outermost of the four. a clip eased on the
+// compositor cut it before, which a Chromium (the Mac app's narrow view,
+// Android) drew a frame or more behind the box, so the box was cut short as it
+// opened and its bar and buttons went missing. and the box went up into the top
+// layer itself, where an iPhone read it, in the same task, at its size in the
+// drawer at its place on the whole screen, so the clip's shares were worked out
+// on the drawer's rectangle and drawn on the screen's, and the box stood nearly
+// the whole screen from its first frame: the outermost of the four goes up now,
+// and the box in it reads its own size. going out, the glide waits for its first
+// frames to be drawn (phoneMagicFirstFrame). going back, where it lands is read
+// off its place in the drawer before it is laid out on the whole screen again.
+// the old move eased its own left,
 // top, width and height on the page's thread, so where a frame took longer
 // than the screen's the box stood still while the shade went on fading.
 // turned round on its way, it goes back in the time it had spent, as the
 // picture does. it travels in the top layer both ways, over the shade, and
 // lands back in the drawer once it is there. with reduced motion it does not
 // travel: it fades in where it now stands, quickly
-const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;
+const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160, PB_SHADE_SLACK_MS = 400;
 const phoneMagicTime = (part = 1) => cardPictureStill(window) ? { duration: PB_FADE_MS, easing: "ease" }
   : { duration: PB_BIG_MS * part, easing: PB_BIG_EASE };
 function phoneMagicMove(from){
@@ -12156,7 +12640,7 @@ function phoneMagicMove(from){
   const time = { ...phoneMagicTime(from.part), fill: "forwards" };
   const glides = !!from.seen && boxGlides(phoneMagicParts());
   if (!glides && PB.el.classList.contains("full")) return;
-  let move, parts;
+  let move, parts, pageHeld = false;
   if (glides){
     let to = null;
     if (!PB.view.big){
@@ -12170,10 +12654,13 @@ function phoneMagicMove(from){
     [move, ...parts] = boxGlide(PB.el, phoneMagicParts(), from.seen, to, time);
   } else {
     let to;
-    if (PB.view.big) to = phoneMagicTravel();
-    else {
+    if (PB.view.big){
+      pageHeld = phoneMagicHoldPage(true);
+      to = phoneMagicTravel();
+    } else {
       // on its way back: where it stands in the drawer, then up over the shade again to get there
       PB.foot = PB.el.offsetHeight;
+      pageHeld = phoneMagicHoldPage(false);
       const r = PB.el.getBoundingClientRect(), c = getComputedStyle(PB.el);
       PB.el.classList.add("moving");
       phoneMagicLift(true);
@@ -12185,7 +12672,10 @@ function phoneMagicMove(from){
     parts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
   }
   PB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, PB.view.big ? "open" : "close", glides ? "glides" : "words", pageHeld);
   PB.moveParts = parts;
+  if ((glides && PB.view.big) || pageHeld) phoneMagicFirstFrame(move, [move, ...parts, ...PB.shade ? PB.shade.getAnimations() : []]);
   move.onfinish = () => {
     if (PB.move !== move) return;
     PB.move = null;
@@ -12195,10 +12685,77 @@ function phoneMagicMove(from){
     phoneMagicMoveOff([move, ...parts]);
   };
 }
-// a move and its parts' moves let go, and the cast's outline with them
+// a page's frame held at the size it lands at for the whole of a move. the box
+// moves on the page's thread by its left, top, width and height, and the page in
+// it was laid out again at every size on the way (its own refit and its
+// pictures with it: 26 to 43ms frames and the box jumping 62 to 139px on the
+// Simulator with the model selector page), so the frame is given the size it is
+// laid out at once the box has landed, read here, and the page lays itself out
+// once: an expand shows the page at its full size, cut off at the growing edge,
+// and a shrink at its small layout. the box scrolls nothing meanwhile
+// (overflow). let go as the move is (phoneMagicMoveOff). a box with no page in
+// it holds nothing and returns false. landed: the box is read as it stands
+// landed, which is the whole screen (.full) for an expand, and as it stands in
+// the drawer for a shrink, where it is read before it is lifted
+function phoneMagicHoldPage(landed){
+  const body = PB.view.body, frame = body.querySelector(":scope > .mbframe");
+  if (!frame || PB.view.waiting()) return false;
+  const full = PB.el.classList.contains("full");
+  if (landed && !full){ PB.el.classList.add("full"); phoneMagicPlaceBig(); }
+  const r = frame.getBoundingClientRect();
+  if (landed && !full){ PB.el.classList.remove("full"); phoneMagicPlaceBig(); }
+  if (!(r.width > 0) || !(r.height > 0)) return false;
+  PB.pageHeld = { frame, body, width: frame.style.width, height: frame.style.height, overflow: body.style.overflow };
+  Object.assign(frame.style, { width: r.width + "px", height: r.height + "px" });
+  body.style.overflow = "hidden";
+  return true;
+}
+function phoneMagicLetPageGo(){
+  const held = PB.pageHeld;
+  if (!held) return;
+  PB.pageHeld = null;
+  Object.assign(held.frame.style, { width: held.width, height: held.height });
+  held.body.style.overflow = held.overflow;
+}
+// a glide out waits for its first frames to be drawn, as the drawer's runs do
+// (playList): the first lays the box out on the whole screen and draws it there,
+// and on the Simulator the one after it always takes two of the screen's frames,
+// the clock started or not. started at once, the box was first drawn 22 to 74%
+// of the way out; started on the second frame, 51 to 53% (10 of 10); started on
+// the third, 36 to 39%, as the screen first draws it two of its frames on. a
+// clock started a screen's frame after the third had the screen draw the
+// outermost of the four boxes on its way while the rest stood at their start:
+// the box at its size in the drawer, some 100px lower (7 of 10). so it starts
+// on the third (20261208). the way back, which lays nothing out and is not
+// held, is drawn 13 to 28% along. the box, its parts and the shade stand at
+// their start meanwhile, the shade's fade with them, so the two keep one clock
+function phoneMagicFirstFrame(move, playing){
+  const now = document.timeline?.currentTime;
+  if (now == null || typeof requestAnimationFrame !== "function") return;
+  for (const a of playing){
+    const fill = a.effect?.getTiming().fill;
+    a.effect?.updateTiming({ fill: fill === "forwards" || fill === "both" ? "both" : "backwards" });
+    a.startTime = now + 60000;
+  }
+  const wait = (frames) => requestAnimationFrame(() => {
+    if (PB.move !== move){
+      // stopped before it began: what was held ahead starts now, so a shade does not stay dark
+      const t = document.timeline.currentTime;
+      if (t != null) for (const a of playing) if (a.playState !== "idle" && (a.startTime) > t) a.startTime = t;
+      return;
+    }
+    if (frames > 1){ wait(frames - 1); return; }
+    const at = document.timeline.currentTime;
+    if (at != null) for (const a of playing) a.startTime = at;
+  });
+  wait(3);
+}
+// a move and its parts' moves let go, and the cut and the outline it draws with them
 function phoneMagicMoveOff(moves){
   for (const a of moves) a.cancel();
-  if (PB.cast) PB.cast.style.filter = "";
+  phoneMagicLetPageGo();
+  PB.cut[0].classList.remove("gliding");
+  PB.cut[0].style.filter = "";
 }
 // out of the top layer and back in its place in the drawer, a picture from
 // its words shown alone (view.solo) giving way to the words. one that glided
@@ -12239,7 +12796,6 @@ function phoneMagicBig(from){
   shade.getAnimations().forEach(a => a.cancel());
   shade.style.pointerEvents = "";
   if (!shade.matches(":popover-open")) shade.showPopover();
-  PB.el.setAttribute("popover", "manual");
   PB.view.expand(true);
   phoneMagicLift(true);
   // one that does not travel (reduced motion, or not drawn or not yet seen) is the
@@ -12255,18 +12811,26 @@ function phoneMagicBig(from){
 // shrinks back into its place in it (phoneMagicMove); the drawer going or the
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
-// has been put somewhere else on the page meanwhile
+// has been put somewhere else on the page meanwhile. one that glides back sets
+// off fitted to the cap it had (phoneMagicFit), and the drawer is fitted as it
+// lands, unless that leaves it a size other than the foot it was expanded with
+// (the window or its words changed meanwhile): then it is fitted afresh, with
+// the cap read again and the drawer fitted around it at once, so the card goes
+// down with the box and it lands at the size it glided to; one that does not
+// set off after all is fitted whole at once
 function phoneMagicSmall(glide, faded){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
-  const was = phoneMagicMoveStop();
+  const was = phoneMagicMoveStop(), going = !!glide && !!was;
   PB.view.expand(false);
   PB.el.classList.remove("full");
   phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
-  phoneMagicFit();
-  if (glide) phoneMagicMove(was);
-  if (!PB.move) PB.view.solo(null);
-  // the shade fading out takes no tap: the page under it is the person's again
+  phoneMagicFit(going);
+  if (going && PB.el.offsetHeight !== PB.foot) phoneMagicFit();
+  // the shade fading out takes no tap: the page under it is the person's again. it is set going
+  // before the box's move, so a move that waits for its first frames (a page, phoneMagicMove)
+  // holds the shade's fade with it and the two keep one clock. it goes when its fade has run
+  // (the timer is the fall-back, later than a start held for those frames)
   const shade = PB.shade, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
   shade.getAnimations().forEach(a => a.cancel());
@@ -12275,9 +12839,13 @@ function phoneMagicSmall(glide, faded){
     clearTimeout(PB.shadeDown);
     hide();
   } else {
-    shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
-    PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+    const fade = shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
+    const away = () => { clearTimeout(PB.shadeDown); shade.getAnimations().forEach(a => a.cancel()); hide(); };
+    fade.onfinish = () => { if (PB.shade === shade) away(); };
+    PB.shadeDown = setTimeout(away, time.duration + PB_SHADE_SLACK_MS);
   }
+  if (glide) phoneMagicMove(was);
+  if (!PB.move){ if (going) phoneMagicFit(); PB.view.solo(null); }
   const back = PB.bigFrom, now = document.activeElement;
   PB.bigFrom = null;
   if (!back || !back.isConnected || now === back || (now && now !== document.body && !PB.el.contains(now))) return;
@@ -12636,7 +13204,26 @@ function drawerSwapFirstFrame(playing){
   // sizes) changed. the box is taken out of the flow (expanded, it already
   // is), never off the page: one taken off is built and drawn again from
   // nothing, its picture and shadow with it, and the page's own frame in it
+  // the list's foot, read as the box face goes on, with the list still laid out, and what it
+  // stood on: the window, the section shown and its row count, and the pinned strip's cards.
+  // the box face lays no list out (display:none), so its fits read the foot with the whole list
+  // put back and laid out from nothing: at a pull from the right edge that was 14 to 16 ms as the
+  // face went on and 9 to 12 ms for the open's first fit, in the pull's first frames, with 534
+  // cards on the iPhone Simulator. those two take it from here (footKeptUse) while what it stood
+  // on is unchanged; it lasts that one touch or key, and every other fit reads afresh, the fit
+  // made once the drawer is out with it
+  let footKept = null;
+  const footStands = () => {
+    const pane = drawerPane(), strip = document.getElementById("tikpins");
+    return [tickets.clientWidth, document.body.clientHeight, pane?.dataset?.view, pane ? pane.children.length : -1, strip?.dataset.ids || ""].join("|");
+  };
+  keepListFoot = () => { footKept = tickets.classList.contains("boxface") ? null : { key: footStands(), at: listFootRead() }; };
+  for (const type of ["touchend", "touchcancel"]) addEventListener(type, () => { footKept = null; }, { capture: true, passive: true });
   const listFoot = () => {
+    if (footKeptUse && footKept && tickets.classList.contains("boxface") && footKept.key === footStands()) return footKept.at;
+    return listFootRead();
+  };
+  const listFootRead = () => {
     const out = tickets.classList.contains("boxface"), tiklist = document.getElementById("tiklist");
     const put = out ? [document.getElementById("tikhead"), tiklist] : [];
     const had = put.map(el => el.style.display), reach = tiklist.style.marginBottom;
@@ -12725,14 +13312,32 @@ function drawerSwapFirstFrame(playing){
   // the lift is the page's to write (liftList), with the drop and before any
   // run is planned, so the runs carry it; this says how far it is
   listLiftAt = () => reading().lift;
-  fitList = function(now){
+  // what the box face's fit stands on, read cheaply (no layout): the window, the section
+  // shown and how many rows it holds, the pinned strip's cards, and the box's own size. the
+  // fit is read at rest (warmList) with the drawer shut; a pull that finds all of it as it
+  // was at the last fit comes out on that fit, and the drawer's own fit as it settles is made
+  // all the same. a read that has to lay the whole hidden list out is 10 to 13ms with 530
+  // cards, and the pull's first frame, which the finger is waiting on, was the one that made it
+  let fitKey = null;
+  const fitStands = () => {
+    const pane = drawerPane(), strip = document.getElementById("tikpins");
+    return [tickets.clientWidth, document.body.clientHeight, pane?.dataset?.view, pane ? pane.children.length : -1, strip?.dataset.ids || "",
+      PB.el.style.width, PB.el.style.height, PB.view.big, appliedTop].join("|");
+  };
+  fitList = function(now, idle){
     if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
-    const at = fitRead(now);
+    const out = tickets.classList.contains("boxface");
+    const first = out && now && !idle && !tickets.classList.contains("live");
+    if (first && fitKey !== null && fitKey === fitStands() && listDrop) return;
+    footKeptUse = first;
+    let at;
+    try { at = fitRead(now); } finally { footKeptUse = false; if (first) footKept = null; }
     if (at.reach !== undefined && Math.abs(at.reach - listReach) > .01) reachList(at.reach);
     if (tickets.classList.contains("boxface") && !(Math.abs(at.most - PB.cap) <= .5)){
       phoneMagicFit();
       if (now) fitRead(true);
     }
+    fitKey = out ? fitStands() : null;
   };
 }
 </script>

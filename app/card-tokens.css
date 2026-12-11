@@ -26,9 +26,10 @@
      those links alone. 7.6:1 on white, 6.8:1 on the bubble grey and 5.5:1 on
      the answer's selection grey */
   --cardlink:#5535CC;
-  /* the same ink for a title no card has yet, at 72% on the card's white: 4.0:1
-     on white, so it still reads, and lighter than the link beside it */
-  --cardlink-wait:color-mix(in srgb, var(--cardlink) 72%, var(--card));
+  /* the same ink for a title no card has yet, at 55% on the card's white: 2.8:1
+     on white, so it still reads and is plainly a link, and is plainly lighter than
+     the link beside it (the 72% it had before looked like the same link) */
+  --cardlink-wait:color-mix(in srgb, var(--cardlink) 55%, var(--card));
   /* the answer's read-only caret and its selection (see "the answer's read-only
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
@@ -168,9 +169,10 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. a working card shows no | / - \ frame, since its clock
    ("0:00" from the moment it turns green) takes the place of the frame's
-   ::before (.timed, below). the restart cover's spinner, the update panel's and
-   Home's refresh marker still turn that frame, drawn in the title's ink in the
-   board's mono at the box's size, --cardspin-s.
+   ::before (.timed, below). the restart cover's spinner and the update panel's
+   still turn that frame, drawn in the title's ink in the board's mono at the
+   box's size, --cardspin-s. Home's refresh marker turns the same shared frames
+   in the "Last updated" line's own font, size and colour.
    in doing, where the sun is off, the clock of a green card takes the sun's
    place on both pages: it stands in the sun's own cell of the bar's grid,
    centred, so it shares the centre of the sun's mark by construction, and the
@@ -302,14 +304,15 @@
    conversation, which takes the work up by itself. the card stays green and its work clock
    stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
    white with fine diagonal stripes in the working green, its title and its stopped clock in a
-   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   softer ink, and the clock's own time beside the double arrow in the working green, with no edge,
    frame, ring or shade the other tickets lack, and nothing down its left side. the open card
    has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
    over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
    digits alone show the pause and nothing in the bar moves or changes width. every value of the
    look is here and nowhere else, so the look can be swapped in one place.
-   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
-   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   the ticket's mark is the "relay chevrons" mock's double arrow (two round-capped chevrons, stroke 2.6, in
+   a 12.404 by 11.808 box, the back one at .38 opacity and the front one solid) drawn as a mask in the
+   working green, so the back chevron shows the working green lighter. it is as tall as the digits are drawn: a round digit
    (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
    its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
    (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
@@ -336,8 +339,8 @@
   --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
   --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
   --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
-  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
-  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0.095 0.095 12.404 11.808' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.4 1.4 L6 6 L1.4 10.6' stroke-opacity='.38'/%3E%3Cpath d='M6.6 1.4 L11.2 6 L6.6 10.6'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 12.404 / 11.808); --pause-gap:.32em; --pause-lsb:.06em;
 }
 .trow.working.paused, .trow.working.waking{
   background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
@@ -723,9 +726,12 @@
   -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
 .cardmd .cardlink:hover{color:var(--cardlink); text-decoration:none}
 /* a title in [[ ]] that no card has yet (CardMarkdown): the card-link ink at lower strength, never
-   underlined and not a link, so a click or tap on it does nothing. it becomes a .cardlink once a
-   card has the title */
-.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none}
+   underlined, and still a link: a click or tap on it makes the card with that title and opens it
+   (cardLinkMake, card-logic.js). it becomes a .cardlink once a card has the title */
+.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none;
+  -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
+.cardmd .cardwait[data-wait]{cursor:pointer}
+.cardmd .cardwait:hover{color:var(--cardlink-wait); text-decoration:none}
 .cardmd .shot{display:block; max-width:100%; border-radius:calc(6 * var(--u)); margin:calc(8 * var(--u)) auto}
 .cardmd .shotgrid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   gap:calc(8 * var(--u)); margin:calc(8 * var(--u)) 0 calc(9 * var(--u)); align-items:start}
@@ -1000,26 +1006,43 @@
 }
 /* a message the reader sent with words speech to text put in the box still in
    it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
-   small microphone the same way, at the robot's size, room, drop and ink. it
-   stands right before the first word the reader dictated, on the mark
-   card-logic.js puts there (answeredDraw). a message that kept no such place
-   wears it after the quotes and code blocks it opens with (answeredGuess), or
-   else where answeredVia puts it, before the first of the written words, and
-   never before a picture, a player or a document the message starts with,
-   whose line holds the file alone as in any other message; a message with no
-   written words carries none. it is the record button's microphone (index.html,
-   m.html), Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md), one solid
-   shape in the robot's ink, still and with no red, drawn from its own bounds
-   (its 160 by 232 of the 256 it is drawn in) as tall as the line microphone it
-   took over from stood in the box, 20.6 of 24, and centred as that one was. a
-   message spoken on a voice call (via=voice) carries neither, and an agent's
-   wears the robot */
+   small microphone. it stands right before the first word the reader dictated,
+   on the mark card-logic.js puts there (answeredDraw). a message that kept no
+   such place wears it after the quotes and code blocks it opens with
+   (answeredGuess), or else where answeredVia puts it, before the first of the
+   written words, and never before a picture, a player or a document the message
+   starts with, whose line holds the file alone as in any other message; a
+   message with no written words carries none. it is the record button's
+   microphone (index.html, m.html), Phosphor's microphone-fill (MIT,
+   THIRD-PARTY-NOTICES.md), one solid shape in the robot's ink, still and with
+   no red, drawn from its own bounds (its 160 by 232 of the 256 it is drawn in)
+   and cut to them, so the box is the shape and nothing more: as tall as the line
+   microphone it took over from stood in the box, 20.6 of 24, which is 10.3 of the
+   large card's 15px type, written in the words' own type so the phone and the
+   small card carry it at their size. it is one space of the words' own type from
+   the word after it (the space ::after puts in, a no-break one) and from the
+   word before it (the space the reader's words already have there). the mark
+   holds white-space: nowrap, because the no-break space alone does not keep it
+   with its word: a browser still breaks a line between the mark's box and that
+   space, which leaves the mark alone at the end of a line and starts the next
+   one a space in. with nowrap the only place to break is before the mark, so it
+   goes down with its word, and a first word too long for the line stays beside
+   it and breaks at the line's edge. it stands with its bottom on the words'
+   baseline, the line the letters stand on. --mic-h is its height and --mic-rise
+   how far its bottom stands over the baseline; the other places to try are one
+   line each: centred on the lowercase letters, --mic-rise: calc((1ex - var(--mic-h)) / 2),
+   or as tall as the capitals and standing on the baseline, --mic-h: 1cap. a message
+   spoken on a voice call (via=voice) carries neither, and an agent's wears the
+   robot */
 .answmsg.dictated .answvia::before{
-  content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
-  margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 59.2% 85.83%;
+  --mic-h: calc(10.3em / 15); --mic-rise: 0px;
+  content:""; display:inline-block; width:calc(var(--mic-h) * 160 / 232); height:var(--mic-h);
+  vertical-align:var(--mic-rise);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
   pointer-events:none;
 }
+.answvia{white-space:nowrap}
+.answvia::after{content:"\00a0"}
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
    height, taller than the panel's air, with the arrow centred in it so it has
    the same clear room over it as under it. it stands at the foot both ways, cut
@@ -1107,8 +1130,29 @@
    card-logic.js), and the older ones dissolve at its top under the board's own ramp, --upband
    being how far it has scrolled. nothing is drawn while everything fits */
 .pendwrap > .sentwrap.scrolls > :last-child{margin-bottom:0}
+/* a bubble's room under it changes at once in the seat, never eased: while the seat scrolls the last
+   bubble's room is the seat's padding, so it changes whenever another bubble comes in after it, a bubble
+   joining the one under it (card-logic.js: sentMerge) becomes the last, or the seat starts or stops
+   scrolling, as it does when a long message is sent and the typing row falls back to one line. eased over
+   a third of a second, the seat's end walked under the flight and the merge while the end holder followed
+   it a pixel at a time: the bubbles stepped back against their glide or jumped up to 13px in one frame and
+   slid back, and the flight was aimed again on nearly every frame. a bubble opening or folding in the seat
+   keeps its own move */
+.pendwrap > .sentwrap > .answered{transition:--answ-fill var(--answ-move) var(--gentle)}
+.pendwrap > .sentwrap > .answered.motion{transition:transform var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle)}
+/* but the agent's sign coming in under the newest bubble, and going: in a seat that scrolls that bubble takes its
+   room back when the sign comes under it and gives it up once the sign has gone, and that is eased with the sign's
+   own row (.sentsign), so the bubbles rise and fall with it. at once, every bubble jumped 16px up in the frame the
+   sign was put in and 17px down in the frame it was taken out. the bubble the sign has just left keeps the ease
+   while its room goes (signgone, card-logic.js: signGone) */
+.pendwrap > .sentwrap > .answered:is(:has(+ .sentsign), .signgone){
+  transition:margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
+}
+.pendwrap > .sentwrap > .answered.motion:is(:has(+ .sentsign), .signgone){
+  transition:transform var(--answ-move) var(--gentle), margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
+}
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
-  padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
+  padding-bottom:calc(var(--seat-foot, var(--sp-s)) + var(--seat-tail, 0px));
 }
 .pendwrap > .sentwrap.scrolls{
   overflow-y:auto; overscroll-behavior:contain;
@@ -1124,13 +1168,18 @@
     rgba(0,0,0,1) var(--upband, 0px));
 }
 .box.footrun .pendwrap::before{
+  /* the answer's own fade at its foot, drawn over it for the run: the same three heights the mask is cut to
+     (--foot-fade-half, --foot-fade-top) and the same quarter points, so the fade does not change shape when the
+     run ends and the mask takes over */
+  --ft: var(--foot-fade-top, var(--replyfade)); --fh: var(--foot-fade-half, calc(var(--replyfade) * .49333));
   content:""; position:absolute; left:0; right:0; bottom:100%;
-  height:calc(var(--replyfade) + var(--foot-air, 0px)); pointer-events:none;
+  height:calc(var(--ft) + var(--foot-air, 0px)); pointer-events:none;
   background:linear-gradient(to bottom,
     color-mix(in srgb, var(--card) 0%, transparent) 0,
-    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--replyfade)*.28),
-    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--replyfade)*.62),
-    var(--card) var(--replyfade));
+    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--ft) - var(--fh) - (var(--ft) - var(--fh)) * .44737),
+    color-mix(in srgb, var(--card) 50%, transparent) calc(var(--ft) - var(--fh)),
+    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--ft) - var(--fh) * .77027),
+    var(--card) var(--ft));
 }
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
@@ -1379,7 +1428,7 @@
 .sentsign{
   --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
   align-self:flex-start;
-  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--sp-s, 0px)) var(--sign-in);
+  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--seat-foot, var(--sp-s, 0px))) var(--sign-in);
   pointer-events:none;
   display:block; height:calc(12 * 1.25 * var(--u));
   font:400 calc(12 * var(--u))/1.25 "SF Mono", ui-monospace, Menlo, monospace; color:#660000;
@@ -1403,7 +1452,9 @@
    the glide is the page exactly as it was.
    the print is for a new answer with nothing to glide with: its blocks come in
    from the top, each rising --print-rise over --print-move from nothing, fifty
-   milliseconds apart and all of them under way by the ninth. a reader who asked
+   milliseconds apart and all of them under way by the ninth. they come on the
+   board's ease-out, not the gentle curve, which barely moves for its first fifth
+   and so left the card empty for a moment. a reader who asked
    for no motion gets neither: the script swaps the page as it always did */
 :root{--turn-glide:.56s; --print-move:.38s; --print-rise:6px}
 .turnsheet{position:absolute; left:0; right:0; top:0; z-index:1; overflow:hidden;
@@ -1431,7 +1482,7 @@
 @keyframes turnsign{45%, to{opacity:0}}
 .turnpage.gliding > .sentwrap > .sentsign{animation:turnsign var(--turn-glide) var(--gentle) both}
 @keyframes cardprint{from{opacity:0; transform:translate3d(0, var(--print-rise), 0)}}
-.printing > *{animation:cardprint var(--print-move) var(--gentle) backwards}
+.printing > *{animation:cardprint var(--print-move) cubic-bezier(.22,1,.36,1) backwards}
 .printing > :nth-child(2){animation-delay:50ms}
 .printing > :nth-child(3){animation-delay:100ms}
 .printing > :nth-child(4){animation-delay:150ms}
@@ -1449,15 +1500,12 @@
    it there is to see */
 .answered.sent .attachment-video .attachment-name, .answered.sent .attachment-audio .attachment-name{display:none}
 
-/* ---- the quick note ------------------------------------------------------ */
-/* the note the person jots down, opened as one plain card in the middle of the
-   window over a veil that covers the board: that was chosen over a panel
-   at the side as the plainer of the two and the one the phone can show as it
-   is. the card carries nothing but the words and the caret. the desktop opens
-   it from its bottom right corner; the phone has no way in yet, and the rules
-   stand here so it can. the veil stands under the desktop's block caret (99),
-   so the caret still shows in the note, and over everything else the board
-   draws. at phone width the card sits near the top, so a keyboard coming up
+/* ---- the board's glass and veil ------------------------------------------ */
+/* the glass is the material of the board's own panes and pills, and the veil
+   is what covers the board under a pane laid over it (the settings page and
+   the boxes that ask something). the veil stands under the desktop's block
+   caret (99), so the caret still shows in a pane, and over everything else the
+   board draws. at phone width a pane sits near the top, so a keyboard coming up
    from below covers none of it */
 /* the veil dims the board by fifteen percent of the board's ink, the setting
    from the tuning mock: enough to say the board is covered, and the
@@ -1469,27 +1517,25 @@
   background:color-mix(in srgb, var(--ink) var(--qn-veil), transparent)}
 .qn-veil.open{display:grid; place-items:center; animation:qnveilin .14s ease-out}
 @keyframes qnveilin{from{background-color:transparent}}
-/* the material, worn by the opened card and by the peek in the desktop's
-   corner alike, so the peek is a piece of the same card. it is the board's own
+/* the material, worn by every pane, pill and menu of the board alike. it is the board's own
    glass in the spotify player's family (#magic1.filled in index.html), now with
    the see-through half back: a light white tint that lets what is behind show
    through, blurred and lifted, with the player's lighting over it.
    from the spotify player, value for value at --qn-edge 1: the 9px round, the
    grain, the corner rim light and the sheen in the same order, and the nine
-   line edge and shadow stack, with the hairline ring read from --qn-ring so the
-   one warning below can change it and nothing else.
+   line edge and shadow stack, with the hairline ring read from --qn-ring.
    the see-through half the player gave up when its face went opaque, and which
    the board's chat glass (--c3-glass in index.html) still wears: a backdrop
    blur(16px) saturate(180%), the numbers the player's own note records, which
    was then tuned in the mock to blur 15px and saturate 180%, with the
    lighting at twice the player's strength (--qn-edge 2). the player's third
    term, brightness(.98), is left off, since it only greys.
-   the face is where the note parts from both. the player's is an opaque tint,
-   the chat's a near clear .03 grey over a white canvas. a note floats over the
+   the face is where the glass parts from both. the player's is an opaque tint,
+   the chat's a near clear .03 grey over a white canvas. a pane floats over the
    whole board, words and colours and all, so its face is white at .77: about
    a quarter of what is behind comes through, which is the glass, and the rest
    is white enough that the words stay dark on light over anything (see the
-   text boost on .qn-card below for the numbers).
+   text boost on .sp-page below for the numbers).
    every value the person may want to tune is a custom property here, so the
    mock's sliders move exactly these: --qn-blur, --qn-sat, --qn-tint and
    --qn-edge, the last scaling every white highlight in the lighting at once */
@@ -1532,49 +1578,27 @@
     inset 0 2px 0 rgba(0,0,0,.045),
     var(--qn-inner-shadow),
     var(--qn-depth-shadow)}
-/* the one warning the note has: words on it that could not be saved. the rim
-   turns the board's own warning red while that is so and goes back the moment
-   a save lands. no words, nothing that outlives the trouble */
-.qn-glass.failed{--qn-ring:var(--must)}
-/* four by three, 480 by 360 where there is room, and smaller in the same shape
-   where there is not: never nearer than 16px to any edge of the window */
-.qn-card{box-sizing:border-box; display:flex; overflow:hidden; min-height:0;
-  position:relative; --qn-boost:.22;
-  width:min(480px, calc(100vw - 32px), calc((100vh - 32px) * 4 / 3));
-  width:min(480px, calc(100vw - 32px), calc((100dvh - 32px) * 4 / 3));
-  aspect-ratio:4 / 3}
 /* the text boost: a little more white behind where the words are, feathered so
    it never reads as a box, and stopping short of the edge so the rim stays the
-   clearest glass on the card. at .22 over the face's .77 it makes
-   the middle of the card white at about .82. worked in the web's own contrast
+   clearest glass on the pane. at .22 over the face's .77 it makes
+   the middle of the pane white at about .82. worked in the web's own contrast
    rule, the board's ink on the middle then stands at 15 to 1 over the veiled
-   board, and at 11 to 1 even with nothing but black behind the note; the rim,
+   board, and at 11 to 1 even with nothing but black behind the pane; the rim,
    without the boost, is still 9 to 1 over black. a blur of the board is never
    that dark, so the words read everywhere */
-.qn-card::before, .sp-page::before{content:""; position:absolute; inset:14px; border-radius:6px;
+.sp-page::before{content:""; position:absolute; inset:14px; border-radius:6px;
   background:rgba(255,255,255,var(--qn-boost)); filter:blur(10px); pointer-events:none}
-/* the field is the whole card and wears nothing of its own: every rule a page
-   gives its text boxes (a fill, a border, a focus ring, a floor and a cap) is
-   undone here, so the words sit straight on the glass. it is lifted over the
-   boost by being positioned after it. the air around the words is wide enough
-   that no letter reaches the rim light */
-.qn-text{flex:1; box-sizing:border-box; width:100%; height:100%; min-width:0;
-  min-height:0; max-height:none; margin:0; padding:22px 26px; overflow-y:auto;
-  position:relative; resize:none; outline:none; border:none; border-radius:inherit;
-  background:transparent; box-shadow:none;
-  font:15px/1.55 var(--sans); color:var(--ink)}
-.qn-text:focus{border:none; outline:none}
 @media (max-width:600px){
   .qn-veil.open{place-items:start center; padding-top:max(10px, env(safe-area-inset-top))}
 }
 @media (prefers-reduced-motion: reduce){
   .qn-veil.open{animation:none}
 }
-/* asked for less transparency, the note is a solid white card with the same
+/* asked for less transparency, the glass is solid white with the same
    rim and shadow: nothing shows through and nothing is blurred */
 @media (prefers-reduced-transparency: reduce){
   .qn-glass, #tikhead .tik-page::after{background-color:#fff; backdrop-filter:none; -webkit-backdrop-filter:none}
-  .qn-card::before, .sp-page::before{display:none}
+  .sp-page::before{display:none}
 }
 /* and a browser that cannot blur what is behind gets nearly solid white, since
    an unblurred board through a half clear face would sit under the words */
@@ -1618,10 +1642,10 @@
 }
 
 /* ---- the settings page --------------------------------------------------- */
-/* the board's own choices, on one page drawn in the quick note's glass, so the
+/* the board's own choices, on one page drawn in the board's glass, so the
    board is seen blurred through it. the desktop board seats it in a veil of its
-   own (.sp-veil), the quick note's veil, as a centred overlay seven tenths of the
-   window across and down with the note's own corners; the phone seats it as its
+   own (.sp-veil), the board's veil, as a centred overlay seven tenths of the
+   window across and down with the glass's own corners; the phone seats it as its
    right hand menu over the whole screen. the page itself is the same on both.
    wide, a column of sections stands on the left and the chosen section's
    settings on the right. narrow, which is the page's own width at or under the
@@ -1631,12 +1655,12 @@
 .sp-page{box-sizing:border-box; display:flex; flex-direction:column; min-height:0;
   border-radius:0; --qn-boost:.22; color:var(--ink); font:14px/1.4 var(--sans)}
 .sp-veil.open{display:block}
-/* the top rim is one line. the note's shadow stack draws it twice: a white
+/* the top rim is one line. the glass's shadow stack draws it twice: a white
    highlight on the first row and a faint dark band two rows deep, which shows
    as a second, grey line beneath the white one, and the two hide the grey ring
    that goes round the other three sides. both are left out here, so the ring is
    the top edge as well, and the rest of the stack, the bottom and side rims,
-   the inner glow and the outer shadow, is the note's own.
+   the inner glow and the outer shadow, is the glass's own.
    --sp-inset is the window's place on the desktop, how far in it stands from
    every edge of the board's window. a picture opened full screen is fitted in
    the same place (#picfull below), so the two never part */
@@ -2100,7 +2124,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    the Mac board's question when a newer version is out: the settings page's
    veil (the board's ink at 24%, fading in by its colour) over everything the
    board draws, the block caret included, and in its middle a box of the
-   board's glass (.qn-glass) with the quick note's text boost behind the words.
+   board's glass (.qn-glass) with the text boost behind the words.
    Yes is the bar's glass pill, the one home's "Open a new folder" wears, and
    Remind me later the same capsule with no glass, in the sub ink, filled with
    the list rows' ink shade under the pointer. on Yes the veil frosts: the
@@ -2660,7 +2684,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .tsqx svg{width:calc(8 * var(--u)); height:calc(8 * var(--u))}
 
 /* "Report to developer" (card-logic.js, openReport), the same on the Mac board and the
-   phone: one sheet in the middle of the window, in the board's glass over the note's
+   phone: one sheet in the middle of the window, in the board's glass over the
    veil, holding either a notice (an agent that stopped unexpectedly, a card the board
    turned down) with OK and "Report to developer", or the report as it will go, in a
    code block, with its seconds to cancel and then whether it went. it stands over
@@ -2938,3 +2962,9 @@ body.searchopen #searchpanel{visibility:visible; opacity:1; transform:none;
 #searchlist mark{background:none; color:var(--ink); font-weight:600}
 #searchlist .snote{padding:12px 12px 6px; font:400 13px/18px var(--sans); color:var(--sub)}
 #searchlist .srow + .snote, #searchlist .sgroup + .snote{padding-top:8px}
+
+/* a pinned ticket taken up and dragged along the strip (pinSortBegin, card-logic.js): it rises
+   as the open ticket does (--lift) and the pointer holds it; nothing else about it changes */
+#tikpins.pinsort, #tikpins.pinsort *{user-select:none; -webkit-user-select:none}
+#tikpins.pinsort .trow{cursor:grabbing}
+#tikpins .trow.pinlifted{box-shadow:var(--lift); z-index:3}

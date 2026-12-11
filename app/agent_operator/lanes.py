@@ -171,10 +171,14 @@ in INTRO; in a line above its next card when it was set up before the names (the
 record's told: the name and day it was last told), when its name changes with a
 switch of its model or effort, and when a new day's date code comes, once each
 (_lead); a compaction of its conversation clears told, so the next card says it
-again. The operator does not make or check a worker's name: the agent gives it, as
-the first line of the worker's brief and the start of the call's description, which
-is what the operator keeps for the worker (below), so its wind-down, crash and
-late-work messages name workers by their code names.
+again. INTRO also names the agent's harness's cheaper model, which its merge workers
+and its workers' helpers run on (agents.py, cheaper_model; cheaper_line), or says none
+is named; the record's told holds the line it was last told, and a line above its next
+card tells it once when the line changes (TOLD_CHEAPER). The operator does not make or
+check a worker's name: the agent gives it, as the first line of the worker's brief
+and the start of the call's description, which is what the operator keeps for the
+worker (below), so its wind-down, crash and late-work messages name workers by
+their code names.
 
 The agent model setting. The board's answer to each poll carries what the person
 picked in Settings, Default orchestrator: the model (model: a value of
@@ -495,7 +499,7 @@ waited for, as in the handoff turn below; a worker's own request is asked on
 its card as any worker's. The record's handoff says winding, with each note's worker,
 card and file (notes), and the conversation takes cards again meanwhile, past
 the threshold. No result is posted for a worker that ended stopped, or that
-left its note in the run that ended (_noted_in_run: a run the agent carried on
+left its note in the run that ended or paused (_noted_in_run: a run the agent carried on
 after its note was written, which ends with no new note, is a result; a pause
 is no end, so the run that goes on after it counts from the run that paused); a
 worker that was stopped is marked so in its note's entry (stopped,
@@ -1050,8 +1054,8 @@ worker's report back to the agent, the worker's task, whose last run it is
 report handed back before Claude Code says its worker ended is the worker's end
 (acp.py), told before the cycle, and a reply the agent posted on the card in that
 cycle (_read_ref, since) means nothing more is posted. A cycle that handed back a
-worker's report and matched no result (a worker that only paused) is for that
-worker's card (_handed_card), so what it starts is that card's. A hand-back
+worker's report and matched no result (a worker stopped for the handoff, say) is for
+that worker's card (_handed_card), so what it starts is that card's. A hand-back
 names the worker's task, not a run, and answers every end of that worker still
 waiting (a worker a SendMessage call carried on after it ended has two): neither is
 told to the agent again, and a worker whose ends were not answered is told of once.
@@ -1066,16 +1070,26 @@ naming the card and the work (cards.late_text), whose answer is posted on the
 card (an end with no card known is told in a message with no card,
 cards.unplaced_text, whose answer is posted nowhere), measured against the card's last reply as it was when the worker ended,
 so a reply the agent posted there since keeps it off. Nothing is posted for a
-worker that was stopped, and nothing for an end Claude Code reports while the
-worker only waits on background work of its own (acp.PAUSED): it runs on, in
-the record too, and its next end is its real one, whether Claude Code reports
+worker that was stopped, except one the agent stopped in the cycle that hands its
+report back before Claude Code said it ended: that cycle's words are posted as for
+the hand-back (_stopped). An end Claude Code reports while the worker only waits on
+background work of its own (acp.PAUSED) is no end: the worker runs on and counts, in
+the record too, and its card stays green; but its report was handed back, so the
+pause has a result as an end has (_paused), whose cycle, or message once no cycle
+answered it, posts what the agent wrote on the worker's card by the rules above (a
+stop of the worker in that very cycle included, and none for one that left its
+handoff note), and the record holds no ended entry for it until the worker is
+stopped, which makes it the result of a report whose worker was stopped, as the
+message that tells of it then says (_stopped). Its next end is its real
+one, whether Claude Code reports
 it (a later run's end, or killed, failed or stopped: a TaskStop, the agent's
 interrupt, a session/cancel) or only its list of live tasks no longer holds
 the worker or anything below it for a minute (acp.WAKE_GAP, the time Claude Code
 gives itself to wake a waiting worker), which ends it as completed, once, and has the
 agent told as for any end no cycle answered, measured against the card's last reply
-as it was when the worker paused (_read_pause), so the result the agent posted itself
-in the meantime is not posted a second time. A result waiting to be posted or told
+as it was when the worker paused (_read_pause), so a result the agent posted itself
+in the meantime is not posted a second time, while the operator's own post of what it
+wrote at the pause keeps nothing off the card (_own_ref). A result waiting to be posted or told
 whose card has had another reply since its worker ended (none of the operator's own)
 can never be posted, so it is let go at once, and its card's green ends: the board's
 answer to each list of cards with work running names each card's last reply
@@ -1176,7 +1190,9 @@ which the board puts to this operator as a question of its poll,
 agent_operator.answer_ask, Lanes.move_worker, Orchestrator.move_worker): the call
 changes this record of which card the subagent is for and nothing else, as the
 take does as one starts, so the same lookups follow it (_card_for: the result,
-the requests, the blocked steps, the record), for all its runs (_task_cards), and
+the requests, the blocked steps, the record), for all its runs (_task_cards), its
+results not posted yet go with it (a paused worker's, whose report the cycle open
+now may be handing back: _move_results), and
 the board's rules hear it started on the new card; with also it keeps counting
 for the cards it counted for (_task_also), which the lane's list names beside the
 new one (live_cards). Which cards are green follows from that list alone: the
@@ -1400,6 +1416,7 @@ from pathlib import Path
 
 import acp
 import agents
+import attachments
 import cards
 import coauthor
 import explain
@@ -1549,7 +1566,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - A card's title is its name, not a summary: about four words, in the person's own words where they have them, with no cause or claim. This counts for a card you make with /create, whose body's first line is its title. The runbook's Titles section has examples.
 - The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
-{naming}
+{cheaper}{naming}
 
 The first card for you follows. Answer it by these rules."""
 
@@ -1580,6 +1597,26 @@ TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you star
             "({worker_shown} to the person), the number among the workers you started: " + WORKER_COUNT + ". In "
             "words the person reads, such as a reply or a note, name yourself and your workers by the shown form "
             "({shown} for you); the code name is for the board's calls, your briefs and file names.")
+
+# the line of INTRO that names the agent's harness's cheaper model (agents.py, cheaper_model), which a worker that
+# merges finished work and the helpers a worker starts for checks and file scans run on (the runbook's Delegation
+# section says which workers, and names no model). {name} is the model's name, {call} what to pass to start a worker
+# on it and {unnamed} one of the two sentences below. agent-facing. A harness with no such model, or a conversation
+# already on it or on a lighter one, gets CHEAPER_NONE: today's way, every worker on its own model and the review agent
+# merging too. When the program was started with the variable that sets a subagent's model when it names none
+# (agents.py, subagent_env), the lines tell the agent to pass its own model ({own}) for builds, research and reviews
+CHEAPER = ("- Your harness's cheaper model is {name}: start a worker on it by passing the model \"{call}\". {unnamed} "
+           "The runbook's Delegation section says which workers run on it.")
+CHEAPER_UNNAMED = ("A subagent that names no model runs on your own model, so name none for builds, research and "
+                   "reviews.")
+CHEAPER_UNNAMED_SET = ("A subagent that names no model starts on it too, so pass \"{own}\", your own model, for "
+                       "builds, research and reviews.")
+CHEAPER_NONE = ("- No model cheaper than yours is named for your harness: every worker runs on your own model, and the "
+                "review agent also merges (the runbook's Delegation section).")
+CHEAPER_NONE_SET = " Pass \"{own}\" when you start one: a subagent that names no model starts on {name}."
+# above a later card of a conversation that was last told another line (or none); agent-facing. With a new code name,
+# TOLD_RENAMED comes first and the line follows it alone
+TOLD_CHEAPER = "Facilitator's operator now tells you which model merge workers and helpers run on:\n"
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in
@@ -1616,21 +1653,88 @@ def previous_line(name=None):
     return PREVIOUS_LINE % (", %s," % name if agent_names.is_code_name(name) else "")
 
 
-def name_words(name, day):
+def name_words(name, day, example=EXAMPLE_WORKER):
     """What NAMING, TOLD_RENAMED and TOLD_DAY are filled with for a conversation
     named name on the day whose date code is day: the name and the day, the name
     as the person sees it (agent_names.shown_name), and a worker's name made as the
-    rule makes it (EXAMPLE_WORKER, the day's date code, number 1) with that name
-    as the person sees it and as a file is named."""
-    worker = "%s/%s" % (name, agent_names.joined(*EXAMPLE_WORKER, day, 1))
+    rule makes it (example, the model and effort of the worker it is shown with:
+    EXAMPLE_WORKER, or example_worker's answer; the day's date code, number 1) with
+    that name as the person sees it and as a file is named."""
+    worker = "%s/%s" % (name, agent_names.joined(*example, day, 1))
     return {"name": name, "day": day, "shown": agent_names.shown_name(name), "worker": worker,
             "worker_shown": agent_names.shown_name(worker), "file": worker.replace("/", "_")}
 
 
-def intro_text(project, lane, name, day):
+def intro_text(project, lane, name, day, cheaper=None, example=EXAMPLE_WORKER):
     """INTRO for a conversation of the project's lane, naming it (name) and
-    today's date code (day)."""
-    return INTRO.format(project=project, lane=lane, naming=NAMING.format(**name_words(name, day)))
+    today's date code (day); cheaper, when given, is the line naming its
+    harness's cheaper model (cheaper_line), put before the code name's lines;
+    example is the model and effort a worker's name is shown with (name_words)."""
+    return INTRO.format(project=project, lane=lane, cheaper=cheaper + "\n" if cheaper else "",
+                        naming=NAMING.format(**name_words(name, day, example)))
+
+
+def _call(row):
+    """What to pass to start a worker on the model of an agent_names.MODELS row:
+    the agent's short id for it where it has one (sonnet, opus, fable), else its
+    id (gpt-6.1-sol)."""
+    return row[3] or row[0]
+
+
+def _model_row(text):
+    """The agent_names.MODELS row whose id or short id is text, or None."""
+    return next((m for m in agent_names.MODELS if text in (m[0], m[3])), None)
+
+
+def cheaper_for(entry, word):
+    """The agent_names.MODELS row (id, harness, name, short id, first version) of
+    the agent entry's cheaper_model, when a conversation on a model of class word
+    is told of it (word is in the entry's cheaper_than) and the pinned program
+    offers it; else None, for an entry with none, a conversation on the cheaper
+    model or on a lighter one, and a model the pin does not know."""
+    entry = entry if isinstance(entry, dict) else {}
+    wanted = entry.get("cheaper_model")
+    if not wanted or word not in (entry.get("cheaper_than") or ()):
+        return None
+    row = next((m for m in agent_names.MODELS if m[0] == wanted), None)
+    return row if row is not None and agent_names.offered(row) else None
+
+
+def own_call(full_model, word):
+    """What to pass to start a worker on the conversation's own model: its short
+    id or id in agent_names.MODELS (_call) when the list has the model's full
+    id (full_model), else its class (word)."""
+    row = next((m for m in agent_names.MODELS if m[0] == full_model), None)
+    return _call(row) if row is not None else word or full_model or "your own model"
+
+
+def cheaper_line(entry, word, own, variable=None):
+    """The line of INTRO about the cheaper model, for a conversation on a model of
+    class word (cheaper_for): CHEAPER, with the cheaper model's name and what to
+    pass for it, or CHEAPER_NONE. own is what to pass for the conversation's own
+    model (own_call);
+    variable is what the program was started with its subagent_env set to
+    (Orchestrator.subagent_model), or None: with it set, a subagent that names no
+    model starts on the cheaper model, which the line says, and tells the agent to
+    pass its own model for builds, research and reviews."""
+    row = cheaper_for(entry, word)
+    if row is None:
+        shown = _model_row(variable) if variable else None
+        return CHEAPER_NONE + (CHEAPER_NONE_SET.format(own=own, name=shown[2] if shown else variable)
+                               if variable else "")
+    unnamed = CHEAPER_UNNAMED_SET.format(own=own) if variable else CHEAPER_UNNAMED
+    return CHEAPER.format(name=row[2], call=_call(row), unnamed=unnamed)
+
+
+def example_worker(entry, word, full_model):
+    """(model id, effort) a worker's name is shown with in NAMING and the lines
+    that repeat it (name_words): the entry's cheaper model when one applies to a
+    conversation on class word (cheaper_for), else the conversation's own full
+    model (full_model), else EXAMPLE_WORKER; at xhigh. So the example is never
+    another harness's model."""
+    row = cheaper_for(entry, word)
+    model = row[0] if row is not None else full_model if isinstance(full_model, str) and full_model else None
+    return (model, EXAMPLE_WORKER[1]) if model else EXAMPLE_WORKER
 
 
 def local_time(at):
@@ -1922,13 +2026,15 @@ class _Result:
     after the card's turn, to be posted on the card (Orchestrator._post_result):
     the card (None while not known), the run of the worker's end it is for
     (None for one written in answer to a message, _tell_late), the worker's key
-    and name, how its work ended, when that was (clock), and its state:
+    and name, how its work ended (acp.PAUSED for a pause, whose worker runs on:
+    _paused), when that was (clock), and its state:
     "pending" (not written, or not posted yet), "posting", "posted", "answered"
     (the card had another reply first), "held" (words came on the card first),
     "woken" (the agent is told of it in a message, whose _Result takes its
     place), or "dropped" (nothing is posted for it). One made for a worker's
     end (a key) is kept in the record's workers, marked ended, until it
-    settles."""
+    settles; one made for a pause is not, until its worker is stopped
+    (_stopped, which makes its status the stop's)."""
 
     def __init__(self, card, run=None, key=None, name=None, status=None):
         self.card, self.run, self.key, self.name, self.status = card, run, key, name, status
@@ -1946,8 +2052,8 @@ class _Result:
         self.cause = None       # so, with what stopped it (cards.late_text)
         self.since = None       # when the cycle that handed the worker's report back opened (acp.Cycle.opened), for
                                 # a worker whose report came before Claude Code said it ended (_read_ref)
-        self.kept = None        # the card's last reply as read when the worker paused, for the worker's real end
-                                # (_pause_refs), which is measured from there, not from the end
+        self.kept = None        # the card's last reply as read when the worker paused, for the pause's own result
+                                # and the worker's real end (_pause_refs), which are measured from there
 
 
 class _Binding:
@@ -1998,6 +2104,8 @@ class Orchestrator:
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self._started_on = None         # the model the program was started on (_launch, start_env) until the first set-up
                                         # after that start has looked at it (_set_up), or None
+        self.subagent_model = None      # what the program was started with its subagent_env set to (the cheaper model's
+                                        # short id, _launch), or None when it was not set
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.node_folder = None         # the Node folder its program runs on (the one node_from names), or None
@@ -2117,11 +2225,17 @@ class Orchestrator:
                                         # been renamed since and the next message is to say so (_take_move)
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
+        self.attachments = None         # the lane's attachments folder its session was opened with (_directories), or None
+        self._shelf = None              # the attachments.Shelf that places the files a message names, made by _shelf_of
+        self._shelf_lock = threading.Lock()     # one thread makes the shelf
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
         self._run_starts = {}           # a worker's key -> when its latest run started (time.time(), _noted_in_run)
         self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
         self._pause_refs = {}           # a paused worker's ID -> {run, card, ref, answered, ready}: its card's last reply
                                         # as read at the pause, which its real end is measured against (_read_paused)
+        self._stops = {}                # a worker's ID -> {key, card, run, name, call, status, at} of its stop inside a
+                                        # cycle of the agent's own, until that cycle ends (_stopped, _cycle_ended); under
+                                        # _ask_lock
         self._tied_now = {}             # the key of each worker running at the last look (live_split) -> the cards it is
                                         # tied to, for the cards of workers the handoff's notes do not name (note_work)
         self._pause_stale = False       # brought back from a record whose paused field was set: the next turn that ends
@@ -2193,10 +2307,10 @@ class Orchestrator:
                     fresh["past_sessions"] = past[-PAST_KEPT:]
                 self.owner.record.put(fresh)
         except acp.AcpError as problem:
-            reason = _short(str(problem))
+            reason = self._start_refusal(table, problem)
         if reason is not None:
             self.client.close()
-            raise Refusal(cards.START_STOPPED % (self._label(table), reason), "stopped")
+            raise reason
         # what the agent is goes with its first card, made then (_hand_over); the record stays on the
         # previous conversation, whose name the first message says it continues, until this one answers
         if previous is not None and wake is None and notes:
@@ -2317,7 +2431,8 @@ class Orchestrator:
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
                           on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
-                          on_subagent=self._subagent_started, on_correction=self._corrected)
+                          on_subagent=self._subagent_started, on_correction=self._corrected,
+                          one_turn=bool((self.table.get(self.agent) or {}).get("one_turn")))
 
     def _corrected(self, line):
         """Claude Code's own list or state, or Codex's own word, set a count right (acp.Client.reconcile): one line in
@@ -2539,7 +2654,7 @@ class Orchestrator:
                 except acp.AcpError as problem:
                     if acp.not_found(problem):
                         return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
-                    if tries >= PICK_UP_TRIES or self.stopping.is_set():
+                    if tries >= PICK_UP_TRIES or self.stopping.is_set() or self._signed_out(known, problem):
                         raise
                     self.owner.note("session/%s failed (lane %s, try %d of %d): %s; trying again with a new program"
                                     % (how, self.lane, tries, PICK_UP_TRIES, _short(problem)))
@@ -2560,8 +2675,24 @@ class Orchestrator:
                     self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
-                return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+                return self._start_refusal(table, problem)
             return None
+
+    def _start_refusal(self, table, problem):
+        """The Refusal for a session that did not open or come back: the person's own program saying it is not
+        signed in (_signed_out: agy's "Authentication required") is a sign-in problem, kind "sign-in", in the
+        words of cards.SIGNED_OUT; any other failure is a program that did not start (cards.START_STOPPED)."""
+        if self._signed_out(table.get(self.agent) or {}, problem):
+            return Refusal(cards.SIGNED_OUT % self._label(table), "sign-in")
+        return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+
+    @staticmethod
+    def _signed_out(entry, problem):
+        """Whether problem is the person's own program (an entry with own: agy) saying it is not signed in
+        (acp.sign_in_refused). Only there: Claude Code's and Codex's sign-ins are read before every start, and
+        their adapters' own "Authentication required" (a gateway or organisation sign-in, a login gone since
+        the read) stays a program that did not start, tried again on a pick-up, as before."""
+        return bool(entry.get("own")) and acp.sign_in_refused(problem)
 
     def _effort(self, entry, setting, pick):
         """The effort a session is set to by the agent model setting (setting,
@@ -2602,7 +2733,14 @@ class Orchestrator:
         self.model_id = listed if isinstance(listed, str) and listed else None
         self.full_model = self._full_model(item, pick, model)
         mode = self._mode(entry, was)
-        if effort is not None and effort not in self.client.offers("thought_level"):
+        offered = self.client.offers("thought_level")
+        if effort is not None and effort not in offered and (entry.get("effort_as") or {}).get(effort) in offered:
+            # an agent that offers no such level and says which of its own stands in for it (agy 1.5.25 offered
+            # no max: xhigh)
+            stood = entry["effort_as"][effort]
+            self.owner.note("the agent offers no %s effort, so it is set to %s (lane %s)" % (effort, stood, self.lane))
+            effort = stood
+        if effort is not None and effort not in offered:
             self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
             effort = None
         if effort is not None:
@@ -2687,22 +2825,36 @@ class Orchestrator:
 
     def _directories(self):
         """The folders a session is opened with beside the project's, after
-        initialize: the lane's own handoffs folder and no other, made when it
-        is not there yet (handoff_folder), when the agent offers added folders
-        (acp.offers_directories); else None. The folder given is kept
+        initialize: the lane's own handoffs folder and its own attachments
+        folder (where the files a message names are put, _attach) and no
+        other, each made when it is not there yet (handoff_folder,
+        attachments.lane_folder), when the agent offers added folders
+        (acp.offers_directories); else None. The handoffs folder given is kept
         (handoffs), and why none was (_handoffs_why), for the handoff
-        (_handoff_places)."""
+        (_handoff_places); the attachments folder is kept too (attachments).
+        A file a message names is still placed and named when the attachments
+        folder could not be given to the session (_attach)."""
         self.handoffs = None
+        self.attachments = None
         if not acp.offers_directories(self.client.capabilities):
             self._handoffs_why = "its agent offers no added folders for a session, so it was not given the " \
                                  "project's handoffs folder"
             return None
+        folders = []
         path, why = handoff_folder(self.owner.folder, self.lane, self.project, now())
         if path is None:
             self._handoffs_why = why
-            return None
-        self.handoffs, self._handoffs_why = path, None
-        return [path]
+        else:
+            self.handoffs, self._handoffs_why = path, None
+            folders.append(path)
+        path, why = attachments.lane_folder(self.owner.folder, self.lane)
+        if path is None:
+            self.owner.note("the agent of lane %s was not given the project's attachments folder: %s"
+                            % (self.lane, why))
+        else:
+            self.attachments = path
+            folders.append(path)
+        return folders or None
 
     def _meta(self, entry, pick):
         """What a session is opened with: the Lanes' session_meta, and, when the
@@ -2797,7 +2949,11 @@ class Orchestrator:
         when start names the model the session is to be set up on, the entry's
         start_env set to it, which the agent's program reads before any setting
         of the person's own (agents.py). The variable reaches the commands the
-        agent runs too, as MARK_ENV does."""
+        agent runs too, as MARK_ENV does. When the entry names a subagent_env
+        and start is a model its cheaper_model is cheaper than, that variable is
+        set to the cheaper model's short id too (subagent_model), so a subagent
+        that names no model starts on it; the operator's own environment never
+        passes one on (acp.KEEP)."""
         node_from = getattr(self.owner, "node_from", None)
         downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
@@ -2812,9 +2968,17 @@ class Orchestrator:
         # the program is the Node, then the adapter's entry: the Node's folder is <folder>/bin/node's
         self.node_folder = str(Path(argv[0]).parent.parent) if node_from is not None and argv else None
         self.launched = True
-        name = (table.get(self.agent) or {}).get("start_env")
+        entry = table.get(self.agent) or {}
+        name = entry.get("start_env")
         started = {name: start} if name and start else {}
         self._started_on = start if started else None
+        # a subagent that names no model starts on the cheaper model when the program is started on a model the
+        # cheaper one is cheaper than (cheaper_for); the first message says so (cheaper_line)
+        helper = entry.get("subagent_env")
+        row = cheaper_for(entry, agent_names.agent_class(start)) if helper and start else None
+        self.subagent_model = _call(row) if row is not None else None
+        if self.subagent_model:
+            started[helper] = self.subagent_model
         return argv, {**env, **started, MARK_ENV: "1", **lane_env(self.owner, self.lane),
                       **coauthor.environment(self.owner.folder, self.owner.coauthor)}
 
@@ -3428,7 +3592,9 @@ class Orchestrator:
         """Send text to the agent for a hand-over, its turn tied to it, and return the turn.
         A message for a card sent while turns on other cards are open opens with the lines
         naming the cards the agent's turn may hold (_bundled). Each message is numbered in the
-        order sent (hand.sent)."""
+        order sent (hand.sent). The files the text names are put on this computer first (_attach); the
+        text sent is not kept."""
+        text = self._attach(hand, text)
         if not getattr(hand, "passed", False):
             self._doc_aged()
         with self._sending:
@@ -3438,6 +3604,44 @@ class Orchestrator:
             turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
             hand.turns.append(turn)
         return turn
+
+    def _shelf_of(self):
+        """(the shelf that places this lane's files, None), or (None, why) when the lane's attachments folder
+        cannot be made, which is tried again at the next message. The shelf is made once and kept, but made
+        again when its folder is gone (removed by hand while the operator runs), so a placement never fails
+        for a folder that is no longer there."""
+        with self._shelf_lock:
+            if self._shelf is not None and os.path.isdir(self._shelf.folder):
+                return self._shelf, None
+            self._shelf = None
+            path, why = attachments.lane_folder(self.owner.folder, self.lane)
+            if path is None:
+                return None, why
+            self._shelf = attachments.Shelf(path, self.owner.attachment_source(self.lane), note=self.owner.note,
+                                            lane=self.lane)
+            return self._shelf, None
+
+    def _attach(self, hand, text):
+        """text with each file the person attached (a line of /uploads/NAME words) replaced by a line giving
+        the file's place on this computer, the file put there first (attachments.Shelf.render); a file that
+        could not be put there is named with the reason. Nothing changes for a hand-over with no card or a
+        text with no such address, which come back as they are.
+
+        Done here, because every message for a card passes _prompt (the first, more words, a resend, a
+        message after a network failure, a message after a crash), so none can miss it. On the thread that
+        sends, so the lane's next cards wait for the downloads, as they wait for the turn itself; the
+        total time is bounded (attachments.MESSAGE_TOTAL). The text is made new at each send:
+        hand.text keeps the board's words."""
+        card = getattr(hand, "card", None)
+        if card is None or not isinstance(text, str) or attachments.ADDRESS not in text:
+            return text
+        until = time.monotonic() + attachments.MESSAGE_TOTAL
+        shelf, why = self._shelf_of()
+        if shelf is None:
+            self.owner.note("the files of card %s were not put on this computer for lane %s: %s"
+                            % (card, self.lane, why))
+            return attachments.missing_all(text, why)
+        return shelf.render(card, text, until)
 
     def _doc_aged(self):
         """A message goes to this conversation while its record's handoff says its doc is kept: fresh due, it ended
@@ -3630,13 +3834,18 @@ class Orchestrator:
         (intro_text, then the handoff's line and text, then the project's lessons
         file, when the agent was given the handoffs folder); else, from the record's
         told ({name, day}), the code names given in a line, a rename, or a new
-        day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY).
-        (None, None) when it was told it all."""
+        day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY), and
+        the line about its harness's cheaper model (cheaper_line), when it is not
+        the one it was last told (TOLD_CHEAPER; after TOLD_RENAMED it follows
+        alone, and TOLD_NAMES carries it). (None, None) when it was told it all."""
         name, day = self.name, agent_names.date_code(local_time(now()))
-        told = {"name": name, "day": day}
+        entry = self.table.get(self.agent) or {}
+        cheaper = cheaper_line(entry, self.word, own_call(self.full_model, self.word), self.subagent_model)
+        example = example_worker(entry, self.word, self.full_model)
+        told = {"name": name, "day": day, "cheaper": cheaper}
         if intro:
             previous, was = intro
-            text = intro_text(self.project, self.lane, name, day)
+            text = intro_text(self.project, self.lane, name, day, cheaper, example)
             if previous is not None:
                 text += "\n\n" + previous_line(was) + "\n\n" + previous.strip()
             if self.handoffs is not None:
@@ -3644,13 +3853,19 @@ class Orchestrator:
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
-            return TOLD_NAMES.format(**name_words(name, day)), told
+            return TOLD_NAMES.format(**name_words(name, day, example)) + "\n" + cheaper, told
         lines = []
         if known["name"] != name:
-            lines.append(TOLD_RENAMED.format(**name_words(name, day), model=self.model))
+            lines.append(TOLD_RENAMED.format(**name_words(name, day, example), model=self.model))
         if known["day"] != day:
-            lines.append(TOLD_DAY.format(**name_words(name, day)))
-        return (" ".join(lines), told) if lines else (None, None)
+            lines.append(TOLD_DAY.format(**name_words(name, day, example)))
+        text = " ".join(lines)
+        if known.get("cheaper") != cheaper:
+            if known["name"] != name:
+                text += "\n" + cheaper                 # TOLD_RENAMED says the conversation's model changed
+            else:
+                text += ("\n" if text else "") + TOLD_CHEAPER + cheaper
+        return (text, told) if text else (None, None)
 
     def _take_move(self):
         """The line telling the agent its project's folder was renamed, once: it
@@ -5256,12 +5471,36 @@ class Orchestrator:
                 told = one.get("id") or one.get("name") or str(key)
         if told is not None:
             self._work_event("worker", "started", card, told)
+        self._move_results(key, task, card)
         self._record_workers()
         self._live()
         self._report_workers()
         self.owner.note("moved a worker to the card the agent named for it%s (lane %s)"
                         % (", which it also keeps counting for its other cards" if keep else "", self.lane))
         return True, {"ok": True, "from": before}
+
+    def _move_results(self, key, task, card):
+        """A worker moved to card (move_worker): its results not posted yet and not being posted (a pause's, whose
+        worker waits on work of its own, or an earlier run's end) go there with it, so what the agent writes about
+        them, in the cycle that hands its report back too, is posted there. Each is made again for card, whose last
+        reply is read afresh (_read_ref); the one it replaces is posted nowhere."""
+        made = []
+        with self._results_cv:
+            for i, old in enumerate(self._results):
+                if old.state != "pending" or old.card == card or old.key is None \
+                        or not (old.key == key or (task and old.ident == task)):
+                    continue
+                new = _Result(card, old.run, old.key, old.name, old.status)
+                new.at, new.ident, new.call, new.since = old.at, old.ident, old.call, old.since
+                new.restarted, new.cause = old.restarted, old.cause
+                old.state = "dropped"
+                self._results[i] = new
+                made.append(new)
+            self._results_cv.notify_all()
+        for result in made:
+            thread = threading.Thread(target=self._read_ref, args=(result,), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
@@ -5307,7 +5546,9 @@ class Orchestrator:
         ended, until its result settles (see _Result): the agent's cycle that
         answers its end, or a message telling the agent of it, posts it, or it
         is dropped or held; so a quit between the end and the post does not
-        lose it. At most ENDED_KEPT of those are kept, the newest."""
+        lose it. At most ENDED_KEPT of those are kept, the newest. A pause's
+        result is not one of them (_paused) while its worker still runs, and is
+        once the worker was stopped (_stopped)."""
         if reconcile and not self.stopping.is_set():
             self._reconcile()
         with self._record_workers_lock:
@@ -5317,8 +5558,10 @@ class Orchestrator:
                 kept = [{"card": self._card_for(key, one.get("id"), one["tag"], wait=False), "name": one["name"], **{
                     name: one[name] for name in ("id", "call", "path") if one.get(name)}}
                     for key, one in self._workers.items()]
+                # a pause's result is no end: its worker is kept above, still running (_paused), unless it was stopped
+                # since, which made the result's status the stop's (_stopped)
                 waiting = [r for r in self._results if r.key is not None and r.card is not None
-                           and r.state in ("pending", "posting")]
+                           and r.state in ("pending", "posting") and r.status != acp.PAUSED]
             if len(waiting) > ENDED_KEPT:
                 self.owner.note("more than %d ended workers' results wait to be posted; the oldest are no longer "
                                 "kept in the record (lane %s)" % (ENDED_KEPT, self.lane))
@@ -5335,7 +5578,8 @@ class Orchestrator:
     def _worker_ended(self, key, info, status):
         """A worker ended (on the client's reader thread), matched by the
         exact id of the call that started it (acp.py). Nothing is posted for
-        one that was stopped (STOPPED), nor for one stopped for a handoff that
+        one that was stopped (STOPPED), except in the cycle that hands its report
+        back (_stopped), nor for one stopped for a handoff that
         left its note (_noted_in_run); for any other, what the agent writes about
         it is to be posted on its card: the agent's own cycle that answers its
         end (_cycle_ended), else a message telling the agent of it once it is
@@ -5347,20 +5591,11 @@ class Orchestrator:
         has no result, its card stays on the list of cards with work running, and
         the agent is told to carry it on once the connection is back (_drop,
         _tell_dropped). An end that is only a pause (acp.PAUSED: the worker waits on background
-        work of its own) is none: the worker runs on, and nothing is posted
-        or told for it; its next end is its real one, measured from the
-        card's last reply as it was at the pause (_read_pause), so what the
-        agent posted on the card itself since, the hand-back of its report
-        included, means nothing more is posted or told."""
+        work of its own) is no end: the worker runs on and counts, and its
+        next end is its real one (_paused); what the agent writes about the
+        report it handed back is posted all the same."""
         if status == acp.PAUSED:
-            with self._ask_lock:
-                if key in self._workers:
-                    self._workers[key]["paused"] = True
-                    if self._workers[key].get("id") and key in self._run_starts:
-                        self._paused_runs[self._workers[key]["id"]] = self._run_starts[key]
-            self._read_pause(key, info)
-            self.owner.note("a worker paused to wait on background work of its own, so nothing is posted until it "
-                            "ends (lane %s)" % self.lane)
+            self._paused(key, info)
             return
         with self._ask_lock:
             gone = self._workers.pop(key, None)
@@ -5377,6 +5612,7 @@ class Orchestrator:
         elif status in STOPPED:
             why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
             self._note_stopped(key, (gone or {}).get("id") or info.get("id"))
+            self._stopped(key, gone, info, status)
         else:
             # a later run of the worker (one a SendMessage call carried on) has a key of its own: its note is the one
             # named for the worker's ID, and counts if it was written in this run
@@ -5439,14 +5675,87 @@ class Orchestrator:
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _read_pause(self, key, info):
-        """A worker paused (_worker_ended): its card's last reply is read now, on a thread of its own
-        (_read_paused), and kept under the worker's ID with the run that paused, for its real end (_read_ref),
-        which is then measured from here and not from the end, when the agent may have posted on the card itself.
-        One kept for each worker, at most BINDINGS_KEPT."""
-        ident = info.get("id")
+    def _paused(self, key, info):
+        """A worker Claude Code said ended while it only waits on background work of its own (acp.PAUSED, on the
+        client's reader thread): it runs on, counts and keeps its card green, and its next end is its real one,
+        measured from the card's last reply as it was here (_read_pause). Its report was handed back all the same,
+        so the pause has a result, as an end has (_Result, status acp.PAUSED): the agent's own cycle that answers
+        it (by its run, or the hand-back naming the worker) posts what the agent wrote last on its card
+        (_cycle_ended), as for any end, else the agent is told of it once it is quiet (_settle_ends). It holds
+        no entry in the record's workers, where the worker is still running, and the board's rules hear no end.
+        One that left its handoff note in this run (_noted_in_run) has none, as an end that did has none."""
+        with self._ask_lock:
+            one = self._workers.get(key)
+            if one is not None:
+                one["paused"] = True
+                if one.get("id") and key in self._run_starts:
+                    self._paused_runs[one["id"]] = self._run_starts[key]
+            ident = (one or {}).get("id") or info.get("id")
+            call = (one or {}).get("call") or info.get("call")
+        kept = self._read_pause(key, info)
+        note = self._note_of(key, ident)
+        if note is not None and self._noted_in_run(key, note):
+            self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
+                            % self.lane)
+            return
+        self._looked = False        # its result runs outside the listen loop: a due handoff looks for its moment again
+        task = info.get("id") or info.get("task")
+        with self._bind_lock:
+            binding = self._bindings.get(key)
+        result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"],
+                         acp.PAUSED)
+        result.since, result.kept, result.ident, result.call = info.get("handed"), kept, ident, call
+        if binding is not None and not binding.done.is_set():
+            result.later = (key, task)      # paused within moments of starting: as for an end (_read_ref)
+        with self._results_cv:
+            self._results.append(result)
+            start, self._settling_ends = not self._settling_ends, True
+        self.owner.note("a worker paused to wait on background work of its own: what the agent writes about its "
+                        "report is posted on its card, which stays green until the worker ends (lane %s)" % self.lane)
+        targets = [(self._read_ref, (result,))] + ([(self._settle_ends, ())] if start else [])
+        for target, args in targets:
+            thread = threading.Thread(target=target, args=args, daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _stopped(self, key, gone, info, status):
+        """A Claude Code worker was stopped (_worker_ended, on the client's reader thread): its stop has no result.
+        A pause's result of it still waiting (_paused) is told as a report whose worker was stopped since, not as
+        one whose worker waits on (cards.LATE_STATUS), and the record keeps it as ended. A stop inside a cycle of the
+        agent's own is kept until that cycle ends (_stops): Claude Code may hand the worker's report back before
+        it says the worker ended, and the agent may stop the worker in that very cycle, so the stop comes before
+        the hand-back, and that cycle's words are posted as for any hand-back (_cycle_ended); for any other cycle
+        it is let go. One that left its handoff note in this run is not kept (_noted_in_run)."""
+        ident = (gone or {}).get("id") or info.get("id")
         if not ident:
             return
+        with self._results_cv:
+            for result in self._results:
+                if result.status == acp.PAUSED and result.ident == ident:
+                    result.status = status
+        client = self.client
+        if self.stopping.is_set() or client is None or not client.cycle_open():
+            return
+        note = self._note_of(key, ident)
+        if note is not None and self._noted_in_run(key, note):
+            return
+        card = self._card_for(key, ident, info["tag"], wait=False)
+        with self._ask_lock:
+            self._stops[ident] = {"key": key, "card": card, "run": info.get("run"), "name": info["name"],
+                                  "call": (gone or {}).get("call") or info.get("call"), "status": status,
+                                  "at": time.time()}
+            while len(self._stops) > BINDINGS_KEPT:
+                self._stops.pop(next(iter(self._stops)))
+
+    def _read_pause(self, key, info):
+        """A worker paused (_paused): its card's last reply is read now, on a thread of its own
+        (_read_paused), and kept under the worker's ID with the run that paused, for its real end (_read_ref),
+        which is then measured from here and not from the end, when the agent may have posted on the card itself,
+        and for the pause's own result. One kept for each worker, at most BINDINGS_KEPT. Gives back what is kept,
+        or None for a worker with no ID."""
+        ident = info.get("id")
+        if not ident:
+            return None
         kept = {"run": info.get("run"), "card": None, "ref": None, "answered": False, "ready": threading.Event()}
         with self._ask_lock:
             self._pause_refs.pop(ident, None)
@@ -5456,6 +5765,7 @@ class Orchestrator:
         thread = threading.Thread(target=self._read_paused, args=(kept, key, info), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        return kept
 
     def _read_paused(self, kept, key, info):
         """Read the card of a worker that paused, as _read_ref reads it for an end (read with its hand-back's time
@@ -5495,8 +5805,9 @@ class Orchestrator:
         back before Claude Code said it ended (since) is read after the agent
         wrote: a reply on the card made since that cycle opened, and none of
         the operator's own, is the agent's own post there, so nothing more is
-        posted or told for the result. The real end of a worker that paused
-        takes the reply read at the pause instead (kept, _read_pause)."""
+        posted or told for the result. A pause's result, and the real end of a
+        worker that paused in the same run, take the reply read at the pause
+        instead (kept, _read_pause)."""
         try:
             later = result.later
             if later is not None:
@@ -5567,12 +5878,18 @@ class Orchestrator:
         """A cycle of the agent's own ended (on the client's reader thread). Its
         result names the runs of the workers' ends it answered (acp.Cycle.runs),
         so each is matched by its exact run. What the agent wrote last in it is
-        posted on the card of each worker whose end it answered (_post_cycle),
-        and the workers started in it are for the first of those cards. A cycle
+        posted on the card of each worker whose end it answered (_post_cycle), a
+        pause's included (_paused: the worker waits on work of its own, and its
+        report was handed back), and the workers started in it are for the first
+        of those cards. A worker the agent stopped in the cycle that hands its
+        report back, before Claude Code said it ended, has a result made here
+        (_stopped), so those words are posted too; a stop the cycle kept for any
+        other worker is let go. A cycle
         a turn took over (taken) holds no words of its own: an end it took in
         on its own card's turn is carried by that turn's reply, and any other
         is told to the agent once it is quiet (_settle_ends)."""
         self._let_go_if_quiet()
+        made, start = None, False
         with self._ask_lock:
             # a hand-back names the worker's task, not a run (acp.Cycle.runs holds its last run only), and the report
             # it hands back is of every end of that worker still waiting: a worker a SendMessage carried on after it
@@ -5582,13 +5899,31 @@ class Orchestrator:
                 or (cycle.handed is not None and r.ident is not None and r.ident == cycle.handed))]
             for result in mine:
                 result.later = None     # answered before the board said which card was named: its turn's, as before
+            stops, self._stops = self._stops, {}
+            stop = stops.get(cycle.handed) if cycle.handed is not None and cycle.taken is None else None
+            if stop is not None and stop["at"] >= cycle.opened and _shown_card(stop["card"]) is not None \
+                    and not any(r.ident == cycle.handed for r in mine):
+                # the worker was stopped in this cycle, which hands its report back: its result, as the hand-back
+                # would have made it had it come first (acp.py), read as one made since the cycle opened (_read_ref)
+                made = _Result(stop["card"], stop["run"], stop["key"], stop["name"], stop["status"])
+                made.since, made.ident, made.call = cycle.opened, cycle.handed, stop["call"]
+                self._results.append(made)
+                mine.append(made)
+                start, self._settling_ends = not self._settling_ends, True
+        if made is not None:
+            self.owner.note("a worker was stopped in the cycle that hands its report back, so what the agent wrote "
+                            "is posted on its card (lane %s)" % self.lane)
+            for target, args in [(self._read_ref, (made,))] + ([(self._settle_ends, ())] if start else []):
+                thread = threading.Thread(target=target, args=args, daemon=True)
+                thread.start()
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
         if mine:
             # the workers it started are for the card of the first end it answered: what a cycle ran before a
             # prompt was taken into it is the cycle's (acp.py), so a cycle a turn took over is no exception
             cycle.card = mine[0].card
         elif cycle.handed is not None:
-            # it handed back the report of a worker that has no result waiting (one that only paused, say): the
-            # workers it started are for that worker's card, as the runbook says
+            # it handed back the report of a worker that has no result waiting (one stopped for the handoff, say):
+            # the workers it started are for that worker's card, as the runbook says
             cycle.card = self._handed_card(cycle.handed)
         self._tie_cycle_workers(cycle)      # none found: what it started is tied to a headless ticket, as for any message
         if cycle.card is not None:
@@ -8474,7 +8809,7 @@ class Lanes:
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
                  seal_file=None, agent=None, model=None, limits_file=None,
                  door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None,
-                 waiting_words=None, explainer=None):
+                 waiting_words=None, explainer=None, uploads=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -8509,6 +8844,9 @@ class Lanes:
         self.limits_file = limits_file  # this operator's claude-limits.json (Mac or server), or None
         self._away = False              # the Node was not ready, so agents left running in the record wait to be brought back
         self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
+        self.uploads = [str(f) for f in uploads] if uploads else []     # on the Mac: the board's folders of attachments,
+                                        # newest first, which a message's files are cloned from (attachments.MacSource);
+                                        # empty on a server
         self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
         self.machine = machine          # on a paired server: its name on the board
         self.wait_seconds = DOOR_WAIT_SECONDS if door is not None else WAIT_SECONDS
@@ -8570,6 +8908,14 @@ class Lanes:
         self._green_dirty = False       # a count moved since green.json was written
         self._live_thread = threading.Thread(target=self._live_loop, name="live-work", daemon=True)
         self._live_thread.start()
+
+    def attachment_source(self, lane):
+        """Where the files of a message for lane are got from: through the agent door on a paired server
+        (attachments.DoorSource, on a board of its own, so the listen's cuts never touch a download), else
+        cloned from the board's uploads folders on the Mac (attachments.MacSource)."""
+        if self.door is not None:
+            return attachments.DoorSource(board_of(self, lane))
+        return attachments.MacSource(self.uploads)
 
     def note(self, words):
         if self._note is not None:

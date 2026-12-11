@@ -70,7 +70,9 @@ async function script(file: string, text: string) {
 // download: what the stand-in for the operator's agent download does when setup
 // calls it: "ready" (each agent answered y is made ready), "fails" (the first
 // one cannot be downloaded) or "unsigned" (each agent answered y is downloaded, and the
-// first of them is not signed in: its line in Terminal, none in the app, status 3).
+// first of them is not signed in: its line in Terminal, none in the app, status 3) or
+// "counts" (as ready, and where setup's installer asks for the count of a download, with
+// FACILITATOR_DOWNLOAD_LINES, a line of how much has come down for each of two counts).
 // Its calls are written down as "agents --claude y --codex n". mdfind and open are
 // stand-ins that only write each call down, so nothing real is looked up or
 // opened. python: "system" (a good
@@ -137,7 +139,7 @@ fi
     for (const name of ["node", "npm"]) await script(path.join(tools, name), `#!/bin/sh\necho "${name} on PATH ran" >> "${log}"\nexit 97\n`);
   }
 
-  await fs.writeFile(path.join(app, "agent_operator", "agent_operator.py"), `import sys
+  await fs.writeFile(path.join(app, "agent_operator", "agent_operator.py"), `import os, sys, time
 with open(${JSON.stringify(log)}, "a") as calls:
     calls.write(" ".join(sys.argv[1:sys.argv.index("--folder")]) + "\\n")
 words = dict(zip(sys.argv[2::2], sys.argv[3::2]))
@@ -146,7 +148,11 @@ names = {"--claude": "Claude Code", "--codex": "Codex"}
 for word, name in names.items():
     if words[word] != "y":
         continue
-    print("Downloading Facilitator's copy of " + name)
+    print("Downloading Facilitator's copy of " + name, flush=True)
+    if mode == "counts" and os.environ.get("FACILITATOR_DOWNLOAD_LINES") == "1":
+        for count in ("0 of 188 MB", "45 of 188 MB"):
+            print("Downloading Facilitator's copy of " + name + ": " + count, flush=True)
+            time.sleep(0.5)
     if mode == "fails":
         print("\\N{WARNING SIGN} Facilitator's copy of " + name + " could not be downloaded: the server said 404.")
         sys.exit(1)
@@ -154,7 +160,6 @@ for word, name in names.items():
 if mode == "unsigned":
     # as the real one, after the downloads: in Terminal its line, in the app's setup window
     # nothing, which the app answers by signing the person in itself
-    import os
     if os.environ.get("FACILITATOR_INSTALL_FROM_APP") != "1":
         print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
               + " is not signed in on this machine. Sign in to it, then run setup again.")

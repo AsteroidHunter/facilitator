@@ -190,10 +190,15 @@ test("navigator routes mount the configured lane and fence others out", async ()
 
   result = await api(
     "/navsave?lane=" + PROJECT + "&root=" + PROJECT + "-internal&rel=fixture.md&mtime=" + stamp,
-    { method: "POST", body: "# Updated\n" });
+    { method: "POST", body: "# Updated\n", headers: { Origin: origin } });
   assert.equal(result.status, 200);
+  // a save is the board's own page's alone: one that does not name its own origin is refused
+  result = await api("/navsave?lane=" + PROJECT + "&root=" + PROJECT + "-internal&rel=fixture.md",
+    { method: "POST", body: "# No origin\n" });
+  assert.equal(result.status, 403);
+  assert.deepEqual(result.body, { error: "origin refused" });
   result = await api("/navsave?lane=facilitator&root=" + PROJECT + "-internal&rel=fixture.md",
-    { method: "POST", body: "# Reached across\n" });
+    { method: "POST", body: "# Reached across\n", headers: { Origin: origin } });
   assert.equal(result.status, 400);
   assert.equal(await readFile(markdownFile, "utf8"), "# Updated\n",
     "a fenced-out save changed the file");
@@ -215,7 +220,7 @@ test("shipped source and examples carry no built-in project lane", async () => {
   assert.deepEqual<FixtureBoardSeedItem[]>(seed.items, [], "the example seed holds a card");
   assert.ok(seed.items.every(item => item.project !== "pastureland"));
 
-  for (const page of ["index.html", "page.html", "m.html"]) {
+  for (const page of ["index.html", "m.html"]) {
     const html = await readFile(path.join(ROOT, page), "utf8");
     assert.doesNotMatch(html, /pastureland/, `${page} still names a project lane`);
   }

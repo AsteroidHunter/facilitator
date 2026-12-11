@@ -262,22 +262,25 @@ test('the sun on a green Done card sends done v=0, and a green card in Done is d
 
 test('a tap on a green card is acknowledged like any tap, and a refusal puts the card back with its reason', () => {
   const { ctx } = world();
+  // a flag's word goes to the board's small notices (flagNote, showNotice), not into the card's own line;
+  // an empty one takes back what the place said before
+  const said: string[] = []; (ctx as any).showNotice = (text: string) => { said.push(text); };
   const b = box({ state: 'working', writing: true }); ctx.lastState.boxes = [b]; ctx.els.a = { box: node(), meta: node() };
   ctx.setFlag('a', 'dock', true);
   assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'drawn at once');
   const tap = vm.runInContext('flagHolds["a/dock"].sending', ctx);
   ctx.flagAnswered('a/dock', tap, true, 200, { ok: true, docked: true, parked: false, done: false }, '');
   assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'still where the tap put it');
-  assert.equal(ctx.els.a.meta.textContent, '', 'and nothing said about it');
+  assert.deepEqual(said.filter(Boolean), [], 'and nothing said about it');
   assert.equal(vm.runInContext('flagHolds["a/dock"].settled', ctx), true);
   // a refusal, from a card that is gone or a board that did not do it, is said, as for any card
-  const again = world();
+  const again = world(); const told: string[] = []; (again.ctx as any).showNotice = (text: string) => { told.push(text); };
   const c = box({ state: 'working', writing: true }); again.ctx.lastState.boxes = [c]; again.ctx.els.a = { box: node(), meta: node() };
   again.ctx.setFlag('a', 'dock', true);
   const next = vm.runInContext('flagHolds["a/dock"].sending', again.ctx);
   again.ctx.flagAnswered('a/dock', next, true, 409, { ok: false, docked: false, parked: false, done: false }, '');
   assert.equal(again.ctx.els.a.box.classList.contains('docked'), false, 'back where the board holds it');
-  assert.match(again.ctx.els.a.meta.textContent, /failed \(409\)/);
+  assert.match(told.filter(Boolean).join('\n'), /failed \(409\)/);
 });
 
 test('deferring a selected Docked card picks its Docked neighbour, then the next section when empty', () => {

@@ -30,6 +30,9 @@ interface ReportDetail {
   doing?: unknown;
   [field: string]: unknown;
 }
+// a handler, timer or frame callback the phone runs inside its catch (catchEntries), as the
+// page passed it: called with what the browser hands it, its answer passed back
+type ReportEntry = (this: unknown, ...args: unknown[]) => unknown;
 // the page's latest thrown error, for the phone's last breath note (add, reportPulse):
 // its message and file cut short, its line, and when
 interface ReportError {
@@ -208,13 +211,26 @@ type PhoneHistoryMoves = { [M in keyof PhoneHistory]: (...what: Parameters<Phone
 interface InputTrailHooks {
   reply?: (el: HTMLElement) => boolean;
   keyboard?: () => number;
+  // the reply box's own row: "send" for its arrow, "row" for the bare row around it, else ""
+  part?: (el: HTMLElement) => string;
+  // ms since the last send's press and since the last reading of the board was drawn, null for none
+  since?: () => { send: number | null; reading: number | null };
+  // the card a reply box belongs to: "shown", "browsed", "off" or "gone"
+  card?: (el: Element) => string;
+  // the page's own call that is letting go of a field just now (a name), else ""
+  why?: () => string;
 }
 interface InputTrail {
   setEnabled(on: boolean): void;
   configure(hooks: InputTrailHooks): void;
   closed(): void;
   row(why: string): void;
+  talk(step: string, way?: string, ms?: number, why?: string): void;
   frameKey(kind: string, mods?: string): void;
+  send(via: string, from: Element | null | undefined, to: Element | null, refused?: boolean): void;
+  back(state: string, from: Element | null, ms: number, kb?: boolean): void;
+  media(entry: Record<string, unknown>): void;
+  on(): boolean;
 }
 type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
 // one entry the trail holds, as it is made (time is set when it is added), then held;
@@ -222,6 +238,15 @@ type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrai
 interface TrailInput {
   e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
   h?: [number, number][]; time?: number; until?: number;
+  // a reply box blur (card-report.js, inputTrail's blur) and a send or hand-back: the page's own readings
+  by?: string; fn?: string; vis?: number; win?: number; sh?: number; cd?: string; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
+  // a media entry (card-report.js, inputTrail's media): what it is and its fixed fields; w is
+  // also a talk entry's way (space, finger or clip)
+  w?: string; id?: number; t?: string; b?: number; d?: number; how?: string; code?: number; drew?: boolean;
+  rs?: number; p?: boolean; ok?: boolean; kept?: boolean; poster?: boolean; open?: boolean; sec?: string;
+  os?: string; saf?: string; app?: boolean;
+  // on: a reply box blur says 0 or 1 (the box is still on the page); a media entry says true or false
+  on?: number | boolean;
 }
 type TrailEntry = TrailInput & { time: number };
 // a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id
@@ -240,4 +265,45 @@ interface TrailWatch {
   began: number;
   timer: number | null;
   read: (last?: boolean | Event) => void;
+}
+
+// a magic box's move being timed for its stall line (watchMove): what it is (open or
+// close) and how it moves (words, or glides: timed only until its clock starts), when it started, its last frame's time
+// (before its first, when the tap, timer or frame that began it began) and how far it
+// had got then, each stall (two frames more than STALL apart, and how
+// far the box had got), the long frames and tasks the browser named while it moved
+// and the observers that took them, the page's own work meanwhile, and whether its
+// line is done
+interface BoxMoveWatch {
+  what: string;
+  how: string;
+  start: number;
+  last: number;
+  share: number;
+  gaps: { from: number; to: number; share: number }[];
+  ahead: boolean; // a glide's clock was set ahead of the page's at the last frame
+  waits: boolean; // a box of words whose clock waits for its first frames: no stall is kept till it starts
+  began: boolean; // and its clock has started
+  frames: PerformanceEntry[];
+  tasks: PerformanceEntry[];
+  work: { what: string; at: number; ms: number }[];
+  seen: { seen: PerformanceObserver; into: PerformanceEntry[] }[];
+  done: boolean;
+}
+// a long animation frame as Chromium hands it over (PerformanceLongAnimationFrameTiming):
+// when its rendering and its style and layout began, and the scripts that ran in it over
+// 5 ms, each with its function, its file, what called it and its forced layout
+interface LongFrameScript {
+  duration: number;
+  startTime: number;
+  invoker?: string;
+  invokerType?: string;
+  sourceURL?: string;
+  sourceFunctionName?: string;
+  forcedStyleAndLayoutDuration?: number;
+}
+interface LongFrameEntry extends PerformanceEntry {
+  renderStart?: number;
+  styleAndLayoutStart?: number;
+  scripts?: LongFrameScript[];
 }

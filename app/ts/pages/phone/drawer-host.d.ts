@@ -25,7 +25,7 @@ interface PhoneDrawerHost {
   nearbyCards: () => { build: Set<string>; keep: Set<string>; };
   reachCards: () => void;
   menuOut: () => HTMLElement | null;
-  fitList: (now?: boolean | undefined) => void;
+  fitList: (now?: boolean | undefined, idle?: boolean | undefined) => void;
   appliedObstruction: boolean | undefined;
   appliedTop: number | null;
   appliedVvHeight: number | null;

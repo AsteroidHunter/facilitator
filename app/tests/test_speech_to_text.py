@@ -46,6 +46,15 @@ services, and each key is an obviously fake one made for the run.
              events; pieces out of order, held and given up on; end returns the
              last final, and waits no more than 3 s for it; the idle cap and the
              total cap; every session closed when the board stops
+  presses    a start that says its page and press ends every session the same
+             page started with a lower press before it is counted: the presses
+             whose start's answer and whose end with skip the link lost (the
+             phone on LTE, Dec 7) no longer turn its next press away as busy; an
+             earlier press that took audio keeps its last words for the page, and
+             an end still waiting for pieces that never come goes on without
+             them; another page's session, a late start with a lower press and a
+             start that says nothing of its page, or says it in another shape,
+             end nothing, and a third page is still turned away
   stall      a session with no audio for 30 s (IDLE_END; the board-level tests set
              FACILITATOR_SPEECH_IDLE_END, which only tests set) is ended as a
              release ends it: its provider is asked for its last words, up to 3 s,
@@ -60,14 +69,21 @@ services, and each key is an obviously fake one made for the run.
              answered hold: 120) is waited for as long as audio keeps coming: open
              without audio for 120 s, an end that waits for the pieces before it until
              none has come for 120 s (one that says skip waits for none), the
-             provider's last words waited for up to 30 s, the words kept 120 s, the
+             provider's last words waited for up to 30 s (45 s once the line to the
+             provider was lost and its sound sent again: the new line is handed a
+             backlog, so a lost-line dictation of half a minute gets its final words
+             and a normal end still stops at 30 s, a lost line that does not finish in
+             45 s answers with the rough words, and a session that does not hold keeps
+             3 s), the words kept 120 s, the
              cap counted in audio taken, a stream that holds a 310 s backlog, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
-  failures   the provider dropping mid-session, refusing the token, and out of
-             credit, each answered as its kind, and refused marked only for a
-             token the provider refused, with the flag kept so the next hold
-             says why
+  failures   the provider dropping mid-session is no failure: a new line is
+             opened and sent the audio again, and the words come as they would
+             have (test_speech_lines.py has the line going silent and a provider
+             that does not come back); refusing the token and out of credit are
+             each answered as their kind, and refused marked only for a token the
+             provider refused, with the flag kept so the next hold says why
   file       each entry of a settings.json speech section is read on its own: the
              keys that read work beside one that does not (a service this board
              does not list, a stray space), the service in use whose own key does
@@ -106,6 +122,21 @@ services, and each key is an obviously fake one made for the run.
              saved model a provider no longer lists, or none saved (an older
              install), reads and connects as the first; a file with no pick has
              no models field; a bad entry costs the keys nothing
+  language   a dictation that is not in the device's language still comes out in
+             its own language (English heard as Hebrew, Dec 7, a short phrase the
+             provider had no language for): the board reads the languages of the
+             start request's Accept-Language (languages_of: base codes, most
+             preferred first, q=0 and * left out, at most 6) and hints them to
+             the provider as a bias, never a limit, so no language is pinned.
+             AssemblyAI gets them in its contextual prompt ("Dictated message,
+             usually in English or Hebrew.") and never language_codes; ink-preview
+             gets a language_hint for each it lists, and ink-2, which errors on a
+             hint, none; a device that names no language, or none the provider
+             hears, connects exactly as before; the stand-ins take the prompt and
+             the hints as the providers document them and refuse the rest; the
+             start's log line names the languages, a Hebrew phrase from a device
+             set to English reaches the page as spoken, and the phone's door
+             hints them as a page on this Mac does
 
     python3 -B -m unittest tests/test_speech_to_text.py -v
 
@@ -138,9 +169,11 @@ sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(APP))
 
 import bridge_auth  # noqa: E402
+import fake_cartesia  # noqa: E402
 import opus_audio  # noqa: E402
 import opus_packets  # noqa: E402
 import speech_to_text  # noqa: E402
+import ws_client  # noqa: E402
 from fake_assemblyai import FakeAssemblyAI  # noqa: E402
 from fake_cartesia import FakeCartesia  # noqa: E402
 from fake_minter import FakeMinter  # noqa: E402
@@ -174,15 +207,19 @@ def speech_answer(provider, keys=(), picks=None, refused=()):
     return 200, {"provider": provider, "providers": rows}
 
 
-def cartesia_query(model):
-    """The query a Cartesia connection is made with, as the stand-in records it."""
+def cartesia_query(model, hints=()):
+    """The query a Cartesia connection is made with, as the stand-in records it, with a language_hint for each
+    of the hints given (none: the query as it was before the device's languages were hinted)."""
     return {"model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
-            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]}
+            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"],
+            **({"language_hint": list(hints)} if hints else {})}
 
 
-def assembly_query(model):
-    """The query an AssemblyAI connection is made with, as the stand-in records it."""
-    return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
+def assembly_query(model, prompt=None):
+    """The query an AssemblyAI connection is made with, as the stand-in records it, with the contextual prompt
+    given (none: the query as it was before the device's languages were hinted)."""
+    return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
+            **({"prompt": [prompt]} if prompt else {})}
 
 
 async def TOKEN_SOURCE(name):
@@ -556,6 +593,120 @@ class OnTheBoard(Helpers, unittest.TestCase):
         for sid in (second, third):
             self.assertEqual(self.end(sid, 0)[0], 200)
 
+    # -- a page's own earlier presses ------------------------------------------------
+
+    def page_start(self, page, press, box="m1"):
+        """A start as the pages make one: holding, and saying which page and which of its presses."""
+        return self.b.call("POST", f"/speech/start?box={box}&hold=1&page={page}&press={press}")
+
+    def replaced(self, count):
+        """Waits for count speechend lines that say the board ended a session for its page's next press."""
+        return until(lambda: len([line for line in self.b.lines("speechend") if line["why"] == "replaced"]) >= count, 5)
+
+    def test_a_page_whose_start_answer_and_skip_end_were_lost_is_not_turned_away_by_its_own_sessions(self):
+        # the phone on LTE, Dec 7: one press whose start's answer the link lost, so the page never
+        # learned its session, and one let go before the microphone opened whose end with skip never
+        # arrived. Each holding session waits two minutes for audio, and the page's next presses were
+        # turned away as busy ("Already listening on another screen.") with no other screen listening
+        self.b.add_key()
+        phone = secrets.token_hex(16)
+        status, lost_answer = self.page_start(phone, 1)
+        self.assertEqual(status, 200, lost_answer)
+        status, lost_end = self.page_start(phone, 2)
+        self.assertEqual(status, 200, lost_end)
+        status, said = self.page_start(phone, 3)
+        self.assertEqual(status, 200, f"the page's own earlier presses held both places: {said}")
+        # both earlier ones are over, at once, and say why; the newest listens
+        self.assertTrue(self.replaced(2))
+        for earlier in (lost_answer, lost_end):
+            self.assertEqual(self.piece(earlier["session"], 0, tone(0)), (410, {"kind": "ended"}))
+        self.assertEqual(self.piece(said["session"], 0, tone(0))[0], 200)
+        line = [line for line in self.b.lines("speechend") if line["why"] == "replaced"][-1]
+        self.assertEqual((line["bytes"], line["hold"]), (0, True))
+        self.assertLess(line["seconds"], 5)
+        self.assertEqual(self.end(said["session"], 1)[0], 200)
+
+    def test_a_start_ends_only_its_own_pages_earlier_presses_and_the_places_stay_two(self):
+        self.b.add_key()
+        mac, phone = secrets.token_hex(16), secrets.token_hex(16)
+        status, listening = self.page_start(mac, 1)
+        self.assertEqual(status, 200, listening)
+        mac_sid = listening["session"]
+        self.assertEqual(self.piece(mac_sid, 0, tone(0))[0], 200)
+        status, first = self.page_start(phone, 7)
+        self.assertEqual(status, 200, first)
+        # a third page is turned away while two listen, as before
+        self.assertEqual(self.page_start(secrets.token_hex(16), 1), (429, {"kind": "busy"}))
+        # and so is a start of the phone's that comes late, after its newer one: it ends none of it
+        self.assertEqual(self.page_start(phone, 6), (429, {"kind": "busy"}))
+        # a page that says nothing of itself, or says it in another shape, ends nothing either
+        for query in ("", f"&page={phone}", "&press=8", f"&page={phone.upper()}&press=8", f"&page={phone[:-1]}&press=8",
+                      f"&page={phone}&press=x", f"&page={phone}&press=1000001"):
+            with self.subTest(query=query):
+                self.assertEqual(self.b.call("POST", "/speech/start?box=m3&hold=1" + query), (429, {"kind": "busy"}))
+        self.assertEqual(self.piece(mac_sid, 1, tone(1))[0], 200)
+        self.assertEqual(self.piece(first["session"], 0, tone(0))[0], 200)
+        # the phone's next press takes its place from its own earlier one, and the Mac's listening goes on
+        status, second = self.page_start(phone, 8)
+        self.assertEqual(status, 200, second)
+        self.assertTrue(self.replaced(1))
+        self.assertEqual(self.piece(first["session"], 1, tone(1))[0], 410)
+        self.assertEqual(self.piece(mac_sid, 2, tone(2))[0], 200)
+        self.assertEqual(self.end(mac_sid, 3)[0], 200)
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
+
+    def test_an_earlier_press_that_took_audio_keeps_its_last_words_for_its_page(self):
+        self.b.add_key()
+        self.b.fake.script = [(PIECE, {"type": "turn.update", "transcript": "let's ship the globe"})]
+        self.b.fake.on_close = [{"type": "turn.update", "transcript": "let's ship the globe today"},
+                                {"type": "turn.end", "transcript": "Let's ship the globe today."}]
+        phone = secrets.token_hex(16)
+        status, first = self.page_start(phone, 1)
+        self.assertEqual(status, 200, first)
+        sid = first["session"]
+        events = []
+        for seq in range(2):
+            status, said = self.piece(sid, seq, tone(seq))
+            self.assertEqual(status, 200)
+            events += said["events"]
+        more, error, seq = self.listen(sid, 2, lambda got, error: any(e["text"] == "let's ship the globe"
+                                                                       for e in events + got))
+        self.assertEqual([(e["kind"], e["text"]) for e in events + more][-1], ("update", "let's ship the globe"))
+        heard_by = self.b.fake.sessions[-1]
+        # the link went, and the page gave up on this press; its next one ends it as a stall ends one
+        status, second = self.page_start(phone, 2)
+        self.assertEqual(status, 200, second)
+        self.assertEqual(self.piece(sid, seq, tone(seq)), (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertTrue(heard_by["close_command"], "Cartesia was told no more audio comes")
+        self.assertTrue(self.replaced(1))
+        line = [line for line in self.b.lines("speechend") if line["why"] == "replaced"][-1]
+        self.assertEqual(line["bytes"], 2 * PIECE)      # the two pieces of sound; the listening ones were empty
+        self.assertNotIn("globe", self.b.log())
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
+
+    def test_an_end_still_waiting_for_pieces_that_never_come_is_let_go_by_its_pages_next_press(self):
+        # the page sent its end and gave up on it before the board answered: the end waits for the
+        # missing piece for as long as two minutes, and the page's next press does not wait with it
+        self.b.add_key()
+        phone = secrets.token_hex(16)
+        status, first = self.page_start(phone, 1)
+        self.assertEqual(status, 200, first)
+        sid = first["session"]
+        self.piece(sid, 0, tone(0))
+        self.piece(sid, 2, tone(2))      # 1 never comes
+        ended = {}
+        thread = threading.Thread(target=lambda: ended.update(answer=self.end(sid, 3, tone(3))))
+        thread.start()
+        time.sleep(0.5)
+        self.assertNotIn("answer", ended, "the end waits for the missing piece")
+        status, second = self.page_start(phone, 2)
+        self.assertEqual(status, 200, second)
+        thread.join(10)
+        self.assertEqual(ended["answer"][0], 200, "the end went on without the missing piece")
+        self.assertTrue(ended["answer"][1]["done"])
+        self.assertTrue(until(lambda: self.b.lines("speechend") and self.b.lines("speechend")[-1].get("skipped") == 1, 5))
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
+
     def test_pieces_give_update_and_final_events_and_end_returns_the_last_final(self):
         self.b.add_key()
         self.b.fake.script = [(PIECE, {"type": "turn.start"}),
@@ -794,18 +945,39 @@ class OnTheBoard(Helpers, unittest.TestCase):
 
     # -- failures --------------------------------------------------------------
 
-    def test_the_provider_dropping_mid_session_is_unreachable_and_not_a_refusal(self):
+    def test_the_provider_dropping_mid_session_is_replaced_its_audio_sent_again_and_not_a_refusal(self):
+        # a line that drops with no close of its own is lost, not failed: a new one, with a token of its own,
+        # is sent the audio since the last finished phrase (here all of it) and the words come as they would
+        # have (test_speech_lines.py has the line going silent, and a provider that does not come back)
         self.b.add_key()
         self.b.fake.drop_after = 2 * PIECE
+        self.b.fake.script = [(4 * PIECE, {"type": "turn.end", "transcript": "So the quokka sings."})]
+        fails = len(self.b.lines("speechfail"))
         sid = self.start()
-        self.piece(sid, 0, tone(0))
-        self.piece(sid, 1, tone(1))
-        _, error, seq = self.listen(sid, 2, lambda events, error: error)
-        self.assertEqual(error, "unreachable")
-        self.assertEqual(self.piece(sid, seq), (410, {"kind": "ended"}))
+        self.assertTrue(until(lambda: self.b.fake.sessions, 5))
+        self.b.fake.drop_after = None           # only the first line drops
+        for seq in range(4):
+            self.assertEqual(self.piece(sid, seq, tone(seq))[0], 200)
+        events, error, seq = self.listen(sid, 4, lambda events, error: error or any(e["kind"] == "final" for e in events))
+        self.assertIsNone(error)
+        self.assertEqual([(e["kind"], e["text"]) for e in events], [("final", "So the quokka sings.")])
+        first, second = self.b.fake.sessions
+        self.assertEqual(bytes(first["audio"]), tone(0) + tone(1))
+        self.assertEqual(bytes(second["audio"]), tone(0) + tone(1) + tone(2) + tone(3))
+        self.assertTrue(first["token_ok"] and second["token_ok"])
+        status, said = self.end(sid, seq)
+        self.assertEqual((status, said["done"]), (200, True))
+        self.assertNotIn("error", said)
+        self.assertTrue(until(lambda: self.b.lines("speechend")[-1:] and self.b.lines("speechend")[-1].get("lines"), 10))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["lines"], line["resent_ms"]), (2, 200))
+        lost, back = self.b.lines("speechlost")[-1], self.b.lines("speechback")[-1]
+        self.assertEqual((lost["provider"], lost["why"], lost["line"], back["line"], back["resent_ms"]),
+                         ("cartesia", "dropped", 1, 2, 200))
+        self.assertEqual(len(self.b.lines("speechfail")), fails)
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
         self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][0]["refused"])
-        self.assertEqual(self.b.lines("speechfail")[-1]["result"], "unreachable")
+        self.assertNotIn("quokka", self.b.log())
 
     def test_a_key_the_provider_no_longer_takes_is_refused_at_the_token_call_and_marked_so_and_keeps_the_flag(self):
         self.b.add_key()
@@ -1115,6 +1287,7 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.add()
         self.b.assembly.on_terminate = [self.turn("Too late.", end=True, formatted=True)]
         self.b.assembly.terminate_delay = 5
+        before = len(self.b.lines("speechend"))
         sid = self.start()
         self.piece(sid, 0, tone(0))
         self.heard(PIECE)
@@ -1124,6 +1297,8 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual((status, said["done"], said["events"]), (200, True, []))
         self.assertGreater(took, 2.8)
         self.assertLess(took, 4.5)
+        # the end's line is written once the session is let go of, a moment after the answer
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual((line["why"], line["drained"]), ("released", False))
 
@@ -1253,10 +1428,12 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.add()
         self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
         self.b.assembly.on_terminate = [self.turn("Flushed words.", end=True, formatted=True)]
+        before = len(self.b.lines("speechend"))
         sid = self.start()
         self.piece(sid, 0, tone(0))
         status, said = self.end(sid, 1)
         self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]), (200, [("final", "Flushed words.")]))
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual(line["fin_finals"], 1)
         self.assertLessEqual(line["fin_final_ms"], line["fin_term_ms"])
@@ -1372,17 +1549,35 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
                 self.assertEqual(error, kind)
                 self.assertEqual(self.b.lines("speechfail")[-1]["status"], status)
 
-    def test_the_provider_dropping_mid_session_is_unreachable_and_not_a_refusal(self):
+    def test_the_provider_dropping_mid_session_is_replaced_its_audio_sent_again_and_not_a_refusal(self):
+        # as for Cartesia: the same path for both. The final ends the phrase at its last word's end (1 s, in
+        # its words' times), so a second drop after it would send again only the audio from there
         self.add()
         self.b.assembly.drop_after = 2 * PIECE
+        final = {**self.turn("So the quokka sings.", end=True, formatted=True),
+                 "words": [{"text": "sings.", "start": 300, "end": 350, "confidence": 0.9, "word_is_final": True}]}
+        self.b.assembly.script = [(4 * PIECE, final)]
+        fails = len(self.b.lines("speechfail"))
         sid = self.start()
-        self.piece(sid, 0, tone(0))
-        self.piece(sid, 1, tone(1))
-        _, error, seq = self.listen(sid, 2, lambda events, error: error)
-        self.assertEqual(error, "unreachable")
-        self.assertEqual(self.piece(sid, seq), (410, {"kind": "ended"}))
+        self.assertTrue(until(lambda: self.b.assembly.sessions, 5))
+        self.b.assembly.drop_after = None
+        for seq in range(4):
+            self.assertEqual(self.piece(sid, seq, tone(seq))[0], 200)
+        events, error, seq = self.listen(sid, 4, lambda events, error: error or any(e["kind"] == "final" for e in events))
+        self.assertIsNone(error)
+        self.assertEqual([(e["kind"], e["text"]) for e in events], [("final", "So the quokka sings.")])
+        first, second = self.b.assembly.sessions
+        self.assertEqual(bytes(first["audio"]), tone(0) + tone(1))
+        self.assertEqual(bytes(second["audio"]), tone(0) + tone(1) + tone(2) + tone(3))
+        status, said = self.end(sid, seq)
+        self.assertEqual((status, said["done"]), (200, True))
+        self.assertNotIn("error", said)
+        self.assertEqual([t["type"] for t in second["texts"]], ["ForceEndpoint", "Terminate"])
+        self.assertTrue(until(lambda: self.b.lines("speechend")[-1:] and self.b.lines("speechend")[-1].get("lines"), 10))
+        self.assertEqual(self.b.lines("speechend")[-1]["lines"], 2)
+        self.assertEqual(self.b.lines("speechlost")[-1]["why"], "dropped")
+        self.assertEqual(len(self.b.lines("speechfail")), fails)
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
-        self.assertEqual(self.b.lines("speechfail")[-1]["result"], "unreachable")
 
     def test_the_provider_unreachable_at_the_start_is_unreachable(self):
         self.add()
@@ -1848,6 +2043,72 @@ class StandIn:
         return self.streams[-1]
 
 
+class LineLostStream(StandInStream):
+    """A stream whose line to its provider is lost, as the sessions see it (the
+    stream's own marks: down at the loss, then line 2 open, and the audio held is
+    being sent again). lost_after: seconds after the finish the line is lost, so
+    the end's wait is running when it happens (Dec 9, 8:20 PM: ten seconds after
+    the release); None, lost already when the end comes; NEVER, a line that is
+    never lost. rough: [(seconds after the finish, words)], faint words the
+    provider hands out while the end waits."""
+
+    NEVER = "never"
+
+    def __init__(self, last, delay, lost_after=None, rough=()):
+        super().__init__(last, delay)
+        self.lost_after, self.rough = lost_after, list(rough)
+        if lost_after is None:
+            self._lose()
+
+    def _lose(self):
+        self._down = True
+        asyncio.get_running_loop().call_later(0.5, self._back)
+
+    def _back(self):
+        self.line, self._down = 2, False
+
+    def finish(self):
+        super().finish()
+        loop = asyncio.get_running_loop()
+        if self.lost_after not in (None, self.NEVER):
+            loop.call_later(self.lost_after, self._lose)
+        for seconds, words in self.rough:
+            loop.call_later(seconds, self._event, "update", words)
+
+
+class LosesItsLine(StandIn):
+    def __init__(self, last=(), delay=0.0, lost_after=None, rough=()):
+        super().__init__(last, delay)
+        self.lost_after, self.rough = lost_after, rough
+
+    def open(self, source, model=None):
+        self.streams.append(LineLostStream(self.last, self.delay, self.lost_after, self.rough))
+        return self.streams[-1]
+
+
+class VirtualLoop(asyncio.SelectorEventLoop):
+    """An event loop whose time moves only when every task waits: the sleep the loop
+    would make is skipped and the time put forward by it, so a wait of 45 seconds
+    takes no time and the board's real numbers (30 s, 45 s) are what is tested."""
+
+    def __init__(self):
+        super().__init__()
+        self._now = 0.0
+        select = self._selector.select
+
+        def skipping(timeout=None):
+            events = select(0)
+            if not events:
+                if timeout is None:
+                    raise RuntimeError("nothing is scheduled: the test would wait for ever")
+                self._now += timeout
+            return events
+        self._selector.select = skipping
+
+    def time(self):
+        return self._now
+
+
 class Listed(StandIn):
     """A provider that lists models (a new one needs only its list and open) and notes the model
     it is opened on."""
@@ -1861,6 +2122,21 @@ class Listed(StandIn):
 
     def open(self, source, model=None):
         self.opened.append(model)
+        return super().open(source, model)
+
+
+class Hears(Listed):
+    """A provider whose open takes the device's languages (the way Cartesia's and AssemblyAI's do), noting
+    each one it is opened on and the languages it is given."""
+    name = "hears"
+    title = "Hears"
+
+    def __init__(self):
+        super().__init__()
+        self.languages = []         # for each open: the languages handed, None when none were
+
+    def open(self, source, model=None, languages=None):
+        self.languages.append(languages)
         return super().open(source, model)
 
 
@@ -2179,6 +2455,41 @@ class Freezes(unittest.TestCase):
         self.assertEqual(acknowledged, (410, {"kind": "ended", "done": True}))
         self.assertTrue(kept)
 
+    def test_an_end_whose_line_never_came_back_says_so_again_when_the_page_asks_for_its_answer(self):
+        class Lost(StandInStream):
+            """A stream whose line was lost and never replaced: the end's wait runs out, and it fails as unreachable."""
+            async def _run(self):
+                await asyncio.sleep(3600)
+
+            def give_up(self):
+                self._fail("unreachable", reason="lost", lines=3)
+
+        class LostProvider(StandIn):
+            def open(self, source, model=None):
+                self.streams.append(Lost(self.last, self.delay))
+                return self.streams[-1]
+
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            first = await sessions.end(sid, 1, tone(1), got=0)
+            again = await sessions.end(sid, 1, tone(1), got=0)      # the page's first post had given up
+            return first, again
+        notes = Notes()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, end_wait=0.2,
+                                               hold_last_wait=0.2)
+            provider = LostProvider()
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1")
+            try:
+                return await body(sessions, provider, sid, None)
+            finally:
+                await sessions.close_all()
+        (first, again) = asyncio.run(asyncio.wait_for(go(), 30))
+        self.assertEqual(first[0], 200)
+        self.assertEqual(first[1].get("error"), "unreachable")
+        self.assertEqual(again, (410, {"kind": "ended", "done": True, "error": "unreachable"}))
+
     def test_an_end_sent_again_while_the_first_is_still_running_waits_and_gets_the_same_words(self):
         async def body(sessions, provider, sid, advance):
             await sessions.audio(sid, 0, tone(0), got=0)
@@ -2483,8 +2794,112 @@ class Holds(unittest.TestCase):
         gone, _ = self.run_hold(body, last=[("final", "The slow last.")], delay=1.0, end_wait=0.3, hold_last_wait=3.0)
         self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The slow last."]))
 
+    def run_virtual(self, body, provider, hold=True, **options):
+        """body(sessions, provider, sid) runs on a session just started, on an event loop whose
+        time is made-up (VirtualLoop), the board's own numbers in force. Answers body's result
+        and the notes."""
+        notes = Notes()
+        loop = VirtualLoop()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, clock=loop.time, **options)
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1", hold=hold)
+            try:
+                return await body(sessions, provider, sid)
+            finally:
+                await sessions.close_all()
+        try:
+            return loop.run_until_complete(asyncio.wait_for(go(), 600)), notes
+        finally:
+            loop.close()
+
+    @staticmethod
+    async def release(sessions, provider, sid):
+        """A first piece, then the end: its answer and the seconds the end took."""
+        await sessions.audio(sid, 0, tone(0), got=0)
+        began = asyncio.get_running_loop().time()
+        answer = await sessions.end(sid, 1, tone(1), got=0)
+        return answer, asyncio.get_running_loop().time() - began
+
+    @staticmethod
+    def said(answer):
+        return [(e["kind"], e["text"]) for e in answer[1].get("events", [])]
+
+    def test_a_lost_line_whose_resent_sound_needs_more_than_30_seconds_still_gets_its_final_words_within_45(self):
+        # the line is lost 10 s after the release, the sound is sent again on a new one, and the
+        # provider has the final words 38 s after the release (the limit ran out at 30 s on Dec 9)
+        for lost_after in (10.0, None):
+            with self.subTest(lost_after=lost_after):
+                provider = LosesItsLine([("final", "The cleaned up words.")], delay=38.0, lost_after=lost_after,
+                                        rough=[(5.0, "the rough words")])
+                (answer, took), notes = self.run_virtual(self.release, provider)
+                self.assertEqual(answer[0], 200)
+                self.assertEqual(self.said(answer)[-1], ("final", "The cleaned up words."))
+                self.assertTrue(38.0 <= took < 39.0, took)
+                self.assertNotIn("drained", self.ends(notes)[-1], "the provider finished: nothing was cut")
+
+    def test_a_normal_end_still_stops_at_30_seconds_with_the_words_it_has(self):
+        # the same provider, 38 s to its final words, and no line lost
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=38.0, lost_after=LineLostStream.NEVER,
+                                rough=[(5.0, "the rough words")])
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertEqual(answer[0], 200)
+        self.assertEqual(self.said(answer), [("update", "the rough words")], "the rough words land, the final ones are late")
+        self.assertTrue(30.0 <= took < 31.0, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+        self.assertEqual(provider.streams[0].line, 0, "no line was lost")
+
+    def test_a_lost_line_that_does_not_finish_in_45_seconds_answers_at_45_with_the_rough_words(self):
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=60.0, lost_after=10.0,
+                                rough=[(5.0, "the rough"), (30.0, "the rough words so far")])
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertEqual(answer[0], 200)
+        self.assertEqual(self.said(answer), [("update", "the rough words so far")], "each update stands for the phrase so far")
+        self.assertTrue(45.0 <= took < 46.0, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+        self.assertTrue(answer[1]["done"])
+
+    def test_a_line_lost_after_the_30_seconds_ran_out_does_not_move_the_answer(self):
+        # the answer went at 30 s with nothing lost; a line lost at 35 s changes nothing for it
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=60.0, lost_after=35.0)
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertTrue(30.0 <= took < 31.0, took)
+
+    def test_a_session_that_does_not_hold_keeps_the_end_wait_whether_its_line_was_lost_or_not(self):
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=20.0, lost_after=1.0)
+        (answer, took), notes = self.run_virtual(self.release, provider, hold=False)
+        self.assertEqual(self.said(answer), [])
+        self.assertTrue(speech_to_text.END_WAIT <= took < speech_to_text.END_WAIT + 1, took)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+
+    def test_a_holding_stall_whose_line_was_lost_waits_for_the_final_words_as_the_end_does(self):
+        async def body(sessions, provider, sid):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            await asyncio.sleep(speech_to_text.HOLD_END + 1)        # the stall has begun: its wait runs
+            began = asyncio.get_running_loop().time()
+            gone = await sessions.audio(sid, 1, tone(1), got=0)     # the page's next post is answered when it is over
+            return gone, asyncio.get_running_loop().time() - began
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=40.0, lost_after=5.0)
+        (gone, left), notes = self.run_virtual(body, provider)
+        self.assertEqual((gone[0], self.said(gone)), (410, [("final", "The cleaned up words.")]))
+        self.assertLess(left, 45.0)
+        normal = LosesItsLine([("final", "The cleaned up words.")], delay=40.0, lost_after=LineLostStream.NEVER)
+        (gone, left), notes = self.run_virtual(body, normal)
+        self.assertEqual((gone[0], self.said(gone)), (410, []), "a stall that lost nothing stops at 30 s")
+
+    def test_the_limit_a_line_lost_during_the_wait_moves_is_the_one_the_wait_ends_at(self):
+        # the stream ends 41 s after the release; the end's own limit is then 45 s, which is what the log's
+        # drain waits to (the closing message after the answer): nothing is cut
+        provider = LosesItsLine([("final", "The cleaned up words.")], delay=41.0, lost_after=12.0)
+        (answer, took), notes = self.run_virtual(self.release, provider)
+        self.assertTrue(41.0 <= took < 42.0, took)
+        self.assertEqual(notes.refusals, [])
+
     def test_the_numbers_a_holding_session_waits_by(self):
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.HOLD_LOST_WAIT, 45.0, "a lost line's wait: 45 s from the release")
+        sessions = speech_to_text.Sessions(lambda *a, **k: None, lambda name: None)
+        self.assertEqual((sessions.hold_last_wait, sessions.hold_lost_wait), (30.0, 45.0))
         # the backlog bound has a constant of its own: it does not grow with the length of a dictation
         self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.BACKLOG_SECONDS * speech_to_text.AUDIO_RATE * 2))
         self.assertGreater(speech_to_text.HELD_MAX, 120 * speech_to_text.AUDIO_RATE * 2)
@@ -3269,6 +3684,247 @@ class ModelLists(unittest.TestCase):
         self.assertEqual(starts, [("m1", "quick"), ("m2", "slow"), ("m3", "slow"), ("m1", None)])
 
 
+class DeviceLanguages(unittest.TestCase):
+    """The languages a start request's Accept-Language names, and what each provider's connection address and a
+    session make of them, with no board. They are hinted, never pinned: a person may dictate in any language
+    the provider hears (English heard as Hebrew, Dec 7, when the provider was told none)."""
+
+    # each provider's own list, as its documentation gives it, written out here and not read from the board
+    # (https://assemblyai.com/docs/streaming/multilingual-transcription.md and
+    # https://docs.cartesia.ai/use-the-api/stt/languages.md)
+    ASSEMBLY_LANGUAGES = {
+        "af": "Afrikaans", "ar": "Arabic", "yue": "Cantonese", "ca": "Catalan", "zh": "Mandarin", "da": "Danish",
+        "nl": "Dutch", "en": "English", "et": "Estonian", "fi": "Finnish", "fr": "French", "gl": "Galician",
+        "de": "German", "he": "Hebrew", "hi": "Hindi", "it": "Italian", "ja": "Japanese", "ko": "Korean",
+        "mr": "Marathi", "no": "Norwegian", "nn": "Norwegian Nynorsk", "fa": "Persian", "pt": "Portuguese",
+        "ro": "Romanian", "ru": "Russian", "es": "Spanish", "sv": "Swedish", "tr": "Turkish", "ur": "Urdu",
+        "vi": "Vietnamese", "xh": "Xhosa", "zu": "Zulu"}
+    CARTESIA_HINTS = frozenset((
+        "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "gu", "he", "hi", "hu", "id", "it", "ja",
+        "ka", "kn", "ko", "ml", "mr", "ms", "nl", "no", "or", "pa", "pl", "pt", "ro", "ru", "sk", "sv", "ta", "te",
+        "th", "tl", "tr", "uk", "ur", "vi", "yue", "zh"))
+
+    def setUp(self):
+        patched = mock.patch.dict(os.environ)
+        patched.start()
+        self.addCleanup(patched.stop)
+        for name in ("FACILITATOR_SPEECH_CARTESIA_URL", "FACILITATOR_SPEECH_ASSEMBLYAI_URL"):
+            os.environ.pop(name, None)
+        self.cartesia = speech_to_text.PROVIDERS["cartesia"]
+        self.assembly = speech_to_text.PROVIDERS["assemblyai"]
+
+    @staticmethod
+    def query(url):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+
+    # -- the header ----------------------------------------------------------------
+
+    def test_the_languages_are_base_codes_most_preferred_first_each_once(self):
+        cases = (("en-US,en;q=0.9,he;q=0.8", ("en", "he")),
+                 ("he;q=0.5, en;q=0.9", ("en", "he")),              # the weight orders them, not the place
+                 ("fr, de", ("fr", "de")),                           # equal weights keep the header's order
+                 ("en-US, en-GB;q=0.9, en;q=0.8", ("en",)),         # a language once, whatever its region
+                 ("EN-us", ("en",)),
+                 ("zh-Hant-TW,es-419;q=0.5", ("zh", "es")),
+                 ("en_US", ("en",)),
+                 ("en ; q=0.8 , fr ;Q=0.9", ("fr", "en")),
+                 ("en;q=0.9;level=1", ("en",)),
+                 ("yue-HK", ("yue",)),
+                 ("en, ;;;, q=1, \xe9\xe8", ("en",)))               # junk beside a language costs it nothing
+        for header, expected in cases:
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), expected)
+
+    def test_a_range_that_is_not_wanted_or_is_not_a_language_is_left_out(self):
+        for header in ("", "*", ",,", "en;q=0", "en;q=0.0", "en;q=abc", "en;q=1.5", "en;q=-1", "en;q=nan",
+                       "en;q=inf", "123", "e", "english", "en-", "*;q=0.5"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ())
+        self.assertEqual(speech_to_text.languages_of("en;q=0, fr;q=0.5, *;q=0.1"), ("fr",))
+
+    def test_a_device_that_says_no_header_at_all_names_no_language(self):
+        for header in (None, 5, b"en", ["en"], {}, 1.5):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ())
+
+    def test_a_languages_older_code_is_the_one_the_providers_use(self):
+        self.assertEqual(speech_to_text.languages_of("iw"), ("he",))
+        self.assertEqual(speech_to_text.languages_of("iw-IL,nb-NO,fil-PH"), ("he", "no", "tl"))
+        self.assertEqual(speech_to_text.languages_of("he,iw"), ("he",))          # the same language once
+        self.assertEqual(speech_to_text.languages_of("nn-NO"), ("nn",))          # Nynorsk is AssemblyAI's own
+
+    def test_chinese_set_for_hong_kong_or_macau_is_cantonese_not_mandarin(self):
+        # iPhones, browsers and the app send zh-HK or zh-MO (or with the script, zh-Hant-HK) for Traditional
+        # Chinese there, where speech is mostly Cantonese, which both providers list as yue, apart from zh
+        for header in ("zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant-MO", "zh-Hans-HK", "zh_HK", "ZH-hk", "zh-mo",
+                       "zh-HK-x-private", "zh-yue-HK"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("yue",))
+        # a browser adds the base Chinese after the regional one (Chrome: zh-HK,zh;q=0.9), which is the same
+        # setting and not a Mandarin one
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("zh-Hant-HK,zh-Hant;q=0.9,zh;q=0.8,en;q=0.5"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("en,zh;q=0.8,zh-MO;q=0.9"), ("en", "yue"))
+
+    def test_chinese_set_for_any_other_place_stays_mandarin_and_a_second_chinese_is_kept(self):
+        for header in ("zh", "zh-CN", "zh-TW", "zh-SG", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-x-hk",
+                       "zh-1996", "zh-419", "zh-Latn-pinyin"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("zh",))
+        self.assertEqual(speech_to_text.languages_of("zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("zh", "en"))
+        # a person who sets Hong Kong and mainland Chinese both is hinted both; so is one who lists Cantonese
+        # itself beside Chinese; and only Chinese is read by its region: a place never changes another language
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue-HK,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("en-HK,en-MO;q=0.9,pt-MO;q=0.8"), ("en", "pt"))
+
+    def test_at_most_six_languages_and_only_the_first_32_ranges_are_read(self):
+        self.assertEqual(speech_to_text.languages_of("en,fr,de,es,it,pt,nl,ja"), ("en", "fr", "de", "es", "it", "pt"))
+        self.assertEqual(speech_to_text.languages_of(",".join(["9"] * 31 + ["en"])), ("en",))
+        self.assertEqual(speech_to_text.languages_of(",".join(["9"] * 32 + ["en"])), ())
+
+    # -- what each provider is told -------------------------------------------------
+
+    def test_the_lists_are_the_ones_the_providers_document(self):
+        self.assertEqual(dict(speech_to_text.ASSEMBLYAI_LANGUAGES), self.ASSEMBLY_LANGUAGES)
+        self.assertEqual(len(self.ASSEMBLY_LANGUAGES), 32)
+        self.assertEqual(set(speech_to_text.CARTESIA_HINT_LANGUAGES), self.CARTESIA_HINTS)
+        self.assertEqual(len(self.CARTESIA_HINTS), 44)
+        self.assertEqual(speech_to_text.CARTESIA_HINT_MODELS, ("ink-preview",))
+        self.assertEqual(speech_to_text.LANGUAGES_MOST, 6)
+
+    def test_assemblyais_prompt_names_the_languages_it_hears_most_preferred_first_and_never_limits_one(self):
+        prompt = speech_to_text.assemblyai_prompt
+        self.assertEqual(prompt(("en",)), "Dictated message, usually in English.")
+        self.assertEqual(prompt(("en", "he")), "Dictated message, usually in English or Hebrew.")
+        self.assertEqual(prompt(("he", "en", "fr")), "Dictated message, usually in Hebrew, English or French.")
+        self.assertEqual(prompt(("th", "en")), "Dictated message, usually in English.")      # Thai is not one it hears
+        self.assertEqual(prompt(("th", "tl", "xx")), "")
+        self.assertEqual(prompt(()), "")
+        self.assertEqual(prompt(("en", "fr", "de", "es", "it", "pt", "nl", "ja")),
+                         "Dictated message, usually in English, French, German, Spanish, Italian or Portuguese.")
+        for languages in (("en",), ("en", "he"), tuple(self.ASSEMBLY_LANGUAGES)):
+            with self.subTest(languages=languages):
+                said = prompt(languages)
+                # only what the language is: AssemblyAI's documentation warns a note of what it is not makes
+                # that language likelier, and a prompt is context, never an instruction
+                for word in (" not", " only", " never", "must", "translate", "always"):
+                    self.assertNotIn(word, said)
+                self.assertLessEqual(len(said), 1750)
+
+    def test_a_hong_kong_device_is_hinted_cantonese_by_both_providers_and_never_mandarin(self):
+        languages = speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+        self.assertEqual(languages, ("yue", "en"))
+        self.assertEqual(speech_to_text.assemblyai_prompt(languages), "Dictated message, usually in Cantonese or English.")
+        self.assertEqual(speech_to_text.assemblyai_prompt(speech_to_text.languages_of("zh-MO")),
+                         "Dictated message, usually in Cantonese.")
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                prompt = self.query(self.assembly.socket_url(value, None, languages))["prompt"]
+                self.assertEqual(prompt, ["Dictated message, usually in Cantonese or English."])
+                self.assertNotIn("Mandarin", prompt[0])
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                         cartesia_query("ink-preview", ("yue", "en")))
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-2", None, languages)), cartesia_query("ink-2"))
+        for url in (self.cartesia.socket_url("ink-preview", None, languages),
+                    self.assembly.socket_url("assemblyai-stt-3-7-realtime", None, languages)):
+            self.assertNotIn("language_hint=zh", url)
+            self.assertNotIn("Mandarin", urllib.parse.unquote(url))
+
+    def test_a_provider_that_lists_no_cantonese_is_sent_no_hint_for_it_and_never_a_mandarin_one(self):
+        # if a provider's list had no Cantonese, a Hong Kong device would be hinted nothing for it, not zh
+        without_assembly = {code: name for code, name in self.ASSEMBLY_LANGUAGES.items() if code != "yue"}
+        without_cartesia = frozenset(self.CARTESIA_HINTS - {"yue"})
+        with mock.patch.object(speech_to_text, "ASSEMBLYAI_LANGUAGES", without_assembly), \
+                mock.patch.object(speech_to_text, "CARTESIA_HINT_LANGUAGES", without_cartesia):
+            for header, said, hints in (("zh-HK", "", ()),
+                                        ("zh-HK,zh;q=0.9,en;q=0.8", "Dictated message, usually in English.", ("en",))):
+                with self.subTest(header=header):
+                    languages = speech_to_text.languages_of(header)
+                    self.assertEqual(speech_to_text.assemblyai_prompt(languages), said)
+                    self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                                     cartesia_query("ink-preview", hints))
+                    self.assertNotIn("language_hint=zh", self.cartesia.socket_url("ink-preview", None, languages))
+
+    def test_assemblyais_address_carries_the_prompt_for_every_model_listed_and_no_language_option(self):
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                for url in (self.assembly.socket_url(value), self.assembly.socket_url(value, None, ())):
+                    self.assertEqual(self.query(url), assembly_query(value))        # no languages: as it always was
+                    self.assertNotIn("prompt", url)
+                self.assertEqual(self.query(self.assembly.socket_url(value, None, ("th",))), assembly_query(value))
+                self.assertEqual(self.query(self.assembly.socket_url(value, None, ("en",))),
+                                 assembly_query(value, "Dictated message, usually in English."))
+                url = self.assembly.socket_url(value, "tok", ("en", "he"))
+                self.assertEqual(self.query(url),
+                                 {**assembly_query(value, "Dictated message, usually in English or Hebrew."),
+                                  "token": ["tok"]})
+                self.assertTrue(url.endswith("&token=tok"), url)
+                # the one option AssemblyAI says to leave out when a session may be in several languages, and the
+                # detection report, which changes nothing about how the model hears
+                for name in ("language_codes", "language_detection", "language"):
+                    self.assertNotIn(name, self.query(url))
+        # a model that is not listed falls back to the first, with the prompt
+        self.assertEqual(self.query(self.assembly.socket_url("retired", None, ("en",))),
+                         assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+
+    def test_cartesias_ink_preview_gets_a_hint_for_each_language_it_lists_and_ink_2_none(self):
+        hinted = self.cartesia.socket_url("ink-preview", None, ("en", "he"))
+        self.assertEqual(self.query(hinted), cartesia_query("ink-preview", ("en", "he")))
+        self.assertIn("&language_hint=en&language_hint=he", hinted)
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, ("he", "en")))["language_hint"],
+                         ["he", "en"])
+        # ink-2 answers a hint with an error, so it is sent none
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-2", None, ("en", "he"))), cartesia_query("ink-2"))
+        for saved in (None, "", "retired", "universal-3-6-pro", 5):
+            with self.subTest(saved=saved):
+                self.assertEqual(self.query(self.cartesia.socket_url(saved, None, ("en",))), cartesia_query("ink-2"))
+
+    def test_cartesia_is_sent_only_codes_it_lists_at_most_six_and_none_makes_the_address_as_before(self):
+        # a code off its list closes the connection, so an unlisted one is not sent
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, ("af", "en", "xx")))["language_hint"],
+                         ["en"])
+        for languages in ((), ("af",), ("ca", "gl", "nn")):
+            with self.subTest(languages=languages):
+                self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                                 cartesia_query("ink-preview"))
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview"))["model"], ["ink-preview"])
+        self.assertNotIn("language_hint", self.cartesia.socket_url("ink-preview"))
+        # a seventh hint closes the connection too
+        seven = ("en", "fr", "de", "es", "it", "pt", "nl", "ja")
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, seven))["language_hint"],
+                         list(seven[:6]))
+        # every code on its list is taken
+        for code in sorted(self.CARTESIA_HINTS):
+            with self.subTest(code=code):
+                self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, (code,)))["language_hint"],
+                                 [code])
+        url = self.cartesia.socket_url("ink-preview", "tok", ("en",))
+        self.assertTrue(url.endswith("&language_hint=en&access_token=tok"), url)
+
+    def test_a_session_hands_its_provider_the_languages_only_when_the_device_said_some(self):
+        notes = Notes()
+        provider, plain = Hears(), StandIn()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, most=6, idle=100, reap_every=0.1)
+            ids = [sessions.start(provider, TOKEN_SOURCE, "m1", languages=("en", "he"))[0],
+                   sessions.start(provider, TOKEN_SOURCE, "m2", languages=["he"])[0],          # a list is handed as a tuple
+                   sessions.start(provider, TOKEN_SOURCE, "m3")[0],
+                   sessions.start(provider, TOKEN_SOURCE, "m1", languages=())[0],
+                   sessions.start(plain, TOKEN_SOURCE, "m2")[0]]     # a provider that takes none: as before
+            await sessions.close_all()
+            return ids
+        ids = asyncio.run(asyncio.wait_for(go(), 20))
+        self.assertTrue(all(ids))
+        self.assertEqual(provider.languages, [("en", "he"), ("he",), None, None])
+        self.assertEqual(len(plain.streams), 1)
+        starts = [(box, fields.get("languages")) for _, kind, box, fields in notes.lines if kind == "speechstart"]
+        self.assertEqual(starts, [("m1", ["en", "he"]), ("m2", ["he"]), ("m3", None), ("m1", None), ("m2", None)])
+
+
 class Models(Helpers):
     """What the tests of a pick on the scratch board share."""
 
@@ -3516,6 +4172,301 @@ class OlderFiles(Models, unittest.TestCase):
         self.assertEqual(b.settings()["speech"]["models"],
                          {"cartesia": "ink-retired", "assemblyai": "assemblyai-stt-3-7-realtime"})
         self.assertEqual(b.call("GET", "/speech")[1]["providers"][0]["model"], "ink-2")
+
+
+class LanguageHints(Models, unittest.TestCase):
+    """The device's languages on the scratch board, with both stand-ins: a start that carries an Accept-Language
+    (the one every browser and the app send by themselves) reaches the provider as a hint, a page on this Mac and
+    the phone's door alike, and a person may still dictate in any other language."""
+
+    HE_EN = "en-US,en;q=0.9,he;q=0.8"
+    PROMPT = "Dictated message, usually in English or Hebrew."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        cls.b.start()
+        cls.cookie = cls.b.sign_in_the_phone()
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+        assert "\u05e9\u05dc\u05d5\u05dd" not in log, "the board wrote what was heard to its log"
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+        self.assertEqual(self.pick("assemblyai", "universal-3-6-pro"), (200, {"ok": True}))
+
+    def heard(self, count, fake=None):
+        return super().heard(count, fake or self.b.fake)
+
+    def begin(self, languages=None, phone=False, box="m1", expect=200):
+        """A start as a page sends it: on this Mac, or through the phone's door, with the Accept-Language the
+        device says (None: the request says none). The answer's body, its session when it is 200."""
+        port = self.b.board.port + (1 if phone else 0)
+        if phone:
+            base = f"http://127.0.0.1:{port}"
+            headers = {"Origin": base, "Sec-Fetch-Site": "same-origin", "Cookie": self.cookie}
+        else:
+            headers = dict(self.b.page)
+        if languages is not None:
+            headers["Accept-Language"] = languages
+        status, said = self.b.call("POST", f"/speech/start?box={box}", headers=headers, port=port)
+        self.assertEqual(status, expect, said)
+        return said
+
+    def listen_in(self, fake, languages=None, phone=False):
+        """A session that hears one piece and is released, started as a device with those languages starts it:
+        the stand-in's record of its connection."""
+        sid = self.begin(languages, phone)["session"]
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE, fake))
+        self.end(sid, 1)
+        return fake.sessions[-1]
+
+    def hold(self, provider):
+        """The provider's key held and the provider in use."""
+        key = KEY if provider == "cartesia" else ASSEMBLY_KEY
+        self.assertEqual(self.b.add_key(key, provider), (200, {"ok": True}))
+        self.assertEqual(self.b.use(provider), (200, {"ok": True}))
+
+    # -- AssemblyAI ----------------------------------------------------------------
+
+    def test_assemblyai_is_told_the_devices_languages_in_its_prompt_for_each_model_on_both_doors(self):
+        self.hold("assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+            for phone in (False, True):
+                with self.subTest(model=value, phone=phone):
+                    record = self.listen_in(self.b.assembly, self.HE_EN, phone)
+                    self.assertTrue(record["token_ok"])
+                    self.assertFalse(record["key_header"])
+                    self.assertEqual(record["query"], assembly_query(value, self.PROMPT))
+                    line = self.b.lines("speechstart")[-1]
+                    self.assertEqual((line["provider"], line["model"], line["languages"]),
+                                     ("assemblyai", value, ["en", "he"]))
+        self.assertEqual(self.b.fake.sessions, [])
+        self.assertEqual(self.b.holders(), [])
+
+    def test_a_device_that_names_no_language_the_provider_hears_connects_as_it_always_did(self):
+        self.hold("assemblyai")
+        # Thai is a language AssemblyAI does not hear, so a device set to it is named in the log and not sent
+        for languages, logged in ((None, None), ("", None), ("*", None), ("en;q=0", None), ("123", None),
+                                  ("th-TH", ["th"])):
+            for phone in (False, True):
+                with self.subTest(languages=languages, phone=phone):
+                    record = self.listen_in(self.b.assembly, languages, phone)
+                    self.assertEqual(record["query"], assembly_query("universal-3-6-pro"))
+                    self.assertEqual(self.b.lines("speechstart")[-1].get("languages"), logged)
+
+    def test_a_start_is_answered_the_same_with_the_header_or_without(self):
+        self.hold("assemblyai")
+        plain = self.begin()
+        hinted = self.begin(self.HE_EN, box="m2")
+        self.assertEqual(set(plain), set(hinted))
+        for said in (plain, hinted):
+            self.assertRegex(said["session"], r"^[0-9a-f]{32}$")
+            self.end(said["session"], 0)
+
+    def test_a_device_set_to_english_still_gets_a_hebrew_phrase_as_it_was_spoken(self):
+        # the hint is a bias and no limit: nothing here makes the board or the provider turn a language into
+        # the device's, and the prompt is not AssemblyAI's language_codes, which can
+        self.hold("assemblyai")
+        said = "\u05e9\u05dc\u05d5\u05dd, \u05d6\u05d4 \u05de\u05d1\u05d7\u05df."
+        self.b.assembly.on_force = [{"type": "Turn", "turn_order": 0, "end_of_turn": True, "turn_is_formatted": True,
+                                     "end_of_turn_confidence": 0.9, "transcript": said, "words": []}]
+        sid = self.begin("en-US,en;q=0.9")["session"]
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE, self.b.assembly))
+        status, answer = self.end(sid, 1)
+        self.assertEqual(status, 200)
+        self.assertEqual([(e["kind"], e["text"]) for e in answer["events"]], [("final", said)])
+        record = self.b.assembly.sessions[-1]
+        self.assertEqual(record["query"], assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+        for option in ("language_codes", "language_detection", "language"):
+            self.assertNotIn(option, record["query"])
+
+    def test_a_header_of_junk_costs_the_start_nothing(self):
+        self.hold("assemblyai")
+        record = self.listen_in(self.b.assembly, "en, ;;;, q=1, \xe9\xe8, " + "x" * 600)
+        self.assertEqual(record["query"], assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+        self.assertEqual(self.listen_in(self.b.assembly, ";" * 500)["query"], assembly_query("universal-3-6-pro"))
+
+    def test_a_hong_kong_device_is_told_cantonese_and_not_mandarin_on_both_doors(self):
+        # Chrome and the app send the base Chinese after the regional one (zh-HK,zh;q=0.9)
+        self.hold("assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+            for header, prompt, logged in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+                                            "Dictated message, usually in Cantonese or English.", ["yue", "en"]),
+                                           ("zh-Hant-MO", "Dictated message, usually in Cantonese.", ["yue"])):
+                for phone in (False, True):
+                    with self.subTest(model=value, header=header, phone=phone):
+                        record = self.listen_in(self.b.assembly, header, phone)
+                        self.assertEqual(record["query"], assembly_query(value, prompt))
+                        self.assertNotIn("Mandarin", record["query"]["prompt"][0])
+                        self.assertEqual(self.b.lines("speechstart")[-1]["languages"], logged)
+
+    def test_a_mainland_or_taiwan_device_is_still_told_mandarin(self):
+        self.hold("assemblyai")
+        for header in ("zh-CN,zh;q=0.9", "zh-TW,zh;q=0.9,en;q=0.8"):
+            with self.subTest(header=header):
+                record = self.listen_in(self.b.assembly, header)
+                self.assertIn("Mandarin", record["query"]["prompt"][0])
+                self.assertNotIn("Cantonese", record["query"]["prompt"][0])
+
+    # -- Cartesia ------------------------------------------------------------------
+
+    def test_ink_preview_is_hinted_the_devices_languages_on_both_doors_and_ink_2_none(self):
+        self.hold("cartesia")
+        for phone in (False, True):
+            with self.subTest(phone=phone, model="ink-preview"):
+                self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, self.HE_EN, phone)
+                self.assertTrue(record["token_ok"])
+                self.assertFalse(record["key_header"])
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-preview", ("en", "he")))
+                self.assertEqual(self.b.lines("speechstart")[-1]["languages"], ["en", "he"])
+            with self.subTest(phone=phone, model="ink-2"):
+                self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, self.HE_EN, phone)
+                self.assertFalse(record["hint_refused"])      # ink-2 answers a hint with an error
+                self.assertEqual(record["query"], cartesia_query("ink-2"))
+        self.assertEqual(self.b.assembly.sessions, [])
+        self.assertEqual(self.b.holders(), [])
+
+    def test_ink_preview_is_hinted_cantonese_for_a_hong_kong_device_and_ink_2_none(self):
+        self.hold("cartesia")
+        for phone in (False, True):
+            for header, hints in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7", ("yue", "en")), ("zh-MO", ("yue",)),
+                                  ("zh-CN,zh;q=0.9", ("zh",))):
+                with self.subTest(phone=phone, header=header, model="ink-preview"):
+                    self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+                    record = self.listen_in(self.b.fake, header, phone)
+                    self.assertFalse(record["hint_refused"])
+                    self.assertEqual(record["query"], cartesia_query("ink-preview", hints))
+            with self.subTest(phone=phone, model="ink-2"):
+                self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, "zh-HK,zh;q=0.9", phone)
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-2"))
+
+    def test_ink_preview_is_sent_only_what_it_lists_at_most_six_and_none_as_before(self):
+        self.hold("cartesia")
+        self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+        cases = (("af-ZA,en;q=0.5,gl;q=0.4", ("en",)),                          # Afrikaans and Galician are not on its list
+                 ("en,fr,de,es,it,pt,nl,ja,ko,zh", ("en", "fr", "de", "es", "it", "pt")),
+                 ("iw-IL", ("he",)),
+                 ("fil", ("tl",)),
+                 ("af", ()), ("ca", ()), ("", ()), ("*", ()))
+        for languages, hints in cases:
+            with self.subTest(languages=languages):
+                record = self.listen_in(self.b.fake, languages)
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-preview", hints))
+        record = self.listen_in(self.b.fake, None)
+        self.assertEqual(record["query"], cartesia_query("ink-preview"))
+
+
+class StandInsTakeLanguages(unittest.TestCase):
+    """The stand-ins the language tests are judged by, tried with queries of their own, so each takes what its
+    provider documents and refuses the rest: AssemblyAI an optional prompt of up to 1750 characters and no
+    language_codes, Cartesia a language_hint per language on ink-preview only, up to 6, each on its list."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cartesia = FakeCartesia(KEY)
+        cls.cartesia.start()
+        cls.assembly = FakeAssemblyAI(ASSEMBLY_KEY)
+        cls.assembly.start()
+        for fake in (cls.cartesia, cls.assembly):
+            fake.minted["a-token-made-here"] = {"made": time.monotonic(), "life": 600}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cartesia.stop()
+        cls.assembly.stop()
+
+    @staticmethod
+    def said(url):
+        """What the stand-in sends in the half second after a connection is made to url, parsed."""
+        async def go():
+            connection = await ws_client.connect(url, (), timeout=10)
+            got = []
+            try:
+                while True:
+                    message = await asyncio.wait_for(connection.recv(), 0.5)
+                    if message is None:
+                        break
+                    got.append(json.loads(message))
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                await connection.close()
+            return got
+        return asyncio.run(go())
+
+    def cartesia_says(self, model, *hints):
+        query = urllib.parse.urlencode([("model", model), ("encoding", "pcm_s16le"), ("sample_rate", "16000"),
+                                        ("cartesia_version", "2026-08-14"), ("turn_end_timeout_ms", "2000"),
+                                        *[("language_hint", hint) for hint in hints],
+                                        ("access_token", "a-token-made-here")])
+        got = self.said(f"ws://127.0.0.1:{self.cartesia.port}/stt/turns/websocket?{query}")
+        return [message["type"] for message in got], self.cartesia.sessions[-1]["hint_refused"]
+
+    def assembly_says(self, *extra, model="assemblyai-stt-3-7-realtime"):
+        query = urllib.parse.urlencode([("speech_model", model), ("encoding", "pcm_s16le"), ("sample_rate", "16000"),
+                                        *extra, ("token", "a-token-made-here")])
+        return [message["type"] for message in self.said(f"ws://127.0.0.1:{self.assembly.port}/v3/ws?{query}")]
+
+    def test_cartesia_takes_hints_on_ink_preview_only_up_to_six_each_on_its_list(self):
+        self.assertEqual(self.cartesia_says("ink-preview"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-2"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-preview", "en", "he"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-preview", "en", "fr", "de", "es", "it", "pt"), (["connected"], False))
+        # as Cartesia answers a hint it does not take: an error event, and the connection closes
+        for model, hints in (("ink-2", ("en",)), ("ink-preview", ("af",)), ("ink-preview", ("en", "xx")),
+                             ("ink-preview", ("en", "fr", "de", "es", "it", "pt", "nl")),
+                             ("ink-preview", ("pt-BR",)), ("ink-preview", ("EN",))):
+            with self.subTest(model=model, hints=hints):
+                self.assertEqual(self.cartesia_says(model, *hints), (["connected", "error"], True))
+        self.assertEqual(set(fake_cartesia.HINT_LANGUAGES), DeviceLanguages.CARTESIA_HINTS)
+        self.assertEqual(fake_cartesia.HINT_MODELS, ("ink-preview",))
+        self.assertEqual(fake_cartesia.HINT_MOST, 6)
+
+    def test_cartesia_still_refuses_a_query_that_is_not_its_own(self):
+        url = (f"ws://127.0.0.1:{self.cartesia.port}/stt/turns/websocket?model=ink-preview&encoding=pcm_s16le"
+               "&sample_rate=16000&cartesia_version=2026-08-14&turn_end_timeout_ms=2000&language=en"
+               "&access_token=a-token-made-here")
+        with self.assertRaises(ws_client.Refused) as refused:
+            self.said(url)
+        self.assertEqual(refused.exception.status, 400)
+
+    def test_assemblyai_takes_an_optional_prompt_of_up_to_1750_characters_and_no_language_codes(self):
+        self.assertEqual(self.assembly_says(), ["Begin"])
+        self.assertEqual(self.assembly_says(("prompt", "Dictated message, usually in English or Hebrew.")), ["Begin"])
+        self.assertEqual(self.assembly_says(("prompt", "x" * 1750)), ["Begin"])
+        for extra in ((("prompt", "x" * 1751),), (("prompt", "a"), ("prompt", "b")),
+                      (("language_codes", '["en"]'),), (("language_detection", "true"),),
+                      (("prompt", "Dictated message, usually in English."), ("language_codes", '["en"]'))):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.assembly_says(*extra), ["Begin", "Error"])
+        for model, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=model):
+                self.assertEqual(self.assembly_says(("prompt", "Dictated message, usually in English."), model=model),
+                                 ["Begin"])
 
 
 class TheLine(Helpers, unittest.TestCase):

@@ -1,6 +1,6 @@
 // The composer's typed formatting, driven headless against its own fixture
-// board on all three card surfaces: the desktop card, the small card beside it,
-// the phone card and the typed page's reply line.
+// board on all three card surfaces: the desktop card, the small card beside it
+// and the phone card.
 //
 // What is being proved is the behaviour that was asked for, not the shape of
 // the editor underneath it. Every check types or presses the way a reader does,
@@ -30,7 +30,7 @@ const ROW = "article.box.sel textarea";   // the card's typing row, whichever fa
 // turns its log folders off, so it reads nothing of the machine's own
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html", "tokens.py"];
+                "index.html", "tokens.py"];
 
 let browser: import("puppeteer-core").Browser | null = null;
 let child: CardComposeChild | null = null;
@@ -900,74 +900,6 @@ test("a passage picked out before a slow editor arrives is still picked out afte
   }
 });
 
-test("the typed page's line keeps its picked out passage across the change of face", async () => {
-  await clearLane();
-  const id = await card("Typed page selection", "A reply to answer.");
-  const { page, problems } = await open("/page", DESKTOP, { setting: "0" });
-  const LINE = `.docsec[data-id="${id}"] .docreply`;
-  const words = "keep these words selected";
-  try {
-    await page.waitForFunction(cardId => !!docEls[cardId], { timeout: 10000 }, id);
-    await page.evaluate(cardId => docSelect(cardId), id);
-    await page.waitForSelector(LINE, { timeout: 10000 });
-    await settle(400);
-    assert.equal(await page.evaluate(() => document.querySelectorAll(".cffield").length), 0,
-      "the line was already an editor with the setting off");
-    // a line the page writes in has no selection of its own: what is picked out
-    // in it is the document's one selection
-    const pick = (selector: string, from: number, to: number) => page.evaluate((sel, a, b) => {
-      const node = document.querySelector<HTMLElement>(sel)!;
-      node.focus();
-      const text = node.firstChild || node;
-      const range = document.createRange();
-      range.setStart(text, a);
-      range.setEnd(text, b);
-      const picked = getSelection()!;
-      picked.removeAllRanges();
-      picked.addRange(range);
-    }, selector, from, to);
-    const read = () => page.evaluate(sel => {
-      const node = document.querySelector(sel)!;
-      const picked = getSelection()!;
-      const inside = picked.rangeCount > 0 && node.contains(picked.anchorNode) &&
-        node.contains(picked.focusNode);
-      return { picked: inside ? picked.toString() : "", payload: node.textContent };
-    }, LINE);
-
-    await page.focus(LINE);
-    await page.keyboard.type(words);
-    await pick(LINE, 5, 10);
-    assert.deepEqual(await read(), { picked: "these", payload: words });
-
-    await page.evaluate(() => ComposeFormat.setEnabled(true));
-    await page.waitForSelector(`.docsec[data-id="${id}"] .cfline`, { timeout: 30000 });
-    await settle(250);
-    const on = await page.evaluate(sel => {
-      const node = document.querySelector(sel)!;
-      const view = ComposeFormat.fieldOf(node).view;
-      const at = view.state.selection.main;
-      return { picked: view.state.sliceDoc(at.from, at.to), payload: node.textContent };
-    }, LINE);
-    assert.deepEqual(on, { picked: "these", payload: words },
-      "turning the setting on lost the line's picked out passage");
-
-    // and back the other way
-    await page.evaluate(sel => {
-      ComposeFormat.fieldOf(document.querySelector(sel)).view
-        .dispatch({ selection: { anchor: 11, head: 16 } });
-    }, LINE);
-    await page.evaluate(() => ComposeFormat.setEnabled(false));
-    await page.waitForFunction(() => document.querySelectorAll(".cffield").length === 0,
-      { timeout: 10000 });
-    await settle(200);
-    assert.deepEqual(await read(), { picked: "words", payload: words },
-      "turning the setting off lost the line's picked out passage");
-    assert.deepEqual(problems, []);
-  } finally {
-    await page.close();
-  }
-});
-
 // ---- the phone card ------------------------------------------------------------------
 
 test("the phone row makes a line under its keyboard and sends without it", async () => {
@@ -1060,73 +992,6 @@ test("the phone row with the setting off is the plain field it always was", asyn
     assert.equal((await sent).status(), 200);
     await settle(300);
     assert.equal((await sentTexts(id)).slice(-1)[0], "plain *stars* stay stars");
-    assert.deepEqual(problems, []);
-  } finally {
-    await page.close();
-  }
-});
-
-// ---- the typed page ------------------------------------------------------------------
-
-test("the typed page's reply line formats, sends and keeps its own undo", async () => {
-  await clearLane();
-  const id = await card("Typed page line", "A reply to answer.");
-  const { page, problems } = await open("/page", DESKTOP);
-  const LINE = `.docsec[data-id="${id}"] .docreply`;
-  try {
-    await page.waitForFunction(cardId => !!docEls[cardId], { timeout: 10000 }, id);
-    await page.evaluate(cardId => docSelect(cardId), id);
-    await page.waitForSelector(`.docsec[data-id="${id}"] .cfline`, { timeout: 30000 });
-    await page.focus(LINE);
-    await page.keyboard.type("a *word* and **two words**");
-    // the markers of the span the caret is in or beside stay visible on purpose,
-    // so the caret is taken off the last one before the line is read
-    await page.evaluate(selector => document.querySelector<ComposeFormattingFacedLine>(selector)!.setSelectionRange(0, 0), LINE);
-    await settle();
-    const line = await page.evaluate(selector => {
-      const node = document.querySelector(selector)!;
-      const content = node.closest(".cffield")!.querySelector<HTMLElement>(".cm-content")!;
-      return { payload: node.textContent, shown: content.innerText,
-               italic: content.querySelectorAll(".cf-em").length,
-               bold: content.querySelectorAll(".cf-strong").length };
-    }, LINE);
-    assert.equal(line.payload, "a *word* and **two words**");
-    assert.equal(line.shown, "a word and two words");
-    assert.equal(line.italic, 1);
-    assert.equal(line.bold, 1);
-    await shot(page, "typed-page-line");
-
-    // shift enter carries a bullet here too
-    await page.evaluate(selector => { document.querySelector(selector)!.textContent = "- one"; }, LINE);
-    await page.focus(LINE);
-    await chord(page, "Enter", "Shift");
-    await settle();
-    assert.equal(await page.$eval(LINE, node => node.textContent), "- one\n- ",
-      "the typed page's line did not carry the bullet");
-
-    // the new-card line is an editor of its own, with its own words and undo
-    await page.focus("#docnew");
-    await page.keyboard.type("a new card's *first* words");
-    await settle();
-    assert.equal(await page.$eval("#docnew", node => node.textContent), "a new card's *first* words");
-    assert.equal(await page.$eval(LINE, node => node.textContent), "- one\n- ",
-      "the new-card line wrote into the reply line");
-    await chord(page, "z", "Meta");
-    await settle();
-    assert.equal(await page.$eval("#docnew", node => node.textContent), "",
-      "the new-card line's undo took nothing back");
-    assert.equal(await page.$eval(LINE, node => node.textContent), "- one\n- ",
-      "one line's undo reached into another");
-
-    // and enter sends the reply line's markdown to that card
-    await page.evaluate(selector => { document.querySelector(selector)!.textContent = "sent as *markdown*"; }, LINE);
-    await page.focus(LINE);
-    const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");
-    await page.keyboard.press("Enter");
-    assert.equal((await sent).status(), 200);
-    await settle(300);
-    assert.equal((await sentTexts(id)).slice(-1)[0], "sent as *markdown*",
-      "the typed page sent something other than the markdown in the line");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();

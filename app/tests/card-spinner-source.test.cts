@@ -18,8 +18,8 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|color-mix\(/, "the spinner names a colour of its own");
   assert.doesNotMatch(rules, /--accent|purple|violet/i, "the spinner's rules use the accent");
   const used = new Set([...rules.matchAll(/var\((--[\w-]+)/g)].map(m => m[1]));
-  // --green: the clock's working green (.cardspin.timed). the rest are the clock's own seat in doing: its size, its lift and the marks' sizes and ink it is placed by
-  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--green", "--clock-size", "--clock-rsb", "--clock-lift",
+  // --green and --sans: the clock's working green and its face, set in San Francisco with even-width digits since 0b635460c (.cardspin.timed). the rest are the clock's own seat in doing: its size, its lift and the marks' sizes and ink it is placed by
+  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--sans", "--green", "--clock-size", "--clock-rsb", "--clock-lift",
     "--bar-sq", "--m-sun", "--gap-ink", "--clock-lsb"]);
   for (const name of used) assert.ok(allowed.has(name), `the spinner's rules use ${name}`);
   assert.match(rules, /\.cardspin\{[^}]*color:var\(--ink\)/, "the spinner is not in the ink colour");
@@ -65,8 +65,6 @@ test("both pages build the spinner after the four chips, the arrows last, and se
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
     assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\), ticketPaused\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }
-  const page = await readFile(path.join(ROOT, "page.html"), "utf8");
-  assert.doesNotMatch(page, /cardspin|cardSpin/, "page.html must not change");
 });
 
 // a green card can stand in Docked, Deferred or Done, where the person put it
@@ -136,6 +134,6 @@ test("the marks beside the clock slide, on the sheet's own curve, when the clock
   const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function spinShown("));
   assert.match(paint, /\(spin\.dataset\.f \|\| ""\)\.length !== text\.length/, "a digit gained at ten hours does not slide the marks");
   assert.match(paint, /if \(room\) slideTopMarks\(spin, paint\); else paint\(\);/, "a changed clock is not painted through the slide");
-  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- quick notes"));
+  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- the settings page"));
   assert.match(turn, /if \(spin\.classList\.contains\("timed"\)\) slideTopMarks\(spin, turn\); else turn\(\);/, "a clock turned on or off does not slide the marks");
 });

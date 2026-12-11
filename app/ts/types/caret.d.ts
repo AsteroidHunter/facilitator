@@ -1,4 +1,4 @@
-// the block caret the Mac pages draw over a field (index.html, page.html,
+// the block caret the Mac pages draw over a field (index.html,
 // onboarding.html): a font's measures, and where the caret stands. pages only,
 // global, types only
 

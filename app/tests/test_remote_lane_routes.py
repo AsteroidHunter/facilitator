@@ -117,7 +117,9 @@ async def ask(app, method, path, query="", body=b"", headers=None, server=None, 
         if not given[0]:
             given[0] = True
             return {"type": "http.request", "body": body, "more_body": False}
-        return {"type": "http.disconnect"}
+        # as a real server does, say nothing more until the caller is gone: a file answer waits on this while it
+        # streams (starlette 1.10 stops it at once on a disconnect)
+        await asyncio.Event().wait()
 
     async def send(message):
         sent.append(message)
@@ -1124,6 +1126,17 @@ class Uploads(Lane):
         for query in ("", "box=", "project=demo", "box=m105&box=m101", "box=m101&box=m105", "download=1"):
             with self.subTest(query=query):
                 self.refused("GET", "/uploads/" + self.WIRING, query)
+
+    def test_the_address_alone_is_told_to_name_its_card_and_then_opens(self):
+        # the line the person's message gives, asked for with no card (the path as the server reads it, the
+        # name unquoted): refused in words that say how to ask, and the same address with that card's id opens it
+        self.attach("m105", self.SPACED)
+        address = "/uploads/" + self.SPACED
+        self.assertEqual(self.door("GET", address, ""),
+                         (403, {"error": "an attachment opens through the card whose message names it: ask again "
+                                         "with that card's id, as /uploads/NAME?box=ID, ID being a card of your own "
+                                         "project"}))
+        self.assertEqual(self.door("GET", address, "box=m105"), (200, self.PNG + self.SPACED.encode()))
 
     def test_a_card_in_the_bin_is_refused_and_its_file_is_gone_to_the_lane(self):
         self.attach("m110", self.ORPHAN)

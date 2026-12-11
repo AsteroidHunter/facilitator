@@ -1,7 +1,6 @@
-// The right toolbar and its Notes drawer are hidden in this version: nothing of them is
-// in the page, the right margin matches the other three sides, the gear's circle sits in
-// the top right corner as the house's sits in the top left, and a stored choice opens
-// nothing.
+// The board has no right toolbar or Notes drawer: nothing of them is in the page, the
+// right margin matches the other three sides, the gear's circle sits in the top right
+// corner as the house's sits in the top left, and a stored choice opens nothing.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");

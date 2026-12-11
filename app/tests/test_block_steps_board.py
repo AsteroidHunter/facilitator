@@ -110,7 +110,9 @@ class Stage(Board):
             self.assertEqual((card["reply"], card["replyFull"] if "replyFull" in card else head), (head, head))
             self.assertTrue(card["replySteps"]["alone"])
             saved = self.saved()["boxes"][0]
-            self.assertEqual((saved["reply_full"], saved["reply_short"]), (head, head))
+            self.assertEqual(saved["reply_full"], head)
+            self.assertNotIn("reply_short", saved)
+            self.assertNotIn("reply", saved)
             # words with alone=1, or alone with no steps, are refused
             self.assertEqual((await self.reply(b"Words", "&alone=1"))[0], 400)
             self.assertEqual((await self.reply(b"", "&alone=1"))[0], 400)
@@ -124,7 +126,7 @@ class Stage(Board):
             status, said = await self.reply(b"Second.", "&steps=nope")
             self.assertEqual((status, said["steps"]), (409, False))
             after = self.saved()["boxes"][0]
-            self.assertEqual((after["reply"], after["replies"]), ("First.", 1))
+            self.assertEqual((after["reply_full"], after["replies"]), ("First.", 1))
             self.assertEqual(after["reply_id"], before["reply_id"])
             self.assertEqual((await self.reply(b"Third.", "&steps=bad%20name"))[0], 400)
         self.run_(go())

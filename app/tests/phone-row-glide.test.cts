@@ -82,7 +82,7 @@ test("the list's close after Enter lands in LIST_QUICK_MS; every other run keeps
     assert.match(fast.ease, /^linear\(/, "the same kind of curve, a spring played as linear points");
   }
   assert.equal(quickMs, 240, "the card's own swipe, .24s");
-  assert.ok(HTML.includes("transition:transform .24s cubic-bezier(.22,.72,.2,1)"), "m.html still has the .24s card swipe it is matched to");
+  assert.ok(HTML.includes("transition:--card-swipe-x .24s cubic-bezier(.22,.72,.2,1)"), "m.html still has the .24s card swipe it is matched to");
 });
 
 test("only Enter's close asks for the quick spring", () => {

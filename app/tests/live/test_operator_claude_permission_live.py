@@ -43,7 +43,9 @@ Whatever happens, it ends the agent's process group, stops the operator and the
 board, deletes the scratch folder, and deletes Claude Code's transcript folders
 for the scratch project (named from the scratch folder, checked to hold its
 unique part). Nothing else under ~/.claude is touched. The whole test has 360
-seconds after the install, which has its own limit (agents.INSTALL_SECONDS).
+seconds after the install, which has no time limit of its own (it is given up only when
+nothing arrives for 60 seconds); the alarm allows the install agents.INSTALL_SECONDS on
+top, so a line slower than that ends the test.
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_permission_live.py -v
 """
@@ -67,10 +69,10 @@ sys.path.insert(0, str(TESTS.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import CLAUDE_PRIVACY_ENV, WindowBoard, until  # noqa: E402
 
 TIME_LIMIT = 360
-PROJECT_SETTINGS_ONLY = {"claudeCode": {"options": {"settingSources": ["project"]}}}
+PROJECT_SETTINGS_ONLY = {"claudeCode": {"options": {"settingSources": ["project"], "env": dict(CLAUDE_PRIVACY_ENV)}}}
 ASK_RULE = {"permissions": {"ask": ["Bash(echo tangerine*)"]}}
 # the Claude entry as the operator has it, at a low effort, so a proof on Haiku stays cheap
 CHEAP = {"claude": dict(agents.KNOWN["claude"], effort="low")}
@@ -102,6 +104,8 @@ class PermissionLive(unittest.TestCase):
 
     def test_allow_it_runs_the_step_and_words_stop_the_turn_and_arrive_next(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than its time limit")
 

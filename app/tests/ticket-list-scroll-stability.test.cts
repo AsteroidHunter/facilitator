@@ -104,37 +104,9 @@ function functionSource(html: string, name: string, nextName: string) {
   return html.slice(start, end);
 }
 
-// page.html is the document view and keeps its single-list renderCarousel, so it
-// is exercised whole. index.html now draws each of the three sheet sections with
-// paintTicketPane, which owns the scroll keep and the reveal guard, so that one
-// function is exercised for the board.
-function pageRendererFrom(html: string, clock: { now: number }) {
-  const tiklist = new FakeElement("div");
-  const chips = new FakeElement("div");
-  const document = {
-    getElementById(id: string) {
-      if (id === "tiklist") return tiklist;
-      if (id === "chips") return chips;
-      throw new Error(`unexpected element id: ${id}`);
-    },
-  };
-  const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
-  const DateStub = { now: () => clock.now };
-  const source = functionSource(html, "renderCarousel", "ord");
-  const renderCarousel = new Function(
-    "document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-    "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
-    "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
-    "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    "spinNote", "spinGreen", "spinSeen", "greenBefore", "spinGlyph", "clockText", `${source}; return renderCarousel;`,
-  )(
-    document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true,
-    () => "queued", () => "queued", h, {}, () => "1m", () => {},
-    ["|", "/", "-", "\\"], 0, "facilitator", () => "todo", () => {},
-    "m1", null, () => false, () => null, () => {}, new Map(), new Map(), null, () => "|", CLOCK_TEXT,
-  );
-  return { renderCarousel, tiklist };
-}
+// index.html draws each of the three sheet sections with paintTicketPane, which
+// owns the scroll keep and the reveal guard, so that one function is exercised
+// for the board.
 function paneRendererFrom(html: string, clock: { now: number }) {
   const pane = new FakeElement("div");
   const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
@@ -171,23 +143,6 @@ function pool(clock: { now: number }) {
   }));
 }
 
-test("page.html leaves manual ticket-list scrolling alone on a routine repaint", async () => {
-  const html = await readFile(path.join(ROOT, "page.html"), "utf8");
-  const clock = { now: 1_000_000 };
-  const { renderCarousel, tiklist } = pageRendererFrom(html, clock);
-  const state = { agents: { facilitator: { name: "facilitator", alive: true } }, boxes: pool(clock) };
-  renderCarousel(state);
-  assert.equal(tiklist.scrollCalls, 1, "the first render must reveal its selected row");
-  tiklist.scrollCalls = 0;
-  tiklist.scrollTop = 320;
-  const firstSignature = tiklist.dataset.sig;
-  clock.now += 61_000;
-  renderCarousel(state);
-  assert.notEqual(tiklist.dataset.sig, firstSignature, "the age boundary must force a repaint");
-  assert.equal(tiklist.scrollCalls, 0, "a routine repaint must not reveal the selected row");
-  assert.equal(tiklist.scrollTop, 320, "the user's list position must stay unchanged");
-});
-
 test("index.html keeps a section's scroll on a routine repaint and reveals only on select", async () => {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const clock = { now: 1_000_000 };
@@ -214,7 +169,7 @@ test("index.html keeps a section's scroll on a routine repaint and reveals only 
   assert.equal(pane.scrollTop, 320, "the reader's scroll within the section is kept");
 });
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} still reveals a row when the user explicitly selects it`, async () => {
     const html = await readFile(path.join(ROOT, pageName), "utf8");
     const source = functionSource(html, "select", "updatePwd");

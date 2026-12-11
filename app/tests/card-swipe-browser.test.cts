@@ -184,5 +184,6 @@ test("populated cards retain separate surfaces during drag and settling in both 
   }
   if(SHOTS)await writeFile(path.join(SHOTS,"surface-evidence.json"),JSON.stringify(evidence,null,2));
   for(const frame of evidence) distinct(frame);
-  assert.ok(evidence.filter(f=>f.phase==="settle").every(f=>f.transitions===2),"settle sample missed the actual transition");
+  // each card eases the two numbers its transform is made of, --card-swipe-x and --card-swipe-z
+  assert.ok(evidence.filter(f=>f.phase==="settle").every(f=>f.transitions===4),"settle sample missed the actual transition");
 });

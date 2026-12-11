@@ -61,28 +61,26 @@ interface CardPictureView {
 }
 // the parts of a magic box that are moved on their own as it glides (boxGlide, the
 // view's parts): its bar and the bar's two buttons, the picture it shows alone, and
-// the buttons that ride on that picture's top right corner (its save button); and the
-// page's cast for it, which draws its outline on the way (a filter on the cast round a
-// copy of the box, its one child), none where the page has none
+// the buttons that ride on that picture's top right corner (its save button); and its
+// cut, the four boxes round it that cut it on the way, the outermost first and drawing
+// its outline, which the page adds to the view's parts (both pages')
 interface BoxParts {
   moves: HTMLElement[];
   picture: HTMLImageElement | null;
   rides: HTMLElement[];
-  cast?: HTMLElement | null;
+  cut?: HTMLElement[] | null;
   // the cover that draws the box's strength on the way, where the box is whole (boxGlide): the
   // Mac's, none on the phone
   veil?: HTMLElement | null;
 }
 // a magic box as it is drawn on the screen (boxSeen): its inside's rectangle (within its
 // edge line), the radius of that inside's corners in its own pixels, its outline (its
-// edge line and shadow as drop shadows, boxLook, or none) and how strongly that is drawn
-// (0 for none), its strength, where each of its moving parts stands, and where its
-// picture is drawn (null with none)
+// edge line and shadow as drop shadows, boxLook, or none), its strength, where each of
+// its moving parts stands, and where its picture is drawn (null with none)
 interface BoxSeen {
   box: PictureRect;
   round: number;
   look: string;
-  outline: number;
   opacity: string;
   parts: Map<Element, PictureRect>;
   picture: PictureRect | null;
@@ -242,6 +240,9 @@ interface ResizeOut {
 // name, kind and extension, how much of it is sent, how many tries, its pictures,
 // where it stands, the board's address for it once uploaded, and its square on the
 // tray
+// what the draw records keep of one picked file (card-logic.js, mediaMake): its number, the
+// moment it was picked, whether its square drew, whether the send was pressed, its player
+interface DrawRec { id: number; t0: number; drew: boolean; pressed: boolean; pic?: HTMLVideoElement }
 interface TrayItem {
   key: string;
   file: File | null;
@@ -267,6 +268,7 @@ interface TrayItem {
   quiet?: number;
   timer?: number;
   still?: TrayStill;
+  rec?: DrawRec;
   // the address its message's row stands it under until the board gives it one (pendAddress)
   ghost?: string;
   // who the file's upload reports to (trayOwner, outboxOwner), when it last gave up, how
@@ -513,25 +515,6 @@ interface FollowRun {
   seen: number;
   moved: boolean;
   land?: (to: number) => void;
-}
-
-// the quick note's session (quickNoteSession): the note on show, its words as typed
-// and as saved, the card it is for, the line under it, the notes kept, who is told
-// of a change, and the moves on it
-interface QuickNoteSession {
-  id: string | null;
-  text: string;
-  saved: string;
-  card: string | null;
-  status: string;
-  notes: QuickNote[];
-  onChange: ((s: QuickNoteSession) => void) | null;
-  input?: (text: string) => unknown;
-  flush?: () => Promise<unknown>;
-  open?: () => Promise<unknown>;
-  openNote?: (id: string) => Promise<unknown>;
-  close?: () => Promise<unknown>;
-  step?: (dir: number) => Promise<unknown>;
 }
 
 // a page a magic box shows in its frame (magicView): the frame, its word, its loads
@@ -1090,6 +1073,7 @@ interface TurnRun {
   seat?: HTMLElement;
   stays?: number;
   timer?: number;
+  closing?: [HTMLElement, number][];
 }
 // one of the card's three flags as a tap sets it (FLAG_KINDS): its kind, the card's field
 // for it, the class it paints and the word a note names it by
@@ -1191,11 +1175,26 @@ interface PinHold {
   settled: boolean;
   until: number;
   guard: number;
+  // set while a drag's drop is what the hold stands behind (movePin): the card the dragged one
+  // was put in front of, "" for last; it goes to POST /pin/move and not to POST /pin. rev counts
+  // the changes made to the hold, so a drop made while an earlier ask is on its way is sent after it
+  move?: string;
+  rev?: number;
+}
+// a drag of a pinned ticket (pinSortBegin): the strip, its groups (a pinned card with the question cards that
+// stand under it, each with its top and height in the strip's scrolled space), the place it was taken
+// from and the place it is over, where the pointer went down and where it is, the strip's scroll then,
+// the scrolling frame on its way, the gap between groups
+interface PinSortGroup { id: string; nodes: HTMLElement[]; top: number; height: number; }
+interface PinSort {
+  strip: HTMLElement; groups: PinSortGroup[]; from: number; to: number;
+  y0: number; y: number; scroll0: number; frame: number; gap: number;
 }
 // the board's answer to a pin (POST /pin)
 interface PinAnswer {
   ok?: boolean;
   pinnedTs?: number;
+  unchanged?: boolean;
 }
 // a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
 // element of the page, kept read only from the first time the caret goes in
@@ -1207,39 +1206,6 @@ interface CaretParts {
   replyview?: HTMLElement;
   replyMark?: Range;
   cycleStop?: boolean;
-}
-
-// what one saved edit of a quick note asks of its attachment (quickNoteAttachStep): the
-// card its words now name, that the reference attaching it was deleted, or a figure no
-// card carries
-interface QuickNoteStep {
-  attach?: string;
-  detach?: boolean;
-  missing?: string;
-}
-// what a quick note's session is made with (quickNoteSession's deps): the page's fetch, a
-// storage, the cards the board holds now, and a timer
-interface QuickNoteDeps {
-  fetch: (url: string, init?: RequestInit) => Promise<Response>;
-  storage: QuickNoteStorage;
-  boxes: () => HostBox[];
-  schedule: (fn: () => void, ms: number) => number;
-  cancel: (id: number) => void;
-}
-// where a session keeps the note on show (one key, read, written and removed): the
-// page's localStorage, or a memory of the session's own (the parked notes panel's)
-interface QuickNoteStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-// what the quick note's overlay is made with (quickNoteOverlay's opts): the session's
-// needs, and who is told as it opens, closes, changes and comes to rest
-interface QuickNoteOverlayOptions extends QuickNoteDeps {
-  onOpen?: () => void;
-  onClose?: () => void;
-  onChange?: (s: QuickNoteSession) => void;
-  onMoved?: () => void;
 }
 
 // what says when the settings page is narrow (settingsPage's narrow): the window's query
@@ -1819,6 +1785,17 @@ interface CardLinkShown {
   query: string;
   list: HTMLElement;
   side: "above" | "below" | null;
+}
+
+// one press on a card's title in a message, as a page hears it once it is done (cardLinkPressed):
+// whether the card opened, why not when it did not ("keys", a click with a key held; "picked", a drag
+// that picked some of the words; "page", a card the page could not open), the keys held (one of
+// ctrl, meta, shift, alt, or several; "" for none) and whether a finger made the press
+interface CardLinkPress {
+  opened: boolean;
+  why: "" | "keys" | "picked" | "page";
+  keys: string;
+  finger: boolean;
 }
 
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,

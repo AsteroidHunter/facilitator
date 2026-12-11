@@ -388,6 +388,20 @@ SERVER = {}
 TURNS_END = {"background_subagents": True}
 
 
+def fake_intro(project, lane, told):
+    """The first message the operator gives a scripted agent, from what its record says it was told (name, day and
+    the line about the cheaper model): the worker its code name is shown with is on the cheaper model the line
+    names, when it names one (the scripted Codex, on Astra: gpt-6.1-sol), else on the conversation's own model,
+    which its code name starts with (haiku, claude-opus-5-5, gpt-6-astra)."""
+    line = told.get("cheaper") or ""
+    named = re.search(r'by passing the model "([^"]+)"', line)
+    if named:
+        model = next(m[0] for m in agent_names.MODELS if named.group(1) in (m[0], m[3]))
+    else:
+        model = "-".join(told["name"].split("-")[:-4])     # the name without its effort, date code and number
+    return lanes.intro_text(project, lane, told["name"], told["day"], line or None, (model, "xhigh"))
+
+
 def server():
     """The board's server.py, loaded once, its logs in a /tmp folder."""
     if "module" not in SERVER:
@@ -577,7 +591,7 @@ class Handoff(unittest.TestCase):
         (these tests write none), which is given after the text and before the card."""
         told = self.told_of(lane)
         none = lanes.cards.lessons_standing(str(self.handoffs_of(lane) / lanes.LESSONS), None, 0)
-        return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
+        return (fake_intro(folder.name, lane, told) + "\n\n" + lanes.previous_line(previous)
                 + "\n\n" + text.strip() + "\n\n" + none + "\n\nCard %s: %s\n\n" % (card, title))
 
     def doc_of(self, handoffs, lane, name="haiku-default-irm-06-1", at=LATER):
@@ -638,6 +652,10 @@ class Handoff(unittest.TestCase):
     def handoffs_of(self, lane):
         """The lane's own handoffs folder, in the operator's folder."""
         return (self.folder / "handoffs" / lane).resolve()
+
+    def attachments_of(self, lane):
+        """The lane's own attachments folder, in the operator's folder."""
+        return (self.folder / "attachments" / lane).resolve()
 
     def internal(self, folder):
         """The project's internal folder, made beside its folder, as this
@@ -763,7 +781,7 @@ class Handoff(unittest.TestCase):
         again = lanes.agent_names.joined("haiku", None, "irm-06", 2)
         self.assertEqual(again, "haiku-default-irm-06-2")
         self.assertEqual((moved["name"], moved["names"]), (again, ["haiku-default-irm-06-1", again]))
-        self.assertEqual(moved["told"], {"name": again, "day": "irm-06"})
+        self.assertEqual(moved["told"], {"name": again, "day": "irm-06", "cheaper": lanes.CHEAPER_NONE})
         # its first message says what it is, named so, and names the conversation it continues
         first = self.prompts_seen()[-1]
         self.assertTrue(first.startswith(self.first_prompt(lane, folder, card)), first)
@@ -1417,9 +1435,12 @@ class Handoff(unittest.TestCase):
         mine, lane, calls = self.due_and_idle("moment-log-call", FAKE_ACP_BACKGROUND="1")
         card = self.say(lane, "Build", "open a call")
         self.assertTrue(self.reply_of(card))
-        # the turn's end: a line said while the turn was still open names it, and is not this one
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor
+        # is one said while the turn's hand-over was still being finished (_open_hands, _kept), which
+        # a listen call may look in on as the reply lands: what blocks then changes once more
         held = lambda: [n for n in list(mine.notes)
-                        if "found no safe moment" in n and "open_calls" in n and "turns_open" not in n]
+                        if "found no safe moment" in n and "open_calls" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         said = len([n for n in list(mine.notes) if "found no safe moment" in n])
         time.sleep(2.5)         # more listen calls look, with nothing changed
@@ -1446,8 +1467,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.reply_of(card))
         pid = self.logged("spawned")[0]
         self.addCleanup(self.end_process, pid)
-        # the turn's end: a line said while the turn was still open names it, and is not this one
-        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n and "turns_open" not in n]
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor is
+        # one said while the turn's hand-over was still being finished (_open_hands, _kept)
+        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         [line] = held()
         self.assertIn("new_processes = 1: [pid %d, started " % pid, line)
@@ -1740,16 +1763,18 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.said(mine, "did not start"), 0)
         self.assertFalse((folder.parent / (folder.name + "-internal")).exists())
 
-    def test_the_agent_is_given_its_own_handoffs_folder_and_no_other_at_each_start(self):
+    def test_the_agent_is_given_its_own_handoffs_and_attachments_folders_and_no_other_at_each_start(self):
         mine, lane, folder = self.started("given")
         other, beside = self.lane("given-other")
         with mock.patch.object(lanes, "now", lambda: FIXED):
             mine.start(other, "fake", "", "haiku", str(beside), "given-other")
         handoffs = self.handoffs_of(lane)
-        self.assertEqual(self.logged("directories"), [{"how": "new", "folders": [str(handoffs)]},
-                                                      {"how": "new", "folders": [str(self.handoffs_of(other))]}])
+        self.assertEqual(self.logged("directories"),
+                         [{"how": "new", "folders": [str(handoffs), str(self.attachments_of(lane))]},
+                          {"how": "new", "folders": [str(self.handoffs_of(other)), str(self.attachments_of(other))]}])
         # each level for this account alone, and the folder's list of docs made with it
-        for level in (self.folder / "handoffs", handoffs, self.handoffs_of(other)):
+        for level in (self.folder / "handoffs", handoffs, self.handoffs_of(other),
+                      self.folder / "attachments", self.attachments_of(lane), self.attachments_of(other)):
             self.assertEqual(stat.S_IMODE(os.lstat(level).st_mode), 0o700, level)
         moc = handoffs / "handover.md"
         self.assertEqual(stat.S_IMODE(os.lstat(moc).st_mode), 0o600)
@@ -1769,7 +1794,8 @@ class Handoff(unittest.TestCase):
         card = self.next_card(again, lane, folder, "words after the restart")
         self.assertEqual(self.reply_of(card), "ECHO: words after the restart")
         self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])
-        self.assertEqual(self.logged("directories")[2:], [{"how": "resume", "folders": [str(handoffs)]}])
+        self.assertEqual(self.logged("directories")[2:],
+                         [{"how": "resume", "folders": [str(handoffs), str(self.attachments_of(lane))]}])
         self.assertEqual(moc.read_text(), kept)
 
     def test_an_agent_that_offers_no_added_folders_is_given_none_and_starts_no_handoff(self):
@@ -3461,7 +3487,7 @@ class Handoff(unittest.TestCase):
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
-        self.assertTrue(first.startswith(lanes.intro_text(folder.name, lane, told["name"], told["day"])), first)
+        self.assertTrue(first.startswith(fake_intro(folder.name, lane, told)), first)
         self.assertEqual(self.picked_up(), [])      # the old conversation was not picked up again
         self.assertTrue(until(lambda: self.entry(lane)["session"] == self.SESSIONS[new], 10), self.entry(lane))
         done = self.entry(lane)
@@ -3814,7 +3840,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual([json.loads(line)["cwd"] for line in self.cwds.read_text().splitlines()],
                          [str(folder), str(folder)])
         self.assertEqual([d for d in self.logged("directories") if d["how"] == "new"],
-                         [{"how": "new", "folders": [str(handoffs)]}] * 2)
+                         [{"how": "new", "folders": [str(handoffs), str(self.attachments_of(lane))]}] * 2)
         # its message names the conversation file as it was while it ran, its size, the old conversation and
         # what the old agent said
         seen = self.logged("transcript")
@@ -3952,7 +3978,7 @@ class Handoff(unittest.TestCase):
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
-        self.assertTrue(first.startswith(lanes.intro_text(folder.name, lane, told["name"], told["day"])), first)
+        self.assertTrue(first.startswith(fake_intro(folder.name, lane, told)), first)
         self.assertTrue(until(lambda: self.entry(lane)["agent"] == new and self.entry(lane).get("handoff") is None,
                               10), self.entry(lane))
         self.assertEqual(self.posts(), {**before, card: 1})
@@ -6021,7 +6047,8 @@ class BeforeTheDoc(MomentCase):
 
 class TagClient:
     """What the list of cards with work running and late work ask of an agent's client: the turn each open tool
-    call was started in (tags), and a call's title."""
+    call was started in (tags), a call's title, and whether a cycle of the agent's own is open (none is: a stop is
+    kept only inside one, lanes.Orchestrator._stopped)."""
 
     def __init__(self):
         self.tags = []
@@ -6031,6 +6058,9 @@ class TagClient:
 
     def title(self, ident):
         return "a command"
+
+    def cycle_open(self):
+        return False
 
 
 class NoCard(unittest.TestCase):
@@ -6218,7 +6248,12 @@ class ClaudeLaterRuns(unittest.TestCase):
         os.utime(self.note, (at, at))
 
     def posted(self):
-        return [one.key for one in self.mine._results]
+        """The workers whose end waits to be posted: a pause's own result (the report handed back at the pause,
+        _paused) is no end, and is looked at on its own."""
+        return [one.key for one in self.mine._results if one.status != acp.PAUSED]
+
+    def paused(self):
+        return [one.key for one in self.mine._results if one.status == acp.PAUSED]
 
     def kept(self):
         return any("left its note, so nothing is posted" in n for n in self.owner.notes)
@@ -6246,6 +6281,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         self.start("toolu_1")
         self.end("toolu_1", status=acp.PAUSED)
         self.assertEqual(self.posted(), [])
+        self.assertEqual(self.paused(), ["toolu_1"])        # its report, handed back before the note, is posted
         self.written(self.start("toolu_send") + 1)
         self.assertNotIn("toolu_1", self.mine._workers)
         self.end("toolu_send")
@@ -6279,6 +6315,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         first = self.start("toolu_1")
         self.written(first + 1)
         self.end("toolu_1", status=acp.PAUSED)
+        self.assertEqual(self.paused(), [])     # its note says it stopped: its report is not posted either
         return first + 60
 
     def test_the_wake_of_a_paused_run_that_left_its_note_has_nothing_posted(self):

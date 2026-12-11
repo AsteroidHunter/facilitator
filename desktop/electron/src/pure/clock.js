@@ -1,6 +1,6 @@
 // which board events start the usable clock, and with which trigger (root S13): the
 // first main-frame commit of / is launch, every later one is reload; a commit of
-// /page or about:blank starts nothing; the window shown again after the app's own
+// another path or about:blank starts nothing; the window shown again after the app's own
 // Close hid it is reopen
 function parse(url) {
   try { return new URL(url); } catch (e) { return null; }

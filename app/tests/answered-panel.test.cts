@@ -1786,9 +1786,11 @@ test("the sheet runs the fold on the old box's length and curve, turns the arrow
   assert.match(DESKTOP, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/);
   assert.match(PHONE, /@media \(prefers-reduced-motion: reduce\)\{\n    \*, \*::before, \*::after\{animation:none !important; transition:none !important\}/);
   // the small card's seat keeps its cap for the whole of a run, and the
-  // desktop snap leaves the answer alone while the panel moves
+  // desktop leaves the answer alone while the panel moves: the snap that had to wait out a run is gone, and what
+  // is left of snapCard only fits the title and clears the foot margin, so a panel's run has nothing to move
   assert.match(DESKTOP, /#magic2 \.answwrap:has\(\.answered\.open\),\n  #magic2 \.answwrap:has\(\.answered\.motion\)\{/);
-  assert.match(DESKTOP, /if \(answ && \(answ\.classList\.contains\("open"\) \|\| answ\.classList\.contains\("motion"\)\)\) return;/);
+  const snapBody = DESKTOP.slice(DESKTOP.indexOf("function snapCard(){"), DESKTOP.indexOf("\n}\n", DESKTOP.indexOf("function snapCard(){")));
+  assert.doesNotMatch(snapBody, /answ\.classList|rem\b/, "the snap spends room on the answer again");
 });
 
 test("each surface types the panel's measures and seats it in the answer's column", () => {
@@ -2214,6 +2216,40 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   assert.equal(run("TURN_GLIDE_MS"), 560);
 });
 
+test("the new page comes up from its lowered place on the clock the old messages' picture loses its foot on", () => {
+  const { context, run } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const turn = context.turnBegin(el, NEXT);
+  // the seat's picture stands taller than the new panel (the agent's sign was
+  // under the messages), so the new page starts lower by the difference
+  const seat = animated(turn.seat!);
+  el.reply.dataset.raw = "The invented new answer.";
+  el.reply.innerHTML = markdown.render(el.reply.dataset.raw);
+  context.syncSent(el, context.sentBatch([]));
+  el.answwrap.rect = { top: 120, bottom: 200 };
+  context.syncAnswered(el, context.liveAnswered(NEXT));
+  // the pictures of the new page are made from its parts: give each copy an
+  // animate of its own, which the stand-in nodes do not have
+  for (const node of [el.replyview, el.answwrap, el.reply, el.answ].filter(Boolean)) {
+    const copy = node!.cloneNode.bind(node);
+    node!.cloneNode = deep => animated(copy(deep));
+  }
+  context.turnGo(el, turn);
+  const glide = run("TURN_GLIDE_MS");
+  const shrink = seat.animations!.find(one => one.keys.some(key => "height" in key));
+  assert.ok(shrink, "the seat's picture does not lose its foot");
+  const lowered = [...turn.page!.children].flatMap(node => (node as AnsweredPanelElement).animations || []);
+  assert.ok(lowered.length, "the new page's pictures are not lowered");
+  for (const one of lowered) {
+    assert.equal(one.options.duration, shrink.options.duration, "the new page does not come up as long as the picture loses its foot");
+    assert.equal(one.options.delay, shrink.options.delay, "the new page does not start with the picture losing its foot");
+    assert.ok(one.options.duration < glide, "the new page still comes up over the whole glide");
+  }
+  assert.equal(shrink.options.duration, glide * 0.2);
+  assert.equal(shrink.options.delay, glide * 0.14);
+});
+
 test("a glide that never ends is landed by its timer, and a new page with no panel is only printed", () => {
   const { context, ring } = sandbox();
   const el = turningCard(context);
@@ -2331,6 +2367,118 @@ test("a batch the board could not state, or a bubble holding both a message answ
   assert.equal(one.body.querySelector(".turnsheet")!.style.height, "700px", "a bubble holding both kinds was left standing");
 });
 
+test("a sent message standing open when the answer lands is pictured open, where it stands, and closes in the glide; the real one is cut under the sheet, and one part way through a run is cut where it stands", () => {
+  const { context } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const sent = el.sent!;
+  const clip = layOutLong(sent, FakeResizeObserver.made[0]);
+  // the seat as a browser lays it out: its foot stays where it is, and its head
+  // is higher by what the open message adds
+  el.sentwrap.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, bottom: 790,
+    top: sent.classList.contains("open") ? 560 : 700, height: 790 - (sent.classList.contains("open") ? 560 : 700) });
+  // the real lane's fades, as the page's styles give them to a bubble over the typing row
+  const natural = context.getComputedStyle;
+  context.getComputedStyle = (node, pseudo) => ({ ...natural(node, pseudo),
+    maskImage: node === clip ? "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))" : "none" });
+  // opened by a press, the run landed, and scrolled a little in its own lane
+  sent.fire("click", { target: sent });
+  landRun(sent);
+  clip.scrollTop = 33;
+  const laneHeight = clip.clientHeight;
+  assert.equal(sent.classList.contains("open"), true, "the message did not open");
+  assert.equal(sent.classList.contains("motion"), false, "the run was still going");
+  const turn = context.turnBegin(el, NEXT);
+  assert.equal(turn.mode, "glide");
+  // the picture is the message open, in its own lane where the reader left it, and the glide
+  // starts from where the open message's head stands, so nothing drops at its first frame
+  const page = el.body.querySelector(".turnpage")!;
+  const seat = page.children.find(node => node.classList.contains("sentwrap"))!;
+  const picture = seat.querySelector(".answered.sent")!;
+  assert.equal(picture.classList.contains("open"), true, "the picture of an open message was cut before it was taken");
+  const pictured = picture.querySelector(".answclip")!;
+  assert.equal(pictured.scrollTop, 33, "the picture's lane is not where the reader left it");
+  assert.equal(pictured.style.height, laneHeight + "px", "the picture's lane is not as tall as the reader's");
+  assert.equal(pictured.style.overflow, "hidden", "the picture's lane is not held to its height");
+  assert.equal(pictured.style.maskImage, "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))",
+    "the picture's lane lost its fades");
+  assert.equal(turn.from, 560, "the glide does not start where the open message stood");
+  assert.equal(seat.style.height, "230px", "the picture's seat is not as tall as the open message stood");
+  // the real message is cut to its preview behind the sheet, as it always was
+  assert.equal(sent.classList.contains("open"), false, "the real message stayed open under the sheet");
+  assert.equal(clip.scrollTop, 0, "the real message kept its lane scrolled");
+  assert.equal(sent.classList.contains("motion"), false);
+  assert.equal(el.sentwrap.getBoundingClientRect().top, 700);
+  // a message part way through its run is cut where it stands, before anything is pictured
+  const mid = sandbox();
+  mid.context.boxBand = () => 64;
+  const caught = turningCard(mid.context);
+  const midClip = layOutLong(caught.sent!, FakeResizeObserver.made[0]);
+  caught.sent!.fire("click", { target: caught.sent });
+  assert.equal(caught.sent!.classList.contains("motion"), true, "the press did not start a run");
+  const midTurn = mid.context.turnBegin(caught, NEXT);
+  const caughtPicture = caught.body.querySelector(".turnpage")!.querySelector(".answered.sent")!;
+  assert.equal(caught.sent!.classList.contains("open"), false, "a run part way through was not cut");
+  assert.equal(caught.sent!.classList.contains("motion"), false, "a run part way through was left going");
+  assert.equal(caughtPicture.classList.contains("open"), false, "a run part way through was pictured as it was drawn");
+  assert.equal(midClip.scrollTop, 0);
+  assert.equal(midTurn.mode, "glide");
+  // a message that is not open is left alone: nothing to cut
+  const shut = sandbox();
+  shut.context.boxBand = () => 64;
+  const plain = turningCard(shut.context);
+  layOutLong(plain.sent!, FakeResizeObserver.made[0]);
+  shut.context.turnBegin(plain, NEXT);
+  assert.equal(plain.body.querySelector(".turnpage")!.querySelector(".answered.sent")!.classList.contains("open"), false);
+});
+
+test("an open message's picture closes to its preview on the clock its seat loses its foot on, and the new page comes up on its top, never a transform", () => {
+  const { context } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const sent = el.sent!;
+  const clip = layOutLong(sent, FakeResizeObserver.made[0]);
+  // the lane as a browser lays it out: its whole words open, its preview cut
+  Object.defineProperty(clip, "clientHeight", { configurable: true, get: () => sent.classList.contains("open") ? 182 : 58 });
+  el.sentwrap.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, bottom: 790,
+    top: sent.classList.contains("open") ? 560 : 700, height: 790 - (sent.classList.contains("open") ? 560 : 700) });
+  sent.fire("click", { target: sent });
+  landRun(sent);
+  assert.equal(sent.classList.contains("open"), true, "the message did not open");
+  const turn = context.turnBegin(el, NEXT);
+  const seat = animated(turn.seat!);
+  const lane = animated(seat.querySelector(".answered.sent")!.querySelector(".answclip")!);
+  assert.equal(lane.style.height, "182px", "the picture's lane is not as tall as the open message's");
+  // the page draws the new page under the sheet, and its pictures can animate
+  el.reply.dataset.raw = "The invented new answer.";
+  el.reply.innerHTML = markdown.render(el.reply.dataset.raw);
+  context.syncSent(el, context.sentBatch([]));
+  el.answwrap.rect = { top: 120, bottom: 200 };
+  context.syncAnswered(el, context.liveAnswered(NEXT));
+  for (const node of [el.replyview, el.answwrap, el.reply, el.answ].filter(Boolean)) {
+    const copy = node!.cloneNode.bind(node);
+    node!.cloneNode = deep => animated(copy(deep));
+  }
+  context.turnGo(el, turn);
+  const shrink = seat.animations!.find(one => one.keys.some(key => "height" in key))!;
+  assert.ok(shrink, "the seat's picture does not lose its foot");
+  // the open message comes down to the preview the real one was cut to, as the seat's
+  // picture loses its foot, so its own foot rises over its words
+  const closes = lane.animations!.find(one => one.keys.some(key => "height" in key));
+  assert.ok(closes, "the open message's picture does not close as it rises");
+  assert.equal(JSON.stringify(closes.keys), JSON.stringify([{ height: "182px" }, { height: "58px" }]),
+    "the open message's picture does not close to its preview");
+  assert.deepEqual(closes.options, shrink.options, "the open message's picture does not close on the seat's clock");
+  // the new page comes up on the frames the seat's foot moves on, and lands where it was laid
+  const fresh = [...turn.page!.children].filter(node => node !== seat && (node as AnsweredPanelElement).animations);
+  assert.ok(fresh.length, "the new page's pictures are not lowered");
+  for (const node of fresh) for (const one of (node as AnsweredPanelElement).animations!) {
+    assert.ok(one.keys.every(key => !("transform" in key) && "top" in key), "the new page comes up on a transform");
+    assert.deepEqual(one.options, shrink.options, "the new page does not come up on the seat's clock");
+    assert.equal(JSON.stringify(one.keys.at(-1)), JSON.stringify({ top: node.style.top }), "the new page does not land where it was laid");
+  }
+});
+
 test("a new answer turns the page at once whatever the reader is doing with the card, and the row they type in is left as it stands", () => {
   const busy: [string, (el: AnsweredPanelFullCard, context: AnsweredPanelContext, run: (source: string) => any) => void][] = [
     ["scrolling the answer", el => { el.replyview.scrollTop = 80; el.replyview.fire("scroll"); }],
@@ -2432,26 +2580,37 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   const to = TOKENS.indexOf(".cardmd .attachment");
   const part = TOKENS.slice(from, to);
   assert.ok(from > 0 && to > from);
-  // the one mask in the block is the open waiting message's scroll fades, drawn only while it stands open and
-  // is not running; no run and no turn draws one
+  // the two masks in the block are scroll fades on lanes that stand still: the open waiting message's, drawn
+  // only while it stands open and is not running, and the waiting messages' seat's top fade, drawn only
+  // while its bubbles outgrow the room and it scrolls inside itself (the keyboard up); no run and no turn
+  // draws one
   const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
   assert.ok(part.includes(fades), "the open bubble's fades are not in the block the run's rules are read in");
-  assert.ok(!/mask/.test(part.replace(fades, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
-  // the one registered property is the panel's grey, so that it can run with the words
-  assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--answ-fill"], "a custom property is still run");
+  const seatFade = rule(TOKENS, ".pendwrap > .sentwrap.scrolls");
+  assert.ok(part.includes(seatFade), "the seat's scroll fade is not in the block the run's rules are read in");
+  assert.match(seatFade, /overflow-y:auto/, "the seat's fade is drawn on a seat that does not scroll");
+  assert.ok(!/transition|animation/.test(seatFade), "the seat's scroll fade runs");
+  assert.ok(!/mask/.test(part.replace(fades, "").replace(seatFade, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
+  // the panel's one registered property is its grey, so that it can run with the words; the sheet's only
+  // other one is the paused ticket's green (--pg, its fade as the work pauses and wakes), outside the block
+  assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--pg", "--answ-fill"], "a custom property is still run");
+  assert.ok(!/@property --pg/.test(part), "the paused ticket's green is registered in the panel's block");
   assert.ok(!/--answ-cut/.test(TOKENS + LOGIC), "the old run dissolve is still there");
   assert.ok(!/blur|filter/.test(part.replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn draws a blur");
   // every transition there: the fold's own height run, carried over as it was,
   // and otherwise strength and transforms alone, but for the bottom margin that
   // is the room for the mark and the panel's grey: a panel cut back is never held
-  // down by a margin that grows, its head stays where it is
+  // down by a margin that grows, its head stays where it is. four of them run the
+  // margin: the panel's own two (at rest and in a run) and the seat's two for the
+  // bubble the agent's sign stands under and the one the sign has just left, whose
+  // room eases with the sign's row
   const transitions = [...part.matchAll(/transition:([^;}]+)/g)].map(m => m[1].trim());
   for (const t of transitions.filter(t => !t.startsWith("none")))
     for (const one of t.split(","))
       assert.ok(/^(height|opacity|transform|margin-bottom|--answ-fill) /.test(one.trim()), `a run moves something other than height, strength or a transform: ${one}`);
   assert.equal(transitions.filter(t => t.startsWith("height")).length, 1, "a new run changes a height");
   assert.equal(transitions.filter(t => /margin-top/.test(t)).length, 0, "a margin holds a panel down while it is cut back");
-  assert.equal(transitions.filter(t => /margin-bottom/.test(t)).length, 2, "the room for the mark runs somewhere other than the panel");
+  assert.equal(transitions.filter(t => /margin-bottom/.test(t)).length, 4, "the room for the mark runs somewhere other than the panel and the seat's bubbles at the agent's sign");
   assert.match(rule(TOKENS, ".answered.motion"),
     /transition:transform var\(--answ-move\) var\(--gentle\),\s*margin-bottom var\(--answ-move\) var\(--gentle\), --answ-fill var\(--answ-move\) var\(--gentle\)/,
     "the panel's run does not carry the room's and the grey's own run on the cut's length and curve");
@@ -2465,14 +2624,17 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   assert.match(rule(TOKENS, ".answered.arrive, .answmsg.arrive"), /animation:answarrive var\(--answ-come\) var\(--sent-ease\)/);
   assert.match(rule(TOKENS, ".turnpage.gliding"), /transition:transform var\(--turn-glide\) var\(--gentle\)/);
   assert.match(rule(TOKENS, ".turnpage"), /will-change:transform/, "the picture is not on a layer of its own");
-  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) var\(--gentle\) backwards/);
-  assert.match(TOKENS, /:root\{--turn-glide:\.56s; --print-move:\.38s; --print-rise:6px\}/);
   // what a run moves is on a layer of its own only while the run is on
   assert.match(part, /\.answered\.motion \.answstack, \.answered\.motion \.answfoot,\n\.replyview:has\(> \.answwrap \.answered\.motion\) > \.reply\{will-change:transform\}/,
     "the moving parts of a run are not handed layers of their own");
   assert.ok(!/\n\.answstack\{[^}]*will-change/.test(part) && !/\n\.answfoot\{[^}]*will-change/.test(part),
     "a layer is held at rest");
   assert.match(DESKTOP, /#magic2 \.mbox:has\(\.answwrap \.answered\.motion\) \.mreply\{will-change:transform\}/);
+});
+
+test("a new answer with nothing to glide with prints on the board's ease-out, not the gentle curve", () => {
+  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) cubic-bezier\(\.22,1,\.36,1\) backwards/);
+  assert.match(TOKENS, /:root\{--turn-glide:\.56s; --print-move:\.38s; --print-rise:6px\}/);
 });
 
 test("an opened waiting message stands as tall as the room under the title, ends on a whole line and wears the board's fades", () => {
@@ -2923,6 +3085,16 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   // an older board with no record leaves every stage blank
   assert.deepEqual(JSON.parse(JSON.stringify(context.sentFrom({ pendingTexts: ["Invented bare."] }))),
     [{ text: "Invented bare.", stage: "" }]);
+  // what a turn that posted nothing read keeps what its bubble wore while it was queued: the microphone and
+  // where the dictation begins, the robot of an agent's message, the cards it names
+  const refs = { "Invented card": "m9" };
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sentFrom({ notedTexts: ["Invented spoken.", "Invented by agent."],
+    noted: [{ text: "Invented spoken.", ts: 1, via: "dictation", viaFrom: 0, refs },
+            { text: "Invented by agent.", ts: 2, by: "agent", agent: "invented-agent", agentShown: "Invented" }],
+    pendingTexts: [] }))), [
+    { text: "Invented spoken.", stage: "read", via: "dictation", viaFrom: 0, refs },
+    { text: "Invented by agent.", stage: "read", by: "agent" },
+  ]);
   // the pages draw from it on every reading, and a send lands as sent
   assert.match(DESKTOP, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);
@@ -3652,7 +3824,7 @@ test("the room a cut back holds and the answer's run-out are one spacer under th
     const at = css.indexOf(spacer);
     assert.ok(at > 0, `${where} has no spacer for the held room`);
     assert.match(css.slice(at, css.indexOf("}", at) + 1),
-      /content:""; flex:none; height:calc\(var\(--answ-slack, 0px\) \+ var\(--boxband, 0px\) \+ var\(--replyfade, 0px\)\)/,
+      /content:""; flex:none; height:calc\(var\(--answ-slack, 0px\) \+ var\(--boxband, 0px\) \+ var\(--foot-end, var\(--replyfade, 0px\)\)\)/,
       `${where} spacer does not carry the held room and the run-out`);
   }
 });
@@ -4980,14 +5152,36 @@ test("a dictated message wears the microphone in the sent panel, over the answer
   assert.deepEqual(rows(), ["answmsg cardmd dictated", "answmsg cardmd"]);
 });
 
-test("the sheet draws the microphone before a dictated message's first word, at the robot's size and ink", () => {
+test("the sheet draws the microphone before a dictated message's first word, one space from the words, standing on their baseline", () => {
   const rule = TOKENS.match(/\.answmsg\.dictated \.answvia::before\{([^}]*)\}/);
   assert.ok(rule, "the sheet draws nothing before a dictated message");
   const body = rule[1];
   const robot = TOKENS.match(/\.answmsg\.agent > :first-child::before\{([^}]*)\}/)![1];
-  // the robot's box, room and drop, word for word
+  // the mark's box is the shape and nothing more: no room of its own on either side, so the
+  // only gap is the space of the words' own type (the no-break space the mark's ::after puts in,
+  // and the space the reader's words already have before it)
+  assert.doesNotMatch(body, /margin/, "the microphone carries room of its own, which is more than one space");
+  assert.match(TOKENS, /\.answvia::after\{content:"\\00a0"\}/, "the microphone is not followed by one no-break space");
+  // and the mark is kept with its word: a browser still breaks a line between the mark's box and
+  // the no-break space after it, so the mark alone could end a line and the next line would start a
+  // space in. the mark itself holds white-space: nowrap, in a rule of its own at the sheet's top
+  // level, so a line can only break before the mark, and no later rule lets it wrap again. the
+  // stand-in lays nothing out, so this reads the sheet; the lines themselves are only measured in a
+  // browser (a typed lead of 1 to 30 words, the mark's getClientRects() one box on the word's line)
+  const sheet = TOKENS.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(sheet, /^\.answvia\{white-space:nowrap\}$/m, "the mark can still be left alone at the end of a line");
+  const wraps = [...sheet.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter(([, selector, decls]) => /\.answvia\b/.test(selector) && /white-space/.test(decls)).map(([, selector]) => selector.trim());
+  assert.deepEqual(wraps, [".answvia"], "another rule lets the mark wrap again");
+  // its bottom stands on the baseline (the robot's drop of -2/15 em hung it under the letters),
+  // as tall as before, 10.3 of the 15px type, and the box is as wide as the shape is
+  assert.match(body, /--mic-rise: 0px;/);
+  assert.match(body, /vertical-align:var\(--mic-rise\)/);
+  assert.match(body, /--mic-h: calc\(10\.3em \/ 15\)/);
+  assert.match(body, /width:calc\(var\(--mic-h\) \* 160 \/ 232\); height:var\(--mic-h\)/);
+  assert.doesNotMatch(body, /vertical-align:calc\(-2em/);
   const box = (text: string) => text.replace(/background:[^;]*;/, "").replace(/\s+/g, " ").trim();
-  assert.equal(box(body), box(robot), "the microphone does not stand where the robot does, at its size");
+  assert.notEqual(box(body), box(robot), "the microphone stands where the robot does, which is lower than the letters");
   // the record button's microphone, Phosphor's microphone-fill with its path unchanged, cut to
   // its own bounds, one solid shape in the robot's own ink, still and with no red
   const PHOSPHOR = "M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0," +
@@ -4998,10 +5192,9 @@ test("the sheet draws the microphone before a dictated message's first word, at 
     "the microphone is not Phosphor's, in the robot's ink");
   assert.doesNotMatch(body, /stroke|ff3b30|--fill|animation|transition/, "a still mark, with no red and no outline");
   for (const page of [DESKTOP, PHONE]) assert.ok(page.includes(PHOSPHOR), "the record button wears the same drawing");
-  // as tall in the box as the line microphone it took over from stood, 20.6 of its 24, and
-  // centred as that one was; as wide as the shape's own 160 by 232 makes it
-  assert.match(body, /no-repeat center \/ 59\.2% 85\.83%;/);
-  assert.ok(Math.abs(85.83 - 20.6 / 24 * 100) < 0.01 && Math.abs(59.2 - 85.83 * 160 / 232) < 0.01);
+  // as tall as the line microphone it took over from stood, 20.6 of its 24 at the robot's 12 of 15
+  assert.match(body, /no-repeat center \/ 100% 100%;/);
+  assert.ok(Math.abs(12 * 20.6 / 24 - 10.3) < 1e-9);
   // the mark is the message's alone, and a voice call's message has none
   assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.dictated|\.dictated[^{,]*::after|\.voice\b/);
 });

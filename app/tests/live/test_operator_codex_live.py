@@ -1,5 +1,5 @@
 """Codex through ACP, live: the operator installs the pinned Codex adapter
-(@agentclientprotocol/codex-acp 2.12.1, which runs its own Codex 0.172.0) into a
+(@agentclientprotocol/codex-acp 2.13.0, which runs its own Codex 0.172.0) into a
 scratch operator folder, reads Codex's sign-in from that Codex, starts one real
 Codex agent on gpt-6-luna at the lowest effort it offers, hands it one message
 from a card on a scratch board, and the agent's answer lands on that card. Then
@@ -121,6 +121,9 @@ class CodexLive(unittest.TestCase):
                                     % agents.KNOWN["codex"]["node"])
 
     def test_one_card_answered_by_codex_on_luna(self):
+        # -- the whole test has a time limit, lifted first when it is cleaned up
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than %d seconds" % TIME_LIMIT)
 

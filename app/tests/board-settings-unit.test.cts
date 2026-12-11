@@ -58,7 +58,7 @@ function clock() {
 
 test("the keys that are settings, and the ones that stay in the browser", () => {
   for (const key of ["pos.facilitator.main", "size.café-2.magic1", "hide.x.rail", "show.x.magic1",
-                     "layoutbak.pos.x.main", "doc.tasks.facilitator", "bgcolor", "tocw", "composeformat",
+                     "layoutbak.pos.x.main", "bgcolor", "tocw", "composeformat",
                      "usagecounts", "waitnewest", "home.chart", "magicrename.1", "layoutsync.1", "hideseed.1", "layoutvisibility.1",
                      "layoutvisibility.2", "navrestore.1", "pos.my.lane.main"])
     assert.equal(isSetting(key), true, key);
@@ -67,8 +67,9 @@ test("the keys that are settings, and the ones that stay in the browser", () => 
                      "c3out", "home.limits", "taborder", "seenReplies", "pos.x.bad id", "layoutbak.hide.x.y",
                      COPIED])
     assert.equal(isSetting(key), false, key);
-  // a key that was a setting once and is not any more
+  // keys that were settings once and are not any more
   assert.equal(isSetting("newlayout"), false);
+  assert.equal(isSetting("doc.tasks.facilitator"), false);
 });
 
 test("reads come from the board's values, writes are batched into one request, and other keys stay local", async () => {

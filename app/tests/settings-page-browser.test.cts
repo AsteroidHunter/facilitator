@@ -3,7 +3,7 @@
 // own fixture board.
 //
 // What is being proved is what was asked for: on the Mac one page centred over
-// the board at about seven tenths of the window each way, in the quick note's
+// the board at about seven tenths of the window each way, in the board's
 // glass and with its corners, a column of sections beside the chosen section
 // when the page itself is wider than 989px, only the list when it is not, with a
 // way back from a section, a way to put the whole page away (the red one of the
@@ -37,7 +37,7 @@ const NARROW = { width: 900, height: 982, deviceScaleFactor: 2 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html"];
+                "index.html"];
 
 let browser: import("puppeteer-core").Browser | null = null;
 let child: BoardCopyChild | null = null;
@@ -302,52 +302,48 @@ test("the settings button on the bar is the logo's own squid png, cut to the squ
 
 // ---- the Mac board, wide --------------------------------------------------------------
 
-test("wide: the gear opens one page, centred at about 70% of the window, in the quick note's glass and corners", async () => {
+test("wide: the gear opens one page, centred at about 70% of the window, in the board's glass and corners", async () => {
   const { page, problems } = await open("/", OWNER);
   try {
     assert.equal(await shown(page, ".sp-page"), false, "the page was already on show");
-    // the quick note's dress in this same window, to set the page's against. the
-    // quick note is hidden in this version, so the shared overlay is built here
-    await page.evaluate(() => quickNoteOverlay(document.body, {
-      fetch: async () => ({ ok: true, json: async () => ({ notes: [] }) }),
-      storage: localStorage,
-      boxes: () => [],
-      schedule: (fn, ms) => setTimeout(fn, ms),
-      cancel: id => clearTimeout(id),
-    } satisfies SettingsPageQuickNoteStandIn).open());
-    await page.waitForFunction(() => document.querySelector(".qn-veil.open:not(.sp-veil)"), { timeout: 5000 });
-    await settle(500);
+    // the glass's own dress in this same window, to set the page's against: a plain
+    // element wearing the glass class alone
+    await page.evaluate(() => {
+      const ref = document.createElement("div");
+      ref.id = "glassref";
+      ref.className = "qn-glass";
+      document.body.appendChild(ref);
+    });
     const dress: (selector: string) => Promise<SettingsPageGlass> = selector => page.evaluate(sel => {
       const style = getComputedStyle(document.querySelector(sel)!);
       return { radius: style.borderRadius, shadow: style.boxShadow, filter: style.backdropFilter,
                tint: style.backgroundColor, layers: style.backgroundImage };
     }, selector);
-    const note = await dress(".qn-card");
-    await page.keyboard.press("Escape");
-    await settle(300);
+    const plain = await dress("#glassref");
+    await page.evaluate(() => document.getElementById("glassref")!.remove());
 
     await openMac(page);
     assert.equal(await page.evaluate(() => document.querySelectorAll(".sp-page").length), 1,
       "there is not exactly one settings page");
     assertSeventhTenths(await share(page), "at the person's window");
     const glass = await dress(".sp-page");
-    assert.match(glass.filter, /blur\(15px\)/, "the page is not blurred like the note: " + glass.filter);
-    assert.match(glass.filter, /saturate\((1\.8|180%)\)/, "the page is not saturated like the note: " + glass.filter);
-    assert.equal(glass.tint, "rgba(255, 255, 255, 0.77)", "the page's tint is not the note's");
-    assert.equal(glass.radius, note.radius, "the page's corners are not the note's");
-    // the note's rim, less the two layers that draw a line along the top row and
+    assert.match(glass.filter, /blur\(15px\)/, "the page is not blurred like the glass: " + glass.filter);
+    assert.match(glass.filter, /saturate\((1\.8|180%)\)/, "the page is not saturated like the glass: " + glass.filter);
+    assert.equal(glass.tint, "rgba(255, 255, 255, 0.77)", "the page's tint is not the glass's");
+    assert.equal(glass.radius, plain.radius, "the page's corners are not the glass's");
+    // the glass's rim, less the two layers that draw a line along the top row and
     // the row under it: what is left is the ring, the other rims and the shadows
     const rim: (shadow: string) => string[] = shadow => shadow.split(/,\s(?![^(]*\))/);
     const topLine: (layer: string) => boolean = layer => /\s0px [12]px 0px 0px inset$/.test(layer);
-    assert.equal(rim(note.shadow).filter(topLine).length, 2, "the note's rim has changed shape: " + note.shadow);
-    assert.deepEqual(rim(glass.shadow), rim(note.shadow).filter(layer => !topLine(layer)),
-      "the page's edge is not the note's with one top line: " + glass.shadow);
+    assert.equal(rim(plain.shadow).filter(topLine).length, 2, "the glass's rim has changed shape: " + plain.shadow);
+    assert.deepEqual(rim(glass.shadow), rim(plain.shadow).filter(layer => !topLine(layer)),
+      "the page's edge is not the glass's with one top line: " + glass.shadow);
     assert.ok(rim(glass.shadow).some(layer => /\s0px 0px 0px 1px inset$/.test(layer)), "the page lost its ring");
-    assert.equal(glass.layers, note.layers, "the page's surface is not the note's");
-    assert.equal(glass.filter, note.filter);
-    assert.equal(glass.tint, note.tint);
-    assert.match(await page.$eval(".sp-page", el => el.className), /qn-glass/, "the page does not wear the note's glass");
-    // the veil is the note's own and still covers the window, so a press outside
+    assert.equal(glass.layers, plain.layers, "the page's surface is not the glass's");
+    assert.equal(glass.filter, plain.filter);
+    assert.equal(glass.tint, plain.tint);
+    assert.match(await page.$eval(".sp-page", el => el.className), /qn-glass/, "the page does not wear the board's glass");
+    // the veil is the board's own and still covers the window, so a press outside
     // the page lands on it and the board stays drawn under it
     const around = await page.evaluate(() => {
       const veil = document.querySelector(".sp-veil")!.getBoundingClientRect();
@@ -964,7 +960,7 @@ test("phone: the squid circle brings in the drawer, in its own size and style, h
     });
     assert.equal(look.fill, "rgb(255, 255, 255)", "the drawer is not the card list's white");
     assert.equal(look.filter, "none", "the drawer blurs the board behind it");
-    assert.equal(look.glass, false, "the drawer wears the note's glass");
+    assert.equal(look.glass, false, "the drawer wears the board's glass");
     assert.equal(look.edge, "solid", "the drawer has no edge line on its left");
     assert.deepEqual(look.corners, ["12px", "0px", "0px", "12px"], "the drawer's exposed corners are not 12px");
     assert.equal(look.scrim, "rgba(33, 29, 23, 0.18)", "the shade over the page is not the drawer's");

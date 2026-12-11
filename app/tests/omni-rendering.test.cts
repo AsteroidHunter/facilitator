@@ -1,4 +1,4 @@
-// Cross-surface wiring checks for the three shipped HTML renderers. Browser
+// Cross-surface wiring checks for the two shipped HTML renderers. Browser
 // geometry is covered separately when an owned background Chrome window exists;
 // these checks keep every surface on the same left-art/title/right-meta order.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -9,13 +9,11 @@ const path: typeof import("node:path") = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), "utf8");
 
-for (const name of ["index.html", "m.html", "page.html"]){
+for (const name of ["index.html", "m.html"]){
   test(`${name} renders Omni art before the normal title and right metadata`, () => {
     const html = source(name);
-    // the board and the phone colour an Omni row by its state like any other
-    // row; the typed page still holds it white
-    if (name === "page.html") assert.match(html, /\.trow\.omni-ticket\{background:#fff\}/);
-    else assert.doesNotMatch(html, /\.trow\.omni-ticket\{[^}]*background/, `${name} paints Omni rows a fill of their own`);
+    // the board and the phone colour an Omni row by its state like any other row
+    assert.doesNotMatch(html, /\.trow\.omni-ticket\{[^}]*background/, `${name} paints Omni rows a fill of their own`);
     assert.match(html, /\.omni-art\{[^}]*object-fit:contain/s);
     assert.match(html, /\.box\.omni-card\{background:#fff !important\}/);
     assert.ok(
@@ -29,9 +27,9 @@ for (const name of ["index.html", "m.html", "page.html"]){
 }
 
 // the card's own title and the art beside it, on the two pages that load the
-// shared card logic: [page, the title's font size, the open card's selector
+// shared card logic: [page, the title's font size (the open card's is the shared token --card-title-px, 27px in card-tokens.css), the open card's selector
 // prefix and its title size where the page has a separate open-card rule]
-for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "calc\\(27px \\* var\\(--ts\\)\\)"]], ["m.html", "21.6px", null]] as [string, string, [string, string] | null][]){
+for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "calc\\(var\\(--card-title-px\\) \\* var\\(--ts\\)\\)"]], ["m.html", "21.6px", null]] as [string, string, [string, string] | null][]){
   test(`${name} names the card Omni Card, sizes its art to the title and sweeps it`, () => {
     const html = source(name);
     assert.match(html, /const titleEl = h\("span", "title", omniCardTitle\(b\.title\)\)/,

@@ -106,6 +106,8 @@ class Nodes(unittest.TestCase):
         self.operator.mkdir()
         self.served = {}
         self.sleep = 0
+        self.pace = None        # (bytes, seconds): the body is sent in pieces of this many bytes, this long apart
+        self.quiet = None       # (bytes, seconds): this many bytes are sent, then nothing for this long
         self.asked = []
         owner = self
 
@@ -121,7 +123,19 @@ class Nodes(unittest.TestCase):
                 self.send_header("Content-Length", str(len(data) + getattr(owner, "short", 0)))
                 self.end_headers()
                 try:
-                    self.wfile.write(data)
+                    if owner.quiet:
+                        first, wait = owner.quiet
+                        self.wfile.write(data[:first])
+                        self.wfile.flush()
+                        time.sleep(wait)
+                    elif owner.pace:
+                        piece, wait = owner.pace
+                        for at in range(0, len(data), piece):
+                            self.wfile.write(data[at:at + piece])
+                            self.wfile.flush()
+                            time.sleep(wait)
+                    else:
+                        self.wfile.write(data)
                 except OSError:
                     pass
 
@@ -167,7 +181,7 @@ class Pin(unittest.TestCase):
     def test_only_nodejs_org_when_no_address_is_passed(self):
         asked = []
 
-        def fake(url, path, seconds):
+        def fake(url, path, stall):
             asked.append(url)
             raise fetch.FetchError("stop here")
 
@@ -353,10 +367,29 @@ class Refused(Nodes):
             self.refused("larger than")
         self.nothing_left()
 
-    def test_a_download_past_its_time_is_refused(self):
+    def test_a_download_that_sends_nothing_for_the_gap_is_refused(self):
         self.serve(tarball())
         self.sleep = 3
-        self.refused("connection failed", seconds=1)
+        self.refused("the Node download did not finish: nothing arrived for 1 seconds", stall=1)
+        self.nothing_left()
+
+    def test_a_slow_download_that_keeps_arriving_is_never_cut_off_for_taking_long(self):
+        # a whole of about 3 seconds, three times the gap of 1: every piece comes well inside the gap
+        data = self.serve(tarball())
+        self.pace = (len(data) // 15 + 1, 0.2)
+        began = time.monotonic()
+        program = self.install(stall=1)
+        self.assertGreater(time.monotonic() - began, 2.5)
+        self.assertTrue(program.is_file())
+        self.assertEqual(self.asked, [self.path])
+
+    def test_a_download_that_stops_arriving_is_refused_after_the_gap_and_leaves_nothing(self):
+        data = self.serve(tarball())
+        self.quiet = (len(data) // 2, 5)        # half of it, then not a byte for 5 seconds
+        began = time.monotonic()
+        self.refused("the Node download did not finish: nothing arrived for 1 seconds", stall=1)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertEqual(self.asked, [self.path])
         self.nothing_left()
 
     def test_unpacked_files_past_their_size_are_refused(self):
@@ -728,7 +761,7 @@ class Pairing(unittest.TestCase):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
             "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py",
-            "fetch.py", "door.py", "steps.py", "explain.py", "explain-prompt.txt",
+            "fetch.py", "door.py", "attachments.py", "steps.py", "explain.py", "explain-prompt.txt",
             "handoff-instructions.md", "node.json",
             "agents/claude/package.json", "agents/claude/package-lock.json", "agents/codex/package.json",
             "agents/codex/package-lock.json", "pair.py", "update.py")} | {"app/agent_names.py"}
@@ -740,7 +773,7 @@ class Pairing(unittest.TestCase):
         # every module lanes.py, agents.py, cards.py, acp.py and agent_operator.py import is in it
         local = {p.stem for p in OPERATOR.glob("*.py")}
         for name in ("lanes", "agents", "cards", "acp", "agent_operator", "fetch", "board", "folders", "door", "steps",
-                     "explain"):
+                     "explain", "attachments"):
             text = (OPERATOR / (name + ".py")).read_text()
             for module in re.findall(r"^\s*(?:import|from)\s+(\w+)", text, re.M):
                 if module in local:

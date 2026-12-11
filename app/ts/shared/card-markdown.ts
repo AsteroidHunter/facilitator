@@ -65,6 +65,23 @@
     return escapeHTML(value);
   }
 
+  // Whether a press on a waiting title could make its card: the server (POST /create once=1) refuses a
+  // title over 80 characters and one that asks for an Omni ticket (its _omni_entry: the words are
+  // exactly omni, omni card or omni ticket, the last two with one number N or #N).
+  function waitMakeable(title: string) {
+    if (title.length > 80) return false;
+    const words = new Set(title.toLowerCase().split(/\s+/).filter(Boolean));
+    if (!words.has("omni")) return true;
+    words.delete("omni");
+    let kinds = 0, numbers = 0;
+    for (const word of words) {
+      if (word === "card" || word === "ticket") kinds += 1;
+      else if (/^#?[1-9][0-9]*$/.test(word) && Number(word.replace("#", "")) <= Number.MAX_SAFE_INTEGER) numbers += 1;
+      else return true;
+    }
+    return !(kinds <= 1 && numbers <= (kinds ? 1 : 0));
+  }
+
   function unwrapTarget(raw: unknown) {
     let value = String(raw == null ? "" : raw).trim();
     if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
@@ -278,7 +295,28 @@
   // title as typed is drawn when none is handed, and when it answers no title: a
   // card in the Bin or deleted. A waiting title is always drawn as typed.
   let cardTitles: CardTitles | null = null;
-  const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+  // A card's title written between [[ and ]] on one line. It may hold square brackets that come in
+  // pairs, as the title name[bot] does: a [ and the ] after it with no bracket between
+  // them, and not followed by ( where it would be a link's words. Anything else with a bracket in it
+  // (a lone [ or ], one pair inside another) is no title, and the brackets stay as typed. Every title
+  // with no bracket in it reads as it always did. server.py, _CARD_TITLE, reads a title by the same rule.
+  const CARD_LINK = /\[\[((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)\]\]/y;
+  // a title with no bracket in it, as it was read before titles could hold brackets
+  const CARD_PLAIN = /\[\[[^\[\]\n]+\]\]/y;
+  // What is written between [[ and ]] as the card's title and the short words to show in its
+  // place: the first bar splits them ([[Title|short words]]; a second bar belongs to the words).
+  // The title drops one backslash right before the bar (a table's way of writing it) and the
+  // spaces and tabs before it; the words drop the spaces and tabs after it and are "" when
+  // blank. With no bar the title is all of it and the words are "". An empty title names no card
+  // and answers null. server.py, _card_ref_title, reads the title by the same rule.
+  function cardLinkParts(inner: string): { title: string; label: string } | null {
+    const bar = String(inner).indexOf("|");
+    if (bar < 0) return inner ? { title: inner, label: "" } : null;
+    let title = inner.slice(0, bar);
+    if (title.endsWith("\\")) title = title.slice(0, -1);
+    title = title.replace(/[ \t]+$/, "");
+    return title ? { title, label: inner.slice(bar + 1).replace(/^[ \t]+/, "") } : null;
+  }
   // The word and two colons that make a title a trajectory one: continues::, split from::,
   // merged into:: or asks for::, with any spaces after them, in any case, and not after a letter
   // or a digit (server.py, cards named in messages). When the title behind it is drawn
@@ -360,18 +398,33 @@
         if (text[at] === "[" && text[at + 1] === "[") {
           CARD_LINK.lastIndex = at;
           const named = CARD_LINK.exec(text);
-          const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
-            Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
-          if (named && card) {
+          const parts = named ? cardLinkParts(named[1]) : null;
+          const card = !parts ? null : typeof cardRefs === "function" ? cardRefs(parts.title) :
+            Object.hasOwn(cardRefs, parts.title) ? cardRefs[parts.title] : null;
+          // [[[Title]]] has always been the link to Title with a [ and a ] around it: a title that begins
+          // with a pair, where the words just after the first [ already name a title, is the card with
+          // that whole title only when a card has it, and is no waiting title (server.py, _card_ref_read)
+          const held = !!named && named[1][0] === "[" && (CARD_PLAIN.lastIndex = at + 1, CARD_PLAIN.test(text));
+          // short words written after the bar are drawn in the title's place, as plain text, and
+          // the hover label names the card (data-tip-plain keeps a title ending in (...) whole)
+          const tip = (name: string) => parts && parts.label ? ' data-tip="' + escapeAttribute(name) + '" data-tip-plain=""' : "";
+          const shown = (name: string) => escapeHTML(parts && parts.label ? parts.label : name);
+          if (named && parts && card) {
             const now = cardTitles ? cardTitles(card) : null;
-            html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
-                    escapeHTML(typeof now === "string" && now ? now : named[1]) + "</span>" + closing;
+            const name = typeof now === "string" && now ? now : parts.title;
+            html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '"' + tip(name) + ">" +
+                    shown(name) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }
-          // a title no card has yet: the title drawn fainter, as no link and with nothing to open
-          if (named && card === "") {
-            html += opening + '<span class="cardwait">' + escapeHTML(named[1]) + "</span>" + closing;
+          // a title no card has yet: the title drawn fainter, still a link: a click or tap on it makes the
+          // card with exactly this title (data-wait, the page's card-logic.js) and opens it
+          if (named && parts && card === "" && !held) {
+            // a title over 80 characters, or one that asks for an Omni ticket, can never name a card made by a
+            // press (the server's 400), so it stays faint text, not pressable
+            const makeable = waitMakeable(parts.title);
+            html += opening + '<span class="cardwait"' + (makeable ? ' role="link" data-wait="' + escapeAttribute(parts.title) + '"' : "") + tip(parts.title) + ">" +
+                    shown(parts.title) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }
@@ -533,6 +586,20 @@
     };
   }
 
+  // whether a backslash right before i escapes it: an odd run of them
+  function escapedAt(line: string, i: number) {
+    let run = 0;
+    while (line[i - 1 - run] === "\\") run++;
+    return run % 2 === 1;
+  }
+
+  // the whole [[...]] written at i, or null (the same reading a title is drawn by)
+  function cardLinkAt(line: string, i: number) {
+    CARD_LINK.lastIndex = i;
+    const found = CARD_LINK.exec(line);
+    return found ? found[0] : null;
+  }
+
   function splitTableRow(line: string) {
     const cells = [];
     let cell = "";
@@ -545,6 +612,11 @@
         else if (codeRun === run) codeRun = 0;
         cell += "`".repeat(run);
         i += run - 1;
+      } else if (!codeRun && line[i] === "[" && line[i + 1] === "[" && !escapedAt(line, i) && cardLinkAt(line, i)) {
+        // a card link keeps its own bar: [[Title|words]] is one cell's words, with no backslash
+        const found = cardLinkAt(line, i)!;
+        cell += found;
+        i += found.length - 1;
       } else if (!codeRun && line[i] === "\\" && line[i + 1] === "|") {
         cell += "\\|";
         i++;
@@ -899,6 +971,6 @@
     }
   }
 
-  return { render, renderInline, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
+  return { render, renderInline, cardLinkParts, cardLinkAt, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
     downloadPicture, warmPicture, downloadButton, pictureName, renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
 });

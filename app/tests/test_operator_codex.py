@@ -126,7 +126,8 @@ class Codex(unittest.TestCase):
         """A Lanes on the shared record whose Codex entry starts the scripted agent."""
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file,
-                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append)
+                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append,
+                           uploads=[self.board.data / "uploads", self.board.data / "uploads-old"])
         mine.notes = notes
         self.addCleanup(mine.close_all)
         return mine
@@ -324,11 +325,25 @@ class Codex(unittest.TestCase):
         self.reply_is(card, "ECHO: hello there")
         # the session was opened with the handoffs folder, so Codex can write the file there
         self.assertIn(handoffs, [f for d in self.logged("directories") for f in d["folders"]])
+        # and the project's attachments folder, where the files a message names are put
+        given = [f for d in self.logged("directories") for f in d["folders"]]
+        self.assertIn(os.path.realpath(os.path.join(self.folder, "attachments", lane)), given)
         standing = cards.lessons_standing(os.path.join(handoffs, lanes.LESSONS), text + "\n", len(text.split()))
         self.assertIn("\n\n" + standing + "\n\nCard %s: First\n\n" % card, self.prompts_seen()[0])
         card2 = self.say(lane, "Second", "again")
         self.reply_is(card2, "ECHO: again")
         self.assertNotIn("lessons", self.prompts_seen()[-1])
+
+    def test_a_codex_message_naming_an_uploaded_picture_reaches_it_as_a_line_with_the_files_place(self):
+        lane, mine = self.running("pictured")
+        uploads = self.board.data / "uploads"
+        uploads.mkdir(exist_ok=True)
+        (uploads / "m1-look.png").write_bytes(b"\x89PNG" + b"c" * 1996)
+        card = self.say(lane, "Look", "see this\n/uploads/m1-look.png")
+        place = os.path.realpath(os.path.join(self.folder, "attachments", lane, "m1-look.png"))
+        self.reply_is(card, "ECHO: Attached file: `%s` (picture, 2 KB)" % place)
+        self.assertEqual(Path(place).read_bytes(), b"\x89PNG" + b"c" * 1996)
+        self.assertNotIn("/uploads/m1-look.png", self.prompts_seen()[-1])
 
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")
@@ -471,6 +486,37 @@ class Codex(unittest.TestCase):
         # what Codex wrote in answer is the phrase alone: nothing is posted, and it is told once
         self.assertEqual(self.rows(card), ["The tests run in the background."])
         self.assertEqual(self.prompts_seen().count(told), 1)
+        self.assertTrue(self.free(lane))
+
+    def test_a_review_whose_end_wakes_codex_answered_nothing_to_post_while_it_starts_the_merge_worker_keeps_the_card_green(self):
+        # the flow the runbook's Delegation section asks for, Codex's way: the review's end wakes Codex with the
+        # card, Codex ties the merge worker to that card with the runbook's call, starts it and writes
+        # "Nothing to post"; the card stays green while the merge worker runs, and what Codex writes when the merge
+        # worker ends is the card's next reply
+        lane, mine = self.running("merge-wake", FAKE_CODEX_LATE_DELAY="6", FAKE_CODEX_WAKE_STARTS="merge",
+                                  FAKE_ACP_BOARD=self.board.base, FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        orchestrator = mine._running[lane]
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        review_ended = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: review_ended in self.prompts_seen(), 30), self.prompts_seen())
+        # Codex tied the merge worker to the card, and started it
+        self.assertTrue(until(lambda: [(one["card"], one["id"]) for one in self.entry(lane).get("workers") or []]
+                              == [(card, "child-thread-merge")], 20), self.entry(lane).get("workers"))
+        self.assertEqual(self.logged("worker_card"), [{"status": 200, "answer": {"ok": True, "box": card}}])
+        # nothing was posted for the turn that ended "Nothing to post", and the card is green while the merge runs
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10), self.entry(lane))
+        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+        self.assertEqual(orchestrator.live_cards(), {card})
+        # the merge worker's end wakes Codex again with the same card, and what Codex writes is the done note
+        merged = cards.late_text(card, [("Complete subagent merge", "completed")])
+        self.assertTrue(until(lambda: merged in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        answer = "ECHO: " + merged.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
+        self.assertTrue(until(lambda: orchestrator.live_cards() == set() and self.entry(lane)["workers"] == [], 15),
+                        (orchestrator.live_cards(), self.entry(lane)["workers"]))
+        self.assertEqual(self.prompts_seen().count(review_ended), 1)
+        self.assertEqual(self.prompts_seen().count(merged), 1)
         self.assertTrue(self.free(lane))
 
     def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):
@@ -685,9 +731,9 @@ class Entry(unittest.TestCase):
         self.assertEqual(entry["env"], {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"})
         package = agents.HERE / entry["package"]
         pinned = json.loads((package / "package.json").read_text())["dependencies"]
-        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.12.1"})
+        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.13.0"})
         lock = json.loads((package / "package-lock.json").read_text())["packages"]
-        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.12.1")
+        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.13.0")
         self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.172.0")
         self.assertTrue(lock["node_modules/@openai/codex-darwin-arm64"]["optional"])
         self.assertFalse((package / ".npmrc").exists())

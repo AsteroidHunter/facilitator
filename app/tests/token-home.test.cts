@@ -1027,7 +1027,7 @@ test("the board's markup, sheet and routes carry the home page", () => {
   const pick = HTML.slice(HTML.indexOf("async function pickFolder("), HTML.indexOf("\n}\n", HTML.indexOf("async function pickFolder(")));
   assert.match(pick, /if \(\(slot === homePick \|\| slot === menuPick\) && homeOpen\) setHome\(false\);/);
   assert.match(HTML, /const lane = row\.dataset\.project, on = lane === activeProject && !homeOpen && !draft;\n    row\.classList\.toggle\("on", on\);/);
-  assert.match(HTML, /function boardKeysLive\(\)\{ return [^}]*!homeOpen && onBoardPage\(\); \}/);
+  assert.match(HTML, /function boardKeysLive\(\)\{ return [^}]*!homeOpen && onBoardPage\(\) && !clusterAskUp\(\); \}/);
   // the server hands out both files and the counts
   for (const route of ["/home-widgets.js", "/home-widgets.css", "/tokens/daily"])
     assert.ok(SERVER.includes(`Route("${route}"`), route);

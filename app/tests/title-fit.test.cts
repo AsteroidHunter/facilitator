@@ -689,7 +689,9 @@ test("the two cards are stated once, the phone's narrower, and both pages draw t
   assert.match(between(phone, ".title{", "}"), /font:700 [^;]*var\(--inter\)/);
   assert.match(between(phone, ".title{", "}"), /overflow-wrap:anywhere/);
   const macTitle = between(mac, "body.focus .box.sel .title{", "}");
-  assert.match(macTitle, /font:700 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
+  // the 27px is named once in card-tokens.css (--card-title-px, 44e5a4221, Dec 4), shared with the onboarding
+  assert.match(macTitle, /font:700 calc\(var\(--card-title-px\) \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
+  assert.match(readFileSync(path.join(ROOT, "card-tokens.css"), "utf8"), /:root\{--card-title-px:27px;/);
   assert.doesNotMatch(macTitle, /overflow-wrap/);
   // the Mac card's room holds in every window: the stage is a fixed 1440 wide and scales
   assert.match(mac, /--cw:1440px; --ch:900px;/);
@@ -830,7 +832,7 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   // the Mac: the snap fits the title before it measures the head; a reading that
   // renames the card fits it; every card is watched as it is made
   const snap = between(mac, "function snapCard(){", "\n}\n");
-  assert.ok(snap.indexOf("fitTitle(el.titleEl)") > 0 && snap.indexOf("fitTitle(el.titleEl)") < snap.indexOf("getBoundingClientRect"));
+  assert.ok(snap.indexOf("fitTitle(el.titleEl)") > 0 && snap.indexOf("fitTitle(el.titleEl)") < snap.indexOf("marginBottom"));
   assert.match(mac, /el\.titleEl\.textContent = shown; fitTitle\(el\.titleEl\);/);
   assert.match(mac, /quietStops\(els\[b\.id\]\);\n\s*watchTitle\(els\[b\.id\]\);/);
   assert.match(between(mac, "function pasteIntoTitle(e){", "\n}\n"), /titleRoomAt\(e\.currentTarget, line\)/);

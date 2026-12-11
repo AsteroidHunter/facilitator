@@ -295,7 +295,9 @@ function phone(cards?: Card[]){
     ComposeFormat: { outgoing: (t: string) => t.trim(), dictated: () => false },
     traySendable: () => false, trayBusy: () => false, trayOwed: () => false, trayMessage: (_el: unknown, typed: string) => typed,
     trayTake(){}, draftClear(){}, composeTurn(){}, captureSentView: () => () => false, armSentMotion: () => ({ play(){} }),
-    boxDone: () => false, histExit(){}, drawSent(){} });
+    boxDone: () => false, histExit(){}, drawSent(){},
+    // a send's record and the box's hand-back (phone-keyboard-stays.test.cts)
+    sendNoted(){} });
   for (const id of Object.keys(ctx.els)) Object.assign(ctx.els[id], { ta: { value: "" }, tick(){} });
   vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making") +
     between(PHONE, "function resendOp(", "// a new answer that waited") +

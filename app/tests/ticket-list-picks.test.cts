@@ -11,7 +11,7 @@ const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const MAC = read("index.html"), PHONE = read("m.html"), PAGE = read("page.html"), TOKENS = read("card-tokens.css");
+const MAC = read("index.html"), PHONE = read("m.html"), TOKENS = read("card-tokens.css");
 
 const rule = (html: string, head: string) => {
   const at = html.indexOf(head);
@@ -20,7 +20,9 @@ const rule = (html: string, head: string) => {
 };
 
 test("the board's full ticket is 51 of the stage's 900, and the gap between two tickets 7", () => {
-  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*0\.0567\); --tik-row-gap:calc\(var\(--ch\)\*0\.00778\);/);
+  // the two shares are named once in card-tokens.css (44e5a4221, Dec 4) so the board and the onboarding draw alike
+  assert.match(TOKENS, /:root\{--card-title-px:27px; --tik-row-k:\.0567; --tik-row-gap-k:\.00778\}/);
+  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*var\(--tik-row-k\)\); --tik-row-gap:calc\(var\(--ch\)\*var\(--tik-row-gap-k\)\);/);
   assert.ok(Math.abs(900 * 0.0567 - 51) < 0.1 && Math.abs(900 * 0.00778 - 7) < 0.01);
   assert.match(rule(MAC, "  .trow{"), /height:var\(--tik-row\);/);
   assert.match(rule(MAC, "  .tikpane{"), /--tik-gap:var\(--tik-row-gap\);/);
@@ -37,13 +39,8 @@ test("the phone's gap between two tickets is 7, and its full and short tickets k
   assert.match(PHONE, /\.trow\.short\{height:calc\(52 \* var\(--u\) \* \.62\)\}/);
 });
 
-test("the typed page's ticket is the board's full ticket, 51 of the stage's 900, 7 apart", () => {
-  assert.match(rule(PAGE, "  .trow{"), /height:calc\(var\(--ch\)\*0\.0567\);/);
-  assert.match(rule(PAGE, "  #tiklist{"), /gap:calc\(var\(--ch\)\*0\.00778\);/);
-});
-
-test("every title is one line cut with an ellipsis, on the board, the phone and the typed page, for a short ticket too", () => {
-  for (const [name, html] of [["the board", MAC], ["the phone", PHONE], ["the typed page", PAGE]] as const) {
+test("every title is one line cut with an ellipsis, on the board and the phone, for a short ticket too", () => {
+  for (const [name, html] of [["the board", MAC], ["the phone", PHONE]] as const) {
     assert.match(html, /\n  \.ttl\{[^}]*display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis\}/, name);
     assert.doesNotMatch(rule(html, "  .ttl{"), /-webkit-line-clamp/, `${name} keeps no two-line title rule`);
     assert.doesNotMatch(html, /\.short \.ttl/, `${name}: the short ticket's own one-line rule is gone, since every title is one line`);
@@ -51,7 +48,7 @@ test("every title is one line cut with an ellipsis, on the board, the phone and 
 });
 
 test("no list draws an agent's name on a ticket", () => {
-  for (const [name, html] of [["the board", MAC], ["the phone", PHONE], ["the typed page", PAGE]] as const) {
+  for (const [name, html] of [["the board", MAC], ["the phone", PHONE]] as const) {
     assert.doesNotMatch(html, /"teng"/, `${name} draws no .teng`);
     assert.doesNotMatch(html, /\.tmeta \.teng/, `${name} styles none`);
   }

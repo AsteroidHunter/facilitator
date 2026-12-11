@@ -2,10 +2,10 @@
 //
 // A board says so with compose_format_default in run.config.json: only true turns
 // it on, and a config without the key, or with any other value, starts it off. A
-// stored `composeformat` choice beats the board either way: on the Mac board and
-// the typed page it is one of the board's own settings (settings.json), on the
-// phone it is the phone's. Each case is read on the Mac board, the phone app and
-// the typed page, from a browser profile of its own, against a copy of the
+// stored `composeformat` choice beats the board either way: on the Mac board
+// it is one of the board's own settings (settings.json), on the
+// phone it is the phone's. Each case is read on the Mac board and the phone app,
+// from a browser profile of its own, against a copy of the
 // server on a spare port.
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
@@ -28,7 +28,7 @@ const MAC = { width: 1512, height: 982, deviceScaleFactor: 2 };
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const ROW = "article.box.sel textarea";
 const TYPED = "a *word*, **two words** and ~~a cut~~ done";
-const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+const COPIED = ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 
@@ -127,30 +127,23 @@ async function pickCard(page: ComposeFormatDefaultPage, board: ComposeFormatDefa
   await page.waitForSelector(`#box-${board.card}.sel`, { timeout: 10000 });
 }
 
-// The three pages, each read the way a reader meets it. `want` is whether the
+// The two pages, each read the way a reader meets it. `want` is whether the
 // typing box is the formatting editor.
 async function checkAllPages(board: ComposeFormatDefaultBoard, stored: string | null, want: boolean, label: string) {
   for (const [name, route, viewport] of [
     ["the Mac board", "/", MAC],
     ["the phone app", `/m?box=${board.card}`, PHONE],
-    ["the typed page", "/page", MAC],
   ] satisfies [string, string, import("puppeteer-core").Viewport][]) {
     const { page, context } = await openPage(board, route, viewport, stored);
     try {
-      if (name !== "the typed page") {
-        await pickCard(page, board);
-        if (want) await page.waitForSelector("article.box.sel .cffield", { timeout: 30000 });
-        await page.evaluate(() => ComposeFormat.settled());
-      } else {
-        await new Promise(resolve => setTimeout(resolve, 800));
-      }
+      await pickCard(page, board);
+      if (want) await page.waitForSelector("article.box.sel .cffield", { timeout: 30000 });
+      await page.evaluate(() => ComposeFormat.settled());
       const got = await readSetting(page);
       assert.equal(got.enabled, want, `${label}: ${name} reports formatting ${got.enabled}`);
       assert.equal(got.checkbox, want, `${label}: ${name} shows the setting ${got.checkbox}`);
-      if (name !== "the typed page") {
-        assert.equal(got.editors > 0, want,
-          `${label}: ${name} ${want ? "has no" : "has a"} formatting editor in its typing box`);
-      }
+      assert.equal(got.editors > 0, want,
+        `${label}: ${name} ${want ? "has no" : "has a"} formatting editor in its typing box`);
       assert.equal(got.stored, stored, `${label}: ${name} wrote its own choice without being asked`);
       assert.deepEqual(page.errors, [], `${label}: ${name} raised an error`);
     } finally {
@@ -232,19 +225,19 @@ test("the example config ships the key off", async () => {
   assert.equal(example.compose_format_default, false);
 });
 
-test("a fresh install with the example config types plain on all three pages", async () => {
+test("a fresh install with the example config types plain on both pages", async () => {
   await checkAllPages(boards.shipped, null, false, "example config, empty profile");
 });
 
-test("a config with no key types plain on all three pages", async () => {
+test("a config with no key types plain on both pages", async () => {
   await checkAllPages(boards.noKey, null, false, "no key, empty profile");
 });
 
-test("a board with no config file types plain on all three pages", async () => {
+test("a board with no config file types plain on both pages", async () => {
   await checkAllPages(boards.noFile, null, false, "no config file, empty profile");
 });
 
-test("the key set true formats on all three pages", async () => {
+test("the key set true formats on both pages", async () => {
   await checkAllPages(boards.on, null, true, "key on, empty profile");
 });
 

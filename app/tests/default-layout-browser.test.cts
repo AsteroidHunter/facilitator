@@ -1,6 +1,6 @@
 // A clean browser sees the ticket list and the card at the places and sizes the
-// board's default layout names (the list's top and height are the script's: from 17 to
-// 83 percent of the window's height), a newly opened project
+// board's default layout names (the list's top and height are the script's: from 12.5 to
+// 87.5 percent of the window's height), a newly opened project
 // starts the same way, and an older browser keeps the visibility and the layout it already had.
 // The layout is the board's (settings.json, through board-settings.js): each
 // case starts the board's settings empty and plants what an older browser had
@@ -113,15 +113,15 @@ function assertRects(actual: Record<string, Record<string, number>>, expected: R
       assert.ok(Math.abs(actual[id][k] - expected[id][k]) < 0.1,
         `${label}: ${id}.${k} is ${actual[id][k]}, expected ${expected[id][k]}`);
 }
-// the ticket list as the script seats it (seatTicketBox): its top 17 percent and its bottom 83 percent of
+// the ticket list as the script seats it (seatTicketBox): its top 12.5 percent and its bottom 87.5 percent of
 // the window's height (the window's own pixels, so the stage's scale does not matter)
 async function assertListSeated(page: import("puppeteer-core").Page, label: string){
   const seat = await page.evaluate(() => {
     const list = document.getElementById("tickets")!.getBoundingClientRect();
     return { top:list.top / innerHeight, bottom:list.bottom / innerHeight };
   });
-  assert.ok(Math.abs(seat.top - 0.17) < 0.001, `${label}: the list's top is ${seat.top} of the window's height, expected 0.17`);
-  assert.ok(Math.abs(seat.bottom - 0.83) < 0.001, `${label}: the list's bottom is ${seat.bottom} of the window's height, expected 0.83`);
+  assert.ok(Math.abs(seat.top - 0.125) < 0.001, `${label}: the list's top is ${seat.top} of the window's height, expected 0.125`);
+  assert.ok(Math.abs(seat.bottom - 0.875) < 0.001, `${label}: the list's bottom is ${seat.bottom} of the window's height, expected 0.875`);
 }
 async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);
@@ -146,7 +146,7 @@ before(async () => {
   await writeFile(path.join(fixtureDir, "server.py"),
     source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"));
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
     "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
     "compose-format.js", "cm-markdown.js"])
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));

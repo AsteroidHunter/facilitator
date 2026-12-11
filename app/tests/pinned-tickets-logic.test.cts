@@ -236,7 +236,25 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   // a question card wears no pin at all, and the old wider pin box is gone
   assert.match(TOKENS, /\.qkid > \.trow > \.pinmark\{display:none\}/);
   assert.doesNotMatch(TOKENS, /\+ var\(--q-ind\)\)\}/);
-  assert.doesNotMatch(TOKENS, /\.tage::before/, "no pin before the time");
+  // the one thing drawn before the time is a paused card's mark (b38f088da, Dec 2; a double arrow since Dec 10): every selector
+  // that draws there is a working card's that pauses, is paused or wakes, never a pinned or hovered row's
+  const selectors = (list: string) => {         // a selector list split at its own commas, not those inside :is()
+    const out: string[] = [];
+    let depth = 0, from = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] === "(") depth++;
+      else if (list[i] === ")") depth--;
+      else if (list[i] === "," && depth === 0) { out.push(list.slice(from, i).trim()); from = i + 1; }
+    }
+    return [...out, list.slice(from).trim()];
+  };
+  const beforeTime = [...TOKENS.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{/g)]
+    .flatMap(m => selectors(m[1])).filter(s => s.includes(".tage::before"));
+  assert.ok(beforeTime.length > 0, "the paused card's mark is not drawn before the time");
+  for (const selector of beforeTime) {
+    assert.match(selector, /^\.trow\.working\.(?:paused|pausing|waking) /, `no pin before the time: ${selector}`);
+    assert.doesNotMatch(selector, /pin|:hover/, `no pin before the time: ${selector}`);
+  }
 });
 
 test("the top bar of each page has no pin: the four chips and the history control, as the bar was before pins", () => {

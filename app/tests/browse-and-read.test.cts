@@ -220,7 +220,7 @@ function desktop(): BrowseAndReadDesktop<Node> {
     FOCUS: true, activeProject: "lane", draft: null, DRAFT: "__draft__", editMode: false, setEditMode: noop,
     miniFocused: false, p3Zoom: null,
     // what the board's own boardKeysLive asks, beside the home page's homeOpen
-    pageWarn: null, pageMenu: null, qnOpen: false, setOpen: false, onBoardPage: () => true,
+    pageWarn: null, pageMenu: null, setOpen: false, onBoardPage: () => true,
     cancelAutoNext: noop, histExit: noop, syncDesktopHistoryAvailability: noop, updatePwd: noop,
     snapCard: noop, renderTabs: noop, rowsOf: () => ["lane"], magicSync: noop,
     // what setTab asks of the rest of the board
@@ -234,6 +234,9 @@ function desktop(): BrowseAndReadDesktop<Node> {
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
+  // card-logic.js hangs key listeners of its own as it loads (the search's, the cover's); the board's is
+  // the one the page's own code adds after it
+  const logicKeys = (win.keydown || []).length;
   // the board narrows the lane to the chosen workspace; here the lane is whole
   vm.runInContext("viewPool = state => state.boxes.filter(b => b.project === activeProject && !b.done && !b.parked);", sandbox);
   const html = HTML.desktop;
@@ -254,13 +257,14 @@ function desktop(): BrowseAndReadDesktop<Node> {
   for (const part of parts) vm.runInContext(part, sandbox, { filename: "index.html" });
   sandbox.seenSync(state);
   const get: (name: string) => any = name => vm.runInContext(name, sandbox);
-  assert.equal((win.keydown || []).length, 1, "the board's key listener was not the one hung");
+  const boardKeys = (win.keydown || []).slice(logicKeys);
+  assert.equal(boardKeys.length, 1, "the board's key listener was not the one hung");
   // a key pressed on the page, through the board's own listener
   const press = (key: string, { target = body, ...extra }: BrowseAndReadKeyOptions<Node> = {}) => {
     const e = { key, target, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
                 repeat: false, isComposing: false, defaultPrevented: false, ...extra,
                 preventDefault() { e.defaultPrevented = true; } };
-    for (const fn of win.keydown) fn(e);
+    for (const fn of boardKeys) fn(e);
     return e;
   };
   return {
@@ -414,7 +418,7 @@ test("Escape leaves the card selected when something else answered it or holds t
   const d = loaded();
   d.press("Enter");
   const holders: [string, () => unknown][] = [
-    ["answered first (a menu, a picture, the quick note)", () => d.press("Escape", { defaultPrevented: true })],
+    ["answered first (a menu, a picture)", () => d.press("Escape", { defaultPrevented: true })],
     ["held down", () => d.press("Escape", { repeat: true })],
     ["with the small card holding the keys", () => { d.sandbox.miniFocused = true; d.press("Escape"); d.sandbox.miniFocused = false; }],
     ["with a picture open", () => { d.sandbox.p3Zoom = {}; d.press("Escape"); d.sandbox.p3Zoom = null; }],
@@ -425,12 +429,12 @@ test("Escape leaves the card selected when something else answered it or holds t
     assert.equal(d.browsing(), false, `Escape ${name} unselected the card`);
   }
   // the settings page shuts on Escape before the board hears the key, so it
-  // says the key is spent and lets no key past it; the menu, the picture and the
-  // quick note already do. an Escape an input method takes is the field's (imeKey)
+  // says the key is spent and lets no key past it; the menu and the picture
+  // already do. an Escape an input method takes is the field's (imeKey)
   assert.match(LOGIC, /veil\.addEventListener\("keydown", e => \{\n    e\.stopPropagation\(\);\n    if \(e\.key === "Escape" && !imeKey\(e\)\)\{ e\.preventDefault\(\); close\(\); \}\n  \}\);/);
   assert.match(HTML.desktop, /if \(e\.key !== "Escape" \|\| !pageMenu\) return;\n  e\.preventDefault\(\); e\.stopPropagation\(\);/);
   assert.match(HTML.desktop, /if \(e\.key !== "Escape" \|\| !p3Zoom\) return;\n  e\.preventDefault\(\); e\.stopPropagation\(\);/);
-  assert.match(LOGIC, /e\.stopPropagation\(\);\n    if \(e\.key === "Escape"\)\{ e\.preventDefault\(\); close\(\); return; \}/);
+  // (the old quick note's veil, which kept the key the same way, was removed on purpose: 2295f26ec)
 });
 
 test("unselecting lets go of a button in the card, so Enter selects rather than presses it", () => {
@@ -813,7 +817,7 @@ const lowered: (d: BrowseAndReadDesktop<Node>) => boolean = d => d.body.classLis
 // is the large card drawn raised? the sheet's own rules that take its shadow
 // off, read against the classes the body wears
 function drawnRaised(d: BrowseAndReadDesktop<Node>) {
-  const flat = [...HTML.desktop.matchAll(/^\s*body\.focus((?:\.[\w-]+)+) main\{box-shadow:none\}/gm)]
+  const flat = [...HTML.desktop.matchAll(/^\s*body\.focus((?:\.[\w-]+)+) main\{box-shadow:none(?:; border-color:var\(--line\))?\}/gm)]
     .map(m => m[1].split(".").filter(Boolean));
   assert.ok(flat.length > 0, "the sheet has no rule that takes the card's shadow off");
   return !flat.some(names => names.every(name => d.body.classList.contains(name)));

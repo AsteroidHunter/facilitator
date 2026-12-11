@@ -1,6 +1,6 @@
 // Phase 6: the status view while the board starts, which shows the board's startup globe (for the day-of-use
 // sheet), the floor on screen (6.4; the quick note's corner of the first build is
-// gone, the board keeps that feature switched off), and real full screen with the
+// gone, and the board no longer has that feature), and real full screen with the
 // app's own captures (6.3), which a background run skips: it never enters full screen
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");

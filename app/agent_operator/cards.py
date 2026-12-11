@@ -190,6 +190,7 @@ the server's Tailscale is down could answer.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import hashlib
 import hmac
 import http.client
 import json
@@ -204,7 +205,7 @@ from pathlib import Path
 
 import acp
 from board import (BOARD_NONCE_HEADER, BOARD_PROOF_HEADER, NONCE_HEADER, SEAL_HEADER, board_proof, new_nonce,
-                   read_secret, sealed)
+                   read_secret, sealed, sealed_digest)
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
@@ -471,7 +472,13 @@ LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a ca
                      "branch, files and commits). What you write in answer to this message is posted on card %s, "
                      "unless you post on that card yourself. " + NOTHING_NEW)
 LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
-LATE_STATUS = {"completed": "finished", "failed": "failed"}
+# a pause (acp.PAUSED): Claude Code handed the worker's report back while it still waits on work of its own (lanes.py,
+# _paused), so the worker has not ended yet; a stop (killed, stopped): the only stop told of is one after the worker
+# handed its report back (lanes.py, _stopped)
+_LATE_STOPPED = "handed back its report, then was stopped"
+LATE_STATUS = {"completed": "finished", "failed": "failed",
+               "paused": "handed back its report, and still waits on background work of its own",
+               "killed": _LATE_STOPPED, "stopped": _LATE_STOPPED}
 LATE_UNNAMED = "a step it did not name"
 # the same, for work that ended with no card known for it (lanes.py _tell_unplaced): nothing the agent writes in answer
 # is posted, as no card holds the message
@@ -765,6 +772,9 @@ ENDED_NOTE = ("Your earlier request for permission on this card had ended before
 # for a failure the next try may get past. The other reasons are agents.py's
 START_FOLDER = "No agent can start in this project's folder, %s: %s."
 START_STOPPED = "%s did not start: %s"
+# a DRAFT for the final words: the reply when the agent says it is not signed in (agy's "Authentication
+# required"), whatever sign-in Facilitator comes to offer
+SIGNED_OUT = "%s is not signed in. Sign in to it (in Terminal: agy), then send a new message on the card."
 START_AGAIN = "The next message or reminder on this project tries again."
 START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
 
@@ -777,6 +787,8 @@ BOARD_PROOF_SHAPE = re.compile(r"[0-9a-f]{64}")
 NOT_PROVED = "the board on this port could not show it is yours"
 NOT_KEPT = "the board closed the connection after showing it is yours"
 PROOF_TIMEOUT = 5       # seconds a board has to answer the question of its proof
+DOWNLOAD_PIECE = 64 * 1024      # bytes of a download read, hashed and written at a time (Board.download)
+DOWNLOAD_ANSWER = 64 * 1024     # most bytes of an answer that is not a file (a refusal's few words) that download reads
 MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
 
 
@@ -800,6 +812,14 @@ class Unsealed(BoardError):
     def __init__(self, words, status):
         super().__init__(words)
         self.status = status
+
+
+class TooBig(BoardError):
+    """The board's answer was larger than the most it may be (Board.download)."""
+
+
+class TooSlow(BoardError):
+    """The board's answer did not finish within the time it had (Board.download)."""
 
 
 class Board:
@@ -905,11 +925,14 @@ class Board:
             return None
         return key if key != sent else None
 
-    def _send(self, method, route, query, body, timeout, key):
-        """One call carrying this key: (status, answer). The key is sent only on a
-        connection whose other end has just proved it holds a key (_prove) when
-        this board asks for that: the call is the second request on the
-        connection the question was the first on."""
+    def _request(self, method, route, query, body, timeout, key):
+        """The start of one call carrying this key: (conn, response, path, secret, nonce), the board's
+        answer begun and its body not yet read. The key is sent only on a connection whose other end has
+        just proved it holds a key (_prove) when this board asks for that: the call is the second request
+        on the connection the question was the first on. path is the path and query as sent, which the
+        board's seal covers; secret and nonce are those the seal is checked with (None when this board
+        seals nothing). The caller reads the answer and, in its own finally, calls _done(conn). A call
+        that fails here is done with already."""
         if self.aborted:
             raise BoardError("the board is no longer called")
         base = self._base() if callable(self._base) else self._base
@@ -933,6 +956,7 @@ class Board:
             conn = http.client.HTTPConnection(where.hostname, port, timeout=wait)
         with self._lock:
             self._calls[conn] = route
+        begun = False
         try:
             if proving:
                 headers["Authorization"] = "Bearer " + self._prove(conn, port, key)
@@ -940,27 +964,144 @@ class Board:
                 conn.sock.settimeout(timeout)
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
-            raw, status = response.read(), response.status
-            seal = response.getheader(SEAL_HEADER)
+            begun = True
         except (OSError, http.client.HTTPException, ValueError):
-            with self._lock:
-                cut = conn in self._cut
-            if cut:
-                raise Cut("the call to %s was cut" % route)
-            if proving:
+            lost = self._lost(conn, route)
+            if proving and not isinstance(lost, Cut):
                 raise BoardError(NOT_PROVED)    # nothing answered the question: nothing was sent
-            raise BoardError("the board did not answer %s" % route)
+            raise lost
         finally:
-            with self._lock:
-                self._calls.pop(conn, None)
-                self._cut.discard(conn)
-            conn.close()
+            if not begun:
+                self._done(conn)
+        return conn, response, path, secret, nonce
+
+    def _lost(self, conn, route):
+        """The error for a call whose connection failed: Cut when it was cut on purpose (cut), else
+        that the board did not answer."""
+        with self._lock:
+            cut = conn in self._cut
+        if cut:
+            return Cut("the call to %s was cut" % route)
+        return BoardError("the board did not answer %s" % route)
+
+    def _done(self, conn):
+        """A call's end: it can no longer be cut, and its connection is closed."""
+        with self._lock:
+            self._calls.pop(conn, None)
+            self._cut.discard(conn)
+        conn.close()
+
+    def _send(self, method, route, query, body, timeout, key):
+        """One call carrying this key: (status, answer), the whole answer read and its seal checked
+        (_request says how the call is made)."""
+        conn, response, path, secret, nonce = self._request(method, route, query, body, timeout, key)
+        try:
+            try:
+                raw, status = response.read(), response.status
+                seal = response.getheader(SEAL_HEADER)
+            except (OSError, http.client.HTTPException, ValueError):
+                raise self._lost(conn, route)
+        finally:
+            self._done(conn)
         if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
             raise Unsealed("an answer to %s could not be checked as your board's" % route, status)
         try:
             return status, json.loads(raw)
         except ValueError:
             return status, None
+
+    def download(self, route, query, dest, most, stall=60, total=600):
+        """GET route into the new file dest, and give the status. Only a 200 writes dest, which is made
+        for this account alone (0600, never through a link, and not at all when something is already
+        there) and holds the answer's body whole. Any failure after dest was made deletes it before it
+        raises, so a file here is a whole, checked one.
+
+        Nothing is held in memory but a piece at a time (DOWNLOAD_PIECE): the body is hashed as it is
+        written, and the board's seal, which covers the body through its SHA-256 (board.sealed_digest),
+        is checked at the end, so a file that is not the board's is thrown away. An answer that is not a
+        file (a refusal) is read to the end, at most DOWNLOAD_ANSWER bytes, and its seal checked as any
+        call's is. Unsealed when a seal does not check; TooBig when the body is, or says it is, larger
+        than most bytes (nothing is written for a body that says so); TooSlow when it is not whole
+        within total seconds from the start; BoardError when the board does not answer, no data comes
+        for stall seconds (each wait of the connection is that long) or the connection ends before the
+        body does. Cut and abort end a download as they end any call. A 401 is met as call meets it: the
+        key file read again once, and the download made once more when it holds another key."""
+        if self.aborted:
+            raise BoardError("the board is no longer called")
+        deadline = time.monotonic() + total
+        key = self._key()
+        try:
+            status = self._fetch(route, query, dest, most, stall, deadline, key)
+        except Unsealed as turned_away:
+            newer = self._newer(key) if turned_away.status == 401 else None
+            if newer is None:
+                raise
+            return self._fetch(route, query, dest, most, stall, deadline, newer)
+        if status == 401:
+            newer = self._newer(key)
+            if newer is not None:
+                return self._fetch(route, query, dest, most, stall, deadline, newer)
+        return status
+
+    def _fetch(self, route, query, dest, most, stall, deadline, key):
+        """One try of download carrying this key: the status."""
+        if time.monotonic() > deadline:
+            raise TooSlow("the board's answer to %s did not finish within the time it had" % route)
+        conn, response, path, secret, nonce = self._request("GET", route, query, None, stall, key)
+        written = False
+        try:
+            status, seal = response.status, response.getheader(SEAL_HEADER)
+            if status == 200:
+                digest = self._to_file(conn, response, route, dest, most, deadline)
+                written = True
+            else:
+                try:
+                    raw = response.read(DOWNLOAD_ANSWER + 1)
+                except (OSError, http.client.HTTPException, ValueError):
+                    raise self._lost(conn, route)
+                if len(raw) > DOWNLOAD_ANSWER:
+                    raise BoardError("too long an answer to %s" % route)
+                digest = hashlib.sha256(raw).hexdigest()
+        finally:
+            self._done(conn)
+        if secret is not None and not sealed_digest(secret, nonce, "GET", path, status, digest, seal):
+            if written:
+                _remove(dest)
+            raise Unsealed("an answer to %s could not be checked as your board's" % route, status)
+        return status
+
+    def _to_file(self, conn, response, route, dest, most, deadline):
+        """The body of a 200 written to dest, and its SHA-256 (hex). dest is deleted when this raises."""
+        length = response.getheader("Content-Length")
+        declared = int(length) if length is not None and re.fullmatch(r"[0-9]{1,18}", length.strip()) else None
+        if declared is not None and declared > most:
+            raise TooBig("the board's answer to %s was larger than the most it may be" % route)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        out = os.fdopen(os.open(dest, flags, 0o600), "wb")      # an OSError here made no file: nothing to delete
+        try:
+            with out:
+                os.fchmod(out.fileno(), 0o600)
+                digest, count = hashlib.sha256(), 0
+                while True:
+                    try:
+                        piece = response.read1(DOWNLOAD_PIECE)      # one read of the connection, so a silent one ends
+                    except (OSError, http.client.HTTPException, ValueError):
+                        raise self._lost(conn, route)
+                    if not piece:
+                        break
+                    count += len(piece)
+                    if count > most:
+                        raise TooBig("the board's answer to %s was larger than the most it may be" % route)
+                    digest.update(piece)
+                    out.write(piece)
+                    if time.monotonic() > deadline:
+                        raise TooSlow("the board's answer to %s did not finish within the time it had" % route)
+                if declared is not None and count != declared:
+                    raise self._lost(conn, route)       # the connection ended before the body did
+        except BaseException:
+            _remove(dest)
+            raise
+        return digest.hexdigest()
 
     def abort(self):
         """No more calls, and the ones open now are cut: a listen call that
@@ -988,6 +1129,14 @@ class Board:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+
+
+def _remove(path):
+    """A file taken away if it is there."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def _who(by, agent):
@@ -1643,7 +1792,8 @@ def late_text(card, works, restarted=False, cause=None):
     """The message, with no card attached, telling an agent that work it started
     for card ended after the turn it started it in closed: the card the agent
     tied it to (the runbook's /worker-card call), else the card of that turn.
-    works: (title, status) for each, status completed or failed, and for a
+    works: (title, status) for each, status completed, failed, paused, or killed
+    or stopped (after its report was handed back), and for a
     restarted one an agent ID as a third item. restarted: the work ended
     before a restart (or the agent's stop) and what the agent wrote about it
     was not posted (LATE_RESTART_NOTE); cause is what stopped the agent

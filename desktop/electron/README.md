@@ -297,7 +297,10 @@ approvals in the `release` environment.
    SHA-256, the old zip deleted and the new one renamed into its name at once (the rename
    is retried; if it still fails the new file is uploaded under the name directly, and if
    that fails the previous file is put back), then compared again; only then the same for
-   the two update files. It makes the pre-release tagged `updates` the first time. A
+   the two update files. It makes the pre-release tagged `updates` the first time.
+   GitHub gives a download address's last answer again for a while, whatever happens to
+   the file (a 404 for about a minute, a file's link for about two), so each comparison
+   asks the public address again for up to five minutes, 15 seconds apart. A
    failure before the first zip is swapped leaves all four files as they were; a failure
    after it can leave an update file naming a zip newer than its version, until "Re-run
    failed jobs" runs `feed` again from the same files, skipping each file whose address
@@ -342,8 +345,7 @@ needed.
 Not provable before the first run: that GitHub's runner trusts the certificate's chain
 with only this keychain added; Apple's notarization from a runner; that the Intel
 runner's `spctl` accepts the unpacked zip; that a draft release accepts uploads and
-downloads through the API as `staging.py` makes them; the public addresses answering as
-soon as an upload finishes (the script retries 8 times, 5 seconds apart); `gh release
+downloads through the API as `staging.py` makes them; `gh release
 create --draft --target` with a tag that does not exist; the release asset rename keeping
 the file's content type; the repository's name in `app/release-feed.json` matching
 `GITHUB_REPOSITORY` in case; and the hardened runtime running the app (phase 2's deferred
@@ -515,7 +517,7 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
   run in this Mac's home folder, under a line saying where the project's folder is;
   the app never logs in to the server.
 - The page's own question before it is left with unsaved work in the file
-  navigator's editor: a reload, View > Board or Page view, and Quit ask "Leave
+  navigator's editor: a reload, View > Board, and Quit ask "Leave
   site? Changes you made may not be saved." with Leave and Cancel, as Chrome asks.
   Cancel keeps the page and its words, and at Quit keeps everything running (the
   shells, the board). The question is a sheet that holds the app until it is

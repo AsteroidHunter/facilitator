@@ -61,7 +61,7 @@ interface MacMagicMeasure {
 // is being read) and each page's height at a width, a page being measured, the height
 // the card's next page stands at until it says its own, its view and body, its move,
 // its parts' moves and its line's fade, whether the pointer is over it, the moment Tab was last pressed,
-// where the keys were before it took them, its shade, its cast and its expand button, the focus a
+// where the keys were before it took them, its shade, its cut and its expand button, the focus a
 // press came from, the watch on its words' size, around its expanding (the focus it goes
 // back to, whether it was held, the shade's timer), and its scroller for control+S
 // the page in the box as the box moves (magicSwapStart): the size it will land at, whether it has
@@ -79,6 +79,7 @@ interface MacPageSwap {
   landed: boolean;
   shown: boolean;
   timer: number;
+  frame: number;
   never: number;
   fades: Animation[];
 }
@@ -108,8 +109,9 @@ interface MacMagicBox {
   back?: MaybeElement | null;
   came?: KeysCame | null;
   shade?: HTMLElement;
-  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
-  cast?: HTMLElement | null;
+  // its cut, the four boxes round it that cut it to the rectangle on its way and draw its
+  // outline round that as it glides (boxGlide, .mbcut), the outermost first
+  cut?: HTMLElement[];
   // its veil, the cover of the board's colour that draws its strength as it moves (boxGlide), and
   // the page's fade through on a move that has one (magicSwapStart)
   veil?: HTMLElement | null;

@@ -37,6 +37,8 @@ interface PictureEntry { file: File | null; done: Promise<File>; src: string }
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
+  cardLinkParts(inner: string): { title: string; label: string } | null;
+  cardLinkAt(text: string, at: number): string | null;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;
   safeLinkTarget(raw: unknown): string | null;
@@ -113,7 +115,7 @@ interface HoverLabelSpot {
 }
 interface HoverLabelsApi {
   install(win: Window): void;
-  parse(text: unknown): { name: string; key: string };
+  parse(text: unknown, plain?: boolean): { name: string; key: string };
   place(r: DOMRectReadOnly, w: number, h: number, view: HoverLabelView): HoverLabelSpot;
   bubble(w: number, bh: number, P: number, px: number, down: boolean, r: number): string;
   DELAY: number;
@@ -551,8 +553,8 @@ interface ComposeChange {
 // for its words or an element read for its tag, its attributes and its children
 type PastedNode = ChildNode & Partial<Pick<Element, "tagName" | "getAttribute" | "children">> & Partial<Pick<Text, "data">>;
 // a walk over an element's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives
-// is text (compose-format.js's pointOffset and offsetPoint; the board and page.html
-// name the same in their own declarations)
+// is text (compose-format.js's pointOffset and offsetPoint; the board
+// names the same in its own declarations)
 interface TextWalker extends TreeWalker {
   currentNode: Text;
   nextNode(): Text | null;
@@ -582,6 +584,7 @@ interface ComposeFormatApi {
     selection: { anchor: number };
   } | null;
   listening(ta: unknown, state: ListeningState | null): void;
+  dictating(ta: unknown): boolean;
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
   drawnScroll(ta: unknown): number;
@@ -595,6 +598,22 @@ interface ComposeFormatApi {
   dictatedFrom(ta: unknown): number;
   outgoingAt(text: string, at: number): number;
   wordsFrom(text: string, at: number, words: string, from: number): number;
+}
+// a line in a reply box's scrolled content, top and bottom in the scroller's own pixels
+interface ComposeBand {
+  top: number;
+  bottom: number;
+}
+// a listening open on a reply box (ComposeFormat.dictating): the line the newest words
+// stood on at the last update, which the box follows while the reader has not scrolled
+// away from it
+interface ComposeFollow {
+  band: ComposeBand | null;
+  // where the box was left by the last follow, so a move of the words under it is not taken for
+  // the reader's scroll
+  left: number | null;
+  // which update is the latest, for the follow that is made once more a frame after it
+  turn: number;
 }
 // a place in a reply box's words (ComposeFormat.placeOf, insertWords): where, and the words
 // before it, so a place is still where it was only while the words before it are the same;
@@ -674,11 +693,11 @@ interface CueNote {
   len: number;
 }
 // the page's two sounds' stand (cues): a sound for the microphone, which is dropped when
-// its context could not start in time; prime starts the context inside a press (idle: no
-// listening is on, so the phone's audio may be set to playback); settle puts the page's
-// own context to rest once nothing plays
+// its context could not start in time, and answered once it is over (or at once where none is
+// made); prime starts the context inside a press (idle: no listening is on, so the phone's
+// audio may be set to playback); settle puts the page's own context to rest once nothing plays
 interface DictationCues {
-  play(kind: DictationCue): void;
+  play(kind: DictationCue): Promise<void>;
   prime(): void;
   settle(): void;
 }
@@ -701,15 +720,17 @@ interface SpaceHold {
 // a press held on the Mac's paperclip or the phone's reply box (pressHold): the clock,
 // the reply box a press on an element may listen into now, whether a point is still
 // on what was pressed, how far in px the press may move from where it came down, the
-// press itself and a press that ended before it was a hold, and what a hold starts
-// and ends
+// press itself and a press that ended before it was a hold (why: tap, moved or cancel, and
+// the ms since it came down), a hold the browser took for itself (cancel), and what a hold
+// starts and ends
 interface PressHoldOptions {
   clock: DictationClock;
   armed(pressed: Element, event: HoldPointer): DictationTarget | null;
   inside?(pressed: Element, x: number, y: number): boolean;
   slop?: number;
   onPress?(target: DictationTarget): void;
-  onLetGo?(target: DictationTarget): void;
+  onLetGo?(target: DictationTarget, why: string, ms: number): void;
+  onCancel?(): void;
   onHold(target: DictationTarget): void;
   onEnd(why: string): void;
 }
@@ -732,6 +753,16 @@ interface DictationMic {
   // what the browser said it would do about the microphone as it was asked for: prompt, granted,
   // denied or unknown (a page that cannot say, the Mac's own, the phone app's)
   ask?: string;
+  // a microphone the page opened for a hold that waited for the last listening to end (wire's
+  // early): early, the page has already shown its record button and made its on sound; cued, it has
+  // made its on sound already, ahead of asking for this microphone (wire's leadCue); over,
+  // the hold was let go of (or stopped: the why) while it waited, its microphone closed then
+  // and its button and sounds over, and what it heard is still to go
+  early?: boolean;
+  cued?: boolean;
+  over?: string;
+  // where the page stood as the microphone was asked for (front, blurred or hidden), for the report
+  doc?: string;
 }
 // what the microphone read of its hold, for the hold's report: numbers and the names of
 // states only, never audio, words, a track's label or a device's id. Each is left out when
@@ -888,6 +919,13 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  // the page's on sound made ahead of the microphone (a phone's: its audio session would mute it
+  // once it records): a promise answered once the sound is over, whereupon beforeMic is taken and
+  // the microphone asked for; null where the page makes the sound as the microphone answers
+  lead?(): Promise<void> | null;
+  // the microphone refused without the browser's question (refused): true when the page takes it
+  // in hand, loading itself again, and then the refusal's own line is not said
+  unasked?(target: DictationTarget): boolean;
   // called with each piece of audio posted while it listens: the person is talking
   talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
@@ -908,6 +946,10 @@ interface DictationSessionOptions {
   // when the page last came on screen, on the clock's own time (null where it does not know),
   // which the report says how long before the hold it was (shown)
   shownAt?(): number | null;
+  // each step of a listening, for the page's own record (DictationPage's trail): the step's fixed
+  // word (go, mic, nomic, listen, end, close), the ms since the hold began and a fixed word of what
+  // it was (a kind or a state's name), never a word heard or typed
+  trail?(step: string, ms?: number, why?: string): void;
 }
 // how one hold ended, sent to the board's log once and never carrying audio, words or a key.
 // end: early (the hold ended before the microphone opened), asked (the same, the microphone
@@ -929,6 +971,10 @@ interface DictationSessionOptions {
 // run of keydowns with the time of its last and how many it was) up to a few seconds after the hold
 // ended, keys_lead the ms from that first keydown to the hold's start (the microphone's time, mic, is
 // counted from there), keys_cut the runs left out past the cap. No other key is in it.
+// ask is what the browser said it would do about the microphone as it was asked for (prompt,
+// granted, denied), and doc where the page stood then (front: on screen with the window's focus,
+// blurred: on screen without it, hidden), each left out where unknown: an iPhone refused the
+// microphone without asking, seven holds in six minutes on Dec 5, and the report did not say why
 // by "ahead" is the ask at load that pages loaded before it was taken away still make, not a hold: its
 // end is allowed (the microphone opened, and was closed at once), denied, error or skipped (it was not
 // asked), and its kind is what the browser said (prompt, granted, denied, unknown) or busy. The board
@@ -976,6 +1022,8 @@ interface DictationHoldReport {
   keys?: string;
   keys_lead?: number;
   keys_cut?: number;
+  ask?: string;
+  doc?: string;
 }
 // one run of the Space key's trail (spaceKeys): the kind (d keydown, r keydown with the repeat flag
 // set, u key up), when it began and ended in ms from the trail's start, and how many events it holds
@@ -1005,6 +1053,27 @@ interface SpaceKeys {
   adopt(): SpaceTrail | null;
   shut(trail: SpaceTrail): void;
   open(): number;
+}
+// a hold made while the last listening was still ending, which waits for it (wire): the box and
+// the way it was pressed (space, finger or clip), when, its microphone opening at once (opening)
+// and once open (mic), the sound it heard while it waited (kept) and the listening's own taker of
+// it once handed over (take), what the page showed of it (shown: its record button and on sound;
+// cued: its on sound made ahead of its microphone, wire's leadCue), what ended it if it was let go of with something heard (over), whether its microphone failed
+// (failed) or was closed (closed), and whether a listening has taken it (handed)
+interface DictationWaiting {
+  to: DictationTarget;
+  way: string;
+  at: number;
+  opening: Promise<DictationMic> | null;
+  mic: DictationMic | null;
+  kept: [Int16Array, number][];
+  take: ((pcm: Int16Array, level: number) => void) | null;
+  shown: boolean;
+  cued: boolean;
+  over: string;
+  failed: unknown;
+  closed: boolean;
+  handed: boolean;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -1088,14 +1157,20 @@ interface DictationRun {
   flushing: boolean;
   // whether the board has answered the start (went), the clock that gives up on it (goTimer),
   // whether the page asked for Opus (wantsOpus) and the board agreed (audio), the sound frames
-  // taken (frames), and what the browser said of the microphone's question (ask)
+  // taken (frames), and what the browser said of the microphone's question (ask). retrying: a
+  // try of the start got no answer and the next is still to go or on its way
   went: boolean;
   goTimer: number;
+  retrying: boolean;
   wantsOpus: boolean;
   audio: boolean;
   frames: number;
   ask: string;
-  // for the hold's report (holdReport): when it began, when the microphone answered, when and
+  // where the page stood as the microphone was asked for (the report's doc), "" until known
+  doc: string;
+  // for the hold's report (holdReport): when it began, when the microphone was asked for (micAskedAt,
+  // the start unless the page's on sound went first), whether that sound was made ahead of it (cued),
+  // when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
   // whether the page had been idle before it; and what the report adds to say why a hold
   // heard nothing: what the microphone read of its hold (stats, null where it has none), the ms
@@ -1104,6 +1179,8 @@ interface DictationRun {
   // packets it gave once it was taken, not the warm-up's (encOut), and the finished phrases
   // put in the box or handed to a send (phrases)
   startedAt: number;
+  micAskedAt: number;
+  cued: boolean;
   micAt: number;
   endedAt: number;
   endBy: string;
@@ -1124,6 +1201,8 @@ interface DictationRun {
 // it so that starts counts those asked and those answered (never an answer a refusal gave)
 interface DictationAudio {
   prime(): void;
+  // a press leaves the context at rest for the next microphone to start (true), or starts it (false)
+  forMic(on: boolean): void;
   rest(): void;
   running(): boolean;
   context(): AudioContext;
@@ -1155,6 +1234,15 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  // the page's step before the on sound it makes ahead of the microphone (a phone's): it reads what
+  // its sound switch says, and answers once it has, which is waited for a moment (wire's leadCue)
+  beforeCue?(): Promise<unknown> | void;
+  // the page loads itself again, keeping what is typed and the card that is open: true once it is
+  // reloading, false when it could not (the phone page's own, not the Mac's narrow view's: wire,
+  // unasked). still says whether the load is still wanted, and is looked at the moment the page
+  // reloads, after the page has been fetched: when it says no the page does not reload, and the
+  // wire reloads it itself once the hold has been let go
+  reload?(still?: () => boolean): Promise<boolean>;
   // the off sound that took the phone's audio for itself is over: the page puts it where it wants it
   // (a page with none leaves it "ambient")
   soundOver?(): void;
@@ -1164,6 +1252,10 @@ interface DictationPage {
   // sounds play on (a page with none gets its own), and whether the person has muted sounds
   chimeContext?(): AudioContext | null;
   muted?(): boolean;
+  // the page's own record of what became of each press that may start a listening and each step of
+  // a listening (the phone's input trail, in developer mode): a step's fixed word, the way it was
+  // pressed (space, finger or clip), a time in ms and a fixed word of what it was
+  trail?(step: string, way?: string, ms?: number, why?: string): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {

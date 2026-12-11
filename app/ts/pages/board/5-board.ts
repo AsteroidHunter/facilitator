@@ -2362,6 +2362,7 @@ function watchBand(el: CardParts){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
+    footLeft(el.replyview);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;
@@ -2399,6 +2400,17 @@ function watchBand(el: CardParts){
 // costs one number read and nothing written.
 // nothing here can move ink: it feeds a mask, and a mask changes what is
 // painted, never what is measured
+// how much of the answer is left to scroll, written back on its scroller as --foot-left, whole pixels and held at
+// 120: the fade at the answer's foot may not reach over the last line (the ramp's cap in this sheet, --fd-cap),
+// and the last line is only on its resting place once nothing is left to scroll, so close to the end the fade
+// shortens with what is left, a pixel for a pixel, and far from it nothing is written at all
+function footLeft(node: HTMLElement){
+  if (!node.classList.contains("replyview")) return;
+  const left = Math.min(120, Math.max(0, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)));
+  if (left === node._left) return;
+  node._left = left;
+  node.style.setProperty("--foot-left", left + "px");
+}
 function riseBand(node: HTMLElement){
   if (!node._fade || node._air == null){
     const cs = getComputedStyle(node);
@@ -2408,6 +2420,7 @@ function riseBand(node: HTMLElement){
       node._air = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
     }
   }
+  footLeft(node);
   const up = Math.min(Math.round(node.scrollTop), (node._fade || 0) + (node._air || 0));
   if (up === node._up) return;
   node._up = up;
@@ -2524,103 +2537,20 @@ function fitPinGrow(list: HTMLElement, want: number){
 }
 if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObserver(fitTicketList).observe(document.getElementById("tickets")!);
 
-// every answer must end evenly against its box: the answer's room snaps down to
-// a whole number of its own text lines, so the last visible line always sits at
-// the same depth of the fade band. that snap is the whole reason the fade reads
-// clean: it stands the line the ramp is cut on on a whole line of type, so a
-// whole line's ink always lies inside the ramp and always dissolves to nothing.
-// the room's foot is the band and not the answer's own bottom edge, because on
-// this card the box is laid over the answer: the room runs from the answer's
-// first line down to the 3.5px of clear air above the box's top edge, and that
-// 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
-// here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the foot of the answer's scroller, the
-// one measure this writes. it lifts the scroller's foot, and the fade with it,
-// so the room ends on a whole line and the spare space stands as white just
-// above the box. nothing above the scroller is touched: the title stands where
-// the head's padding puts it, and the air under it is the sheet's own (--first-gap),
-// the same on every card at every window height. the band is no part of it:
-// boxBand reads the margin as the clear air, so lifting the foot by the remainder
-// moves the line the ramp is cut on by that much and leaves the band itself as
-// it was
-//
-// two differences from the mock, and both are the real board being variable
-// where the sheet was fixed.
-// the mock walks every .reply on its page. here that is 259 answers, all but one
-// of them inside a card that is display:none, whose every rect reads zero. so
-// this walks the one card on screen, which is also the only one whose numbers
-// mean anything.
-// the mock has four moments to run at, because nothing else on its page can
-// change. here the answer's room also changes when the reader switches cards and
-// when a new reply lands, so those call it too. the sent bubbles at the foot are
-// left out of the room altogether, so nothing they do calls it. the panel over
-// the answer open or running does not let it run: re-snapping mid fold would
-// slide the answer's lines under the reader while the panel moves, and a panel
-// cut back returns to the height it was snapped against
+// the answer no longer snaps to a whole number of lines. it used to: the room's remainder went to the foot of
+// the scroller as a margin, so the fade's foot stood a whole line away from the bar's line and the last line of a
+// short answer stood on top of the fade, which is how the card came by 48 or 56 px of white over the bar. the foot
+// is now set by the reader's own measures (--foot-above, --foot-fade-half and --foot-fade-top in this sheet): the
+// answer's last line comes to rest --foot-above over the line, the words are gone 3.5 px over it, and the fade
+// reaches 42 px, whatever the answer's length. what is left here is the title, fitted to its two lines first
+// (fitTitle, card-logic.js) because the head it stands in is part of the room the answer has, and the scroller's
+// foot margin put back to the sheet's own clear air, so a margin the old snap left is taken off
 function snapCard(){
   if (!FOCUS) return;
   const el = els[selectedId!];
   if (!el || !el.box.classList.contains("sel")) return;
-  // the title is fitted to its two lines first (fitTitle, card-logic.js), since
-  // the head it stands in is part of the room measured below
   fitTitle(el.titleEl);
-  // the sent bubbles at the foot are not counted at all: the answer is snapped
-  // against the bar under them as though their seat stood empty, so a send, a
-  // merge or a bubble opened never moves it (the person's word:
-  // the answer is a thing of its own, and nothing the
-  // bubbles do is a reason for it to move). the fade at its foot still ends
-  // over the bubbles (--boxband, with waitAir's white), which is a mask and
-  // moves no ink
-  const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
-  // the panel of answered messages above the answer: while it stands open, or
-  // moves, the answer keeps the
-  // phase it was snapped to with the panel cut, so opening moves the answer
-  // down by the panel's growth on the panel's own curve and nothing more, and
-  // cutting it back always brings the answer back to the same line. the panel
-  // says so itself once its run has landed
-  const answ = el.answ;
-  if (answ && (answ.classList.contains("open") || answ.classList.contains("motion"))) return;
-  // the snap reads the answer at its own top, the state every gap is measured in.
-  // a card scrolled down is left as it stands: the line grid it was snapped to at
-  // the top rides with the scroll, so re-snapping against the scrolled lines would
-  // only slide the visible line by the difference between two viewport measurements
-  if (el.replyview && el.replyview.scrollTop > 1) return;
-  const r = el.reply;            // the answer prose, a block inside the scroller
-  const view = el.replyview;     // the scroller that owns the scroll and the fades
-  // the last run's margin is taken off before a single measurement is taken, so
-  // every run reads the sheet's own column and not the one the last run left
-  view.style.marginBottom = "";
-  const cs = getComputedStyle(r);
-  const vcs = getComputedStyle(view);
-  const line = parseFloat(cs.lineHeight);
-  const rect = view.getBoundingClientRect();
-  if (!line || !rect.height) return;     // a card that is not laid out yet
-  // an answer with no ink has no line grid to snap to, so it stands where the
-  // sheet puts it
-  if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
-  // the room is the answer's first line down to the cut. the panel above the answer
-  // rides inside this same scroller, so the height it holds is room the prose
-  // does not have, and so is the scroller's own air at its head (--first-gap,
-  // which keeps the title's gap); the run-out at the foot is the scroll's own and no
-  // part of it either. subtracting them leaves the whole number of lines the ramp
-  // needs. the screen's pixels are turned into the answer's own, as the band is
-  // (watchBand): the stage is drawn smaller in a short window, and a room read
-  // on screen was counted in lines of the answer's own size, which left the cut
-  // anywhere between two lines
-  const S = stageScale || 1;
-  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
-  const room = rect.height / S - boxBand(view, el.pendwrap, seat, S) - answH - parseFloat(vcs.paddingTop || 0);
-  // less than a line of room has no whole line to end on, and the answer stands
-  // as the sheet puts it
-  if (room < line) return;
-  const rem = room % line;
-  // the remainder is always spent at the foot: the scroller's own foot margin
-  // grows by it, so the answer ends on a whole line and the white it leaves goes
-  // just above the box, a little less than a line at the most and different from
-  // one card to the next. it is never spent at the head, since that is the air
-  // under the title, which is the same on every card. a remainder within half a
-  // pixel of nothing or of a whole line is left alone, as it was
-  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (parseFloat(vcs.marginBottom) + rem).toFixed(2) + "px";
+  if (el.replyview) el.replyview.style.marginBottom = "";
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short
@@ -2688,12 +2618,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
   noteDoing("card");
     const entry = h("div", "toc-entry");
     entry.appendChild(h("span", "tage"));
-    // the outline shows the card's id as its number. a change to how cards are
-    // numbered has to be carried into the quick note system as well: card-logic.js
-    // ticketNum, quickNoteRef and QUICK_NOTE_REF (the "card N" / "cN" parser) and
-    // quickNoteCard; server.py _post_quicknote_new and _post_quicknote_attach; and
-    // syncQuickNoteChip in parked/quick-note.js (the note chip). the quick note
-    // is hidden in this version, and these are kept so it can come back
+    // the outline shows the card's id as its number
     entry.appendChild(h("span", "tnum", (b.id === "0" || b.id === "t0" || isStandIn(b.id)) ? "•" : b.id));
     entry.appendChild(h("span", "tdot"));
     entry.appendChild(h("span", "ttitle", b.title));
@@ -2779,9 +2704,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       boardCloseCard(b.id);
     });
     topbar.appendChild(x);   // the done mark is an item of the bar now, not a pinned corner
-    // the card's own number, its id; the same number the quick note's "card N" /
-    // "cN" names. a change to the numbering has to be carried into the quick
-    // note system as well: see the note on the outline's number above
+    // the card's own number, its id
     head.appendChild(h("span", "num", b.id));
     const titleEl = h("span", "title", omniCardTitle(b.title));   // Omni Card #N on the card itself
     titleEl.tabIndex = 0;
@@ -2857,7 +2780,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     const compose = h("div", "compose");
     const ta = h("textarea");
     ta.rows = 1;
-    ta.placeholder = composeLine(b.id);
+    composePlace(ta, composeLine(b.id));
     const send = h("button", "sendbtn");
     send.type = "button";
     send.setAttribute("aria-label", "send");
@@ -2934,11 +2857,14 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // stops at the caret's line and leaves the bottom padding out of sight,
       // the line pressed on the card's edge and the square, which is seated for
       // a row at its foot, standing a padding above it
+      // while words are being dictated the box follows them itself, wherever the caret
+      // is and unless the reader has scrolled up (ComposeFormat.dictating)
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
-          ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
+          ComposeFormat.focused(ta) && !ComposeFormat.dictating(ta)) ta.scrollTop = ta.scrollHeight;
       pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
+      pageStep("dropBand", () => dropBand(ta));
     };
     ta.addEventListener("input", () => {
       cancelAutoNext();
@@ -3037,7 +2963,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
                   tray, trayItems: [], trayHold: null };
     const sentCard = els[b.id];
     sentCard.sentRoom = () => sentRoom(sentCard);
+    // the files of the card's row taken down while this page was open (trayDrop), then
     // the words and files left unsent on this card before a reload or a close
+    trayUnpark(sentCard, b.id);
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
@@ -3048,6 +2976,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
+    armDropBand(ta);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -3283,13 +3212,15 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
   const twin = els[real];
   if (twin && twin !== els[stand]){
     twin.field?.detach();
     dropAnswered(twin, null);
     twin.sentRoom = null;
     dropSent(twin);
+    trayCarry(twin, els[stand]);
     trayDrop(twin);
     twin.box.remove(); twin.toc!.remove();
     delete els[real];
@@ -3301,6 +3232,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   const el = els[stand];
   els[real] = el; delete els[stand];
   el.box.id = "box-" + real;
+  if (el.trayItems!.length) el.trayCard = real;   // a send held for its files goes to the board's card
   const num = el.toc!.querySelector(".tnum");
   if (num) num.textContent = real;
   if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }
@@ -3879,7 +3811,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       dropAnswered(els[id], null);
       els[id].sentRoom = null;
       dropSent(els[id]);
-      // an upload for a card that is gone has nowhere to land
+      // its uploads are let go, and its files wait for the card's next row (trayDrop)
       trayDrop(els[id]);
       els[id].box.remove(); els[id].toc!.remove(); delete els[id];
     }
@@ -5037,7 +4969,8 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade")!;
-  MB.cast = document.getElementById("mbcast");
+  // the four boxes round it that cut it to the rectangle on its way as it glides (boxGlide), the outermost first
+  MB.cut = [...document.querySelectorAll<HTMLElement>(".mbcut")];
   // the veil that draws its strength as it moves (boxGlide): the board's own colour over it
   MB.veil = document.createElement("div");
   MB.veil.className = "mbveil";
@@ -5617,15 +5550,17 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   if (!from) return;
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
-  const parts = magicParts();
+  const parts = magicParts(), glides = magicGlides(parts);
   let move: Animation;
-  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (glides) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
     // no strength in the last frame: the box's own (held or not, .big), which the veil draws on the way
     move = MB.el.animate([{ ...from.at, opacity: 1 }, { left: s.left, top: s.top, width: s.width, height: s.height, opacity: 1 }], time);
     MB.moveParts = MB.veil ? [MB.veil.animate([{ opacity: 1 - +from.at.opacity }, { opacity: 1 - magicRest() }], { ...time, fill: "forwards" })] : [];
   }
   MB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, MB.view!.big ? "open" : "close", glides ? "glides" : "words");
   if (magicPageOn()) magicSwapStart(move, time, land || null);
   else magicSwapOff();
   move.onfinish = () => {
@@ -5637,9 +5572,10 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   };
 }
 // the parts of the box that glide with it (the view's parts, boxGlide), its
-// cast, which draws its outline on the way (#mbcast), and its veil
+// cut, which cuts it to the rectangle on its way and draws its outline round
+// that (.mbcut), and its veil
 function magicParts(): BoxParts {
-  return { ...MB.view!.parts(), cast: MB.cast, veil: MB.veil };
+  return { ...MB.view!.parts(), cut: MB.cut, veil: MB.veil };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
@@ -5661,7 +5597,7 @@ function magicMoveStop(turn?: boolean){
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
-// and its cast's outline comes off. the box lands at the strength its own
+// and its cut and the outline it draws come off. the box lands at the strength its own
 // rules give it: the veil is let go with the move and the box's style read
 // while it still counts as moving (its strength does not ease then), so
 // taking that off starts no fade. keep: the page's fade through goes on
@@ -5670,7 +5606,7 @@ function magicMoveOff(keep?: boolean){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
-  if (MB.cast) MB.cast.style.filter = "";
+  if (MB.cut && MB.cut.length){ MB.cut[0].classList.remove("gliding"); MB.cut[0].style.filter = ""; }
   if (!keep) magicSwapOff();
   void getComputedStyle(MB.el).opacity;
   MB.el.classList.remove("moving");
@@ -5714,7 +5650,7 @@ function magicTimeAt(easing: string, y: number){
 function magicSwapStart(move: Animation, time: { duration: number; easing: string }, land: { w: string; h: string } | null){
   const b = MB.body!, expanding = !!MB.view!.big, loading = MB.el.classList.contains("loading");
   const sw: MacPageSwap = MB.swap = { move, time, expanding, land: land || { w: b.style.width, h: b.style.height }, word: !!MB.view!.page && !loading,
-    swapped: false, said: false, landed: false, shown: false, timer: 0, never: 0, fades: [] };
+    swapped: false, said: false, landed: false, shown: false, timer: 0, frame: 0, never: 0, fades: [] };
   if (loading || !b.style.width){
     // on its way, or never held: hidden on the way and shown as the box lands
     b.style.opacity = "0";
@@ -5735,9 +5671,13 @@ function magicSwapRun(sw: MacPageSwap, at?: number){
   if (MB.swap !== sw || sw.swapped) return;
   const left = at === undefined ? 0 : at - Number(sw.move.currentTime || 0);
   // the move's clock goes on by whole frames: within one of the time, the swap is in the next
-  // frame, not after a run of short timers on a busy page thread
+  // frame, not after a run of short timers on a busy page thread. a frame's number is kept apart
+  // from a timer's (sw.frame): the two are counted apart, so one let go as a timer let go of
+  // whichever timer had the same number, the one that takes the stage down off the bar after
+  // the box (magicSmall) among them
   if (left > 1 && sw.move.playState !== "finished" && !sw.landed){
-    sw.timer = left > 17 ? window.setTimeout(() => magicSwapRun(sw, at), left) : requestAnimationFrame(() => magicSwapRun(sw, at));
+    if (left > 17) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), left);
+    else sw.frame = requestAnimationFrame(() => magicSwapRun(sw, at));
     return;
   }
   const b = MB.body!;
@@ -5811,7 +5751,7 @@ function magicSwapStop(){
   if (!b) return;
   const op = sw ? +getComputedStyle(b).opacity : 1;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
     MB.swap = null;
   }
@@ -5822,7 +5762,7 @@ function magicSwapOff(){
   const sw = MB.swap, b = MB.body;
   MB.swap = null;
   if (sw){
-    clearTimeout(sw.timer); clearTimeout(sw.never);
+    clearTimeout(sw.timer); cancelAnimationFrame(sw.frame); clearTimeout(sw.never);
     for (const f of sw.fades) f.cancel();
   }
   if (b && (b.style.flex || b.style.opacity)) Object.assign(b.style, { flex: "", width: "", height: "", opacity: "" });
@@ -6273,7 +6213,7 @@ function rowBox(el: CardParts){
 // every height of the box and of the words in it
 function pipeTall(el: PipeCardParts){
   const view = el.replyview, S = stageScale || 1;
-  const fade = parseFloat(getComputedStyle(el.box).getPropertyValue("--replyfade")) || 0;
+  const fade = parseFloat(getComputedStyle(el.box).getPropertyValue("--foot-fade-top")) || parseFloat(getComputedStyle(el.box).getPropertyValue("--replyfade")) || 0;
   const air = parseFloat(getComputedStyle(view).marginBottom) || 0;
   const lines = pipeLines(el.reply, 2);
   const foot = lines == null ? el.reply.getBoundingClientRect().top : lines;
@@ -8810,7 +8750,6 @@ const miniShortcutActions: ShortcutActions = {
     const t = document.activeElement;
     const typing = cardShortcutEditing(t);
     e.preventDefault(); e.stopPropagation();
-    if (e.repeat) return;   // a held key moves one card
     miniStep(shortcut.value, { focus: typing });
   },
   plainNavigate(e, shortcut){
@@ -8919,7 +8858,7 @@ function renderMiniCards(state: BoardReading){
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;
-      ta.placeholder = composeLine(b.id);
+      composePlace(ta, composeLine(b.id));
       const send = h("button", "msend", "Send");
       compose.append(ta, send);
       // the row's own autosize, as the large card's tick does it: the words
@@ -9396,7 +9335,7 @@ function renderCarousel(state: BoardReading){
   paintViewTabs();
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
-  if (sheet){
+  if (sheet && !pinStripHeld()){
     // the pinned strip over the sections, then the sections without the cards it holds;
     // a card that goes to the strip or comes back glides to its new place
     const glide = paintPinStrip(state);
@@ -9691,6 +9630,53 @@ if (FOCUS){
   document.getElementById("tiksheet")?.addEventListener("scroll", shutPinMenu, { capture: true, passive: true });
   addEventListener("resize", shutPinMenu);
   addEventListener("blur", shutPinMenu);
+}
+
+// ---- dragging a pinned ticket ---------------------------------------------------------
+// a press on a pinned ticket of the strip that moves PIN_SORT_SLOP takes the ticket up (pinSortBegin,
+// card-logic.js, which keeps the drag): it follows the pointer up and down the strip, the tickets it
+// passes step aside, and letting go puts it in the place it is over (movePin), kept by the board, so the
+// phone shows the same order. Until the press has moved that far it is a click as ever, which opens the
+// card, and the pin's own press (pinZone) still unpins. The click that ends a drag opens nothing. Escape
+// puts the ticket back
+if (FOCUS){
+  const strip = document.getElementById("tikpins");
+  let press: { row: HTMLElement; x: number; y: number } | null = null;
+  let taken = false;   // a drag just ended: the click it makes is not a press on a ticket
+  // a drag whose row was drawn anew under the pointer makes no click: the next press anywhere starts clean
+  addEventListener("pointerdown", () => { taken = false; }, true);
+  strip?.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+    press = null;
+    taken = false;
+    if (e.button !== 0 || e.pointerType === "touch" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    if (document.body.matches(".editmode, .choosing, .setopen") || pinSort) return;
+    const row = pinSortRow(e.target);
+    if (!row || pinZone(row, e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+    press = { row, x: e.clientX, y: e.clientY };
+  });
+  addEventListener("pointermove", e => {
+    if (pinSort){ pinSortMove(e.clientY); return; }
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+    const p = press;
+    press = null;
+    if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+    taken = true;
+    getSelection()?.removeAllRanges();
+    pinSortMove(e.clientY);
+  });
+  addEventListener("pointerup", () => { press = null; pinSortEnd(true); });
+  for (const type of ["pointercancel", "blur"]) addEventListener(type, () => { press = null; pinSortEnd(false); });
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !pinSort) return;
+    e.preventDefault(); e.stopPropagation();
+    pinSortEnd(false);
+  }, true);
+  addEventListener("selectstart", e => { if (pinSort) e.preventDefault(); });
+  addEventListener("click", e => {
+    if (!taken) return;
+    taken = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
 }
 
 // one card to the Bin: gone from the list at once, and when it was the card on
@@ -10734,7 +10720,6 @@ const boardShortcutTyping = cardShortcutEditing;
 const boardShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     nav(shortcut.value, 0, { focus: true });
   },
   plainNavigate(e, shortcut){
@@ -11022,9 +11007,11 @@ let ticketSeat: { top: string; height: string; was: { top: string; height: strin
 // the window's height and the lowest the board may stand in it, as the last fit saw them: a
 // height-only resize is frozen, so the list's share is of the height the board was fitted to
 let fitWindow = { height: 0, bottom: 0 };
-const TICKET_BOX_HEAD = 0.17, TICKET_BOX_FOOT = 0.83;   // the list's top and bottom, as shares of the window's height
+const TICKET_BOX_HEAD = 0.125, TICKET_BOX_FOOT = 0.875;   // the list's top and bottom, as shares of the window's height
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
+const CARD_WAS = { top: 51.84, height: 766.08 };   // the stylesheet's own place and height of the card, stage pixels
+const PLUS_FOOT = 36.4;   // stage pixels from the list's foot to where the plus ends, 7.5 above the card's bottom when the list stands at the card's bottom minus this
 const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
 let respMode = "wide";
 let phoneWanted = false;
@@ -11195,10 +11182,11 @@ function fitStage(){
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
   seatTicketBox();  // the window's height as fitted is settled, and the list stands at its share of it
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
+  queueFatCaret();  // every refit moves the card, so the block cursor measures its spot again
 }
 
 // the ticket list's height and place: its top stands TICKET_BOX_HEAD of the window's
-// height down and its bottom TICKET_BOX_FOOT of it (17 and 83 percent, so 66 percent
+// height down and its bottom TICKET_BOX_FOOT of it (12.5 and 87.5 percent, so 75 percent
 // tall), whatever the stage's scale is, and no further up or down than the window
 // leaves it (the bar's foot and the frame's foot, each FRAME_CLEAR clear), so it never
 // leaves the window: a window too short for that height gives it the most that stays
@@ -11212,6 +11200,9 @@ function fitStage(){
 // pixel as the browser lays them out. it is seen again on every fit. the height
 // it is a share of is the window's as the last fit saw it, so a drag of the
 // window's height alone, which the fit leaves frozen, moves nothing here either.
+// while the card stands at its own place and size, the list's foot is also capped at the
+// card's bottom less PLUS_FOOT (36.4 stage pixels), so the plus under it never ends lower
+// than 7.5 stage pixels above the card's bottom. a card moved up or down, or made taller or shorter, by hand is never read.
 // the Spotify box (magic box 1), on screen under the list's top and across the
 // list, is a foot too: the list stops a star row above it (PLAYER_CLEAR), as the
 // starting layout has them, and keeps its top, so a list taller than the one that
@@ -11243,6 +11234,17 @@ function seatTicketBox(){
     const pr = player.getBoundingClientRect(), lr = box.getBoundingClientRect();
     if (pr.height >= 1 && pr.top > head && pr.left < lr.right && pr.right > lr.left)
       foot = Math.min(foot, pr.top - PLAYER_CLEAR * S);
+  }
+  // the plus stands under the list's foot, and the card's bottom does not follow the window's
+  // height as the list does: the list's foot goes no lower than the card's bottom less PLUS_FOOT,
+  // so the plus never ends lower than 7.5 stage pixels above the card's bottom. only for a card
+  // at its own place and size, checked as the list's own is: one moved up or down, or made taller or shorter, by hand is not read
+  const card = document.querySelector("main");
+  const own = (value: string, at: number) => value === "" || Math.abs(parseFloat(value) - at) <= 0.01;
+  if (card && own(card.style.top, CARD_WAS.top) && own(card.style.height, CARD_WAS.height)
+      && !card.classList.contains("region-off") && getComputedStyle(card).display !== "none"){
+    const cr = card.getBoundingClientRect();
+    if (cr.height >= 1) foot = Math.min(foot, cr.bottom - PLUS_FOOT * S);
   }
   const tall = Math.max(foot - head, MIN_TICKET_BOX);
   const origin = stage.getBoundingClientRect().y;
@@ -11334,10 +11336,25 @@ function onViewportResize(){
   const phone = MacPhoneView.portrait(innerWidth, innerHeight,
     contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
   if (phone !== phoneWanted) { phoneWanted = phone; window.macPhoneHost?.request(phone); }
+  // the app told us this window is full screen: its leaving shrinks the height
+  // only, so refit at once instead of waiting for the half-second settle check
+  if (appFullScreen){ fitStage(); return; }
   if (lastFitW !== null && innerWidth === lastFitW) return;   // landscape height-only: freeze
   fitStage();
 }
 addEventListener("resize", onViewportResize);
+// the desktop app says when its window enters or leaves full screen (a browser
+// and the phone never send these, so they behave exactly as before)
+let appFullScreen = false;
+addEventListener("facilitator-window-fullscreen", () => { appFullScreen = true; });
+// leaving: refit at once, then keep following the shrinking size until it stops changing. the
+// word also comes after each load in a plain window, which leaves nothing to follow, so only a
+// window that was full screen arms the settle and a height-only resize stays frozen after a load
+addEventListener("facilitator-window-windowed", () => {
+  const leaving = appFullScreen;
+  appFullScreen = false;
+  if (leaving && FOCUS) fsSettleArm();
+});
 // Leaving native macOS fullscreen does not fire fullscreenchange and leaves
 // document.fullscreenElement null, and it can return to a window of the SAME
 // width (only the height drops), so the width-keyed resize above would freeze
@@ -11649,6 +11666,7 @@ addEventListener("pointerup", () => {
       JSON.stringify({ w: parseFloat(dragging.el.style.width) || parseFloat(getComputedStyle(dragging.el).width),
         h: parseFloat(dragging.el.style.height) }));
   document.body.classList.remove("dragging");
+  if (regionId(dragging.el) === "main") seatTicketBox();   // the list's foot reads the card's place
   dragging = null;
 });
 
@@ -12480,6 +12498,9 @@ function graphBundle(){
 function openLinkedCard(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
   if (!b || !els[id] || !validActiveProjectIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return false;
+  // a project not trusted in this page yet (a server's, on every load) asks its folder question
+  // before the tab opens; the card opens when it is answered (true: it is on its way), not just the project's own
+  if (b.project !== activeProject && trustHold(lastState, b.project, () => openLinkedCard(id), null, { kind: "panel", back: projPill })) return true;
   if (tabClosed(b.project)) reopenTab(b.project);
   else if (homeOpen || b.project !== activeProject) setTab(b.project);
   if (activeProject !== b.project || homeOpen) return false;
@@ -12498,6 +12519,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
+// a card just made by a press on a title no card had yet is read at once, to be opened
+cardLinkReadNow = () => poll();
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
@@ -12821,8 +12844,12 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
   }
 
   function rangeAdvance(rg: Range, line?: DOMRect){
+    // a letter in a line cut with an ellipsis (an empty box's joke too long for its
+    // row) is reported twice, as the same rectangle: that is one letter, not two
     const rects = Array.from<DOMRect>(rg.getClientRects())
-      .filter(r => r.width > 0 && r.height > 0);
+      .filter(r => r.width > 0 && r.height > 0)
+      .filter((r, i, all) => all.findIndex(q => q.left === r.left && q.top === r.top &&
+        q.width === r.width && q.height === r.height) === i);
     if (rects.length !== 1) return null;
     const rect = rects[0];
     if (line && !(rect.top < line.bottom && rect.bottom > line.top)) return null;
@@ -13008,7 +13035,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
                      - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
-             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
+             fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD, capH: m.capH,
              width, scaleX: fieldScaleX, clip: r };
   }
 
@@ -13181,6 +13208,21 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     return null;
   }
 
+  // An empty row's line is set in the typewriter face (IBM Plex Mono), whose box
+  // stands a pixel taller above the baseline than the typed words' face at the
+  // same size, and the rect the block is read from is the line's own letters'.
+  // The baseline is that rect's top plus the ascent of the face, and of the size,
+  // the letters were laid in (the span inside the placeholder holds them), so
+  // the block stands on the line's own baseline, the one the typed words' block stands on once a letter
+  // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
+  // is listening) lends its rect to nothing.
+  function cmPlaceholderAscent(view: import("@codemirror/view").EditorView, glyph: unknown, m: FontMetrics){
+    if (glyph || view.state.doc.length) return m.asc;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder || !holder.getClientRects().length) return m.asc;
+    return fmetrics(getComputedStyle(holder.querySelector("span") || holder)).asc;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -13218,7 +13260,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     // scale; the layout-px ascent is scaled into that space before it sets the
     // baseline, and the body-height match runs in the same space
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
-    return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
+    return { x: glyph ? glyph.left : selected.left, base: top + cmPlaceholderAscent(view, glyph, m) * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
              capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
@@ -13313,6 +13355,19 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
              width: generatedFirstAdvance(el, scaleX), scaleX, clip };
   }
 
+  // how far the block reaches, the "taller at the top" shape. in a card's title, 27px, it stands 3.4px
+  // above the capitals' top and a fifth of the size (5.4px) below the line, so the tails of g, j, p, q and y sit
+  // inside it, and it is as tall on every letter. every other field keeps at least the reach it had above the
+  // capitals (about 0.24 of its text size, 4.08px in the 17px typing box) and takes the same fifth below. up is how far
+  // it stands above the baseline (the capitals, then the reach over them), down how far below it, both in the
+  // pixels the fixed overlay is laid in, which is the stage's scale
+  const BLOCK_ABOVE_EM = 3.4 / 27, BLOCK_ABOVE_FIELD_EM = 0.24, BLOCK_BELOW_EM = 0.2;
+  function blockBox(fs: number, capH: number | undefined, scale: number, title: boolean){
+    const caps = capH && capH > 0 ? capH : fs * 0.7;
+    const up = (caps + fs * (title ? BLOCK_ABOVE_EM : BLOCK_ABOVE_FIELD_EM)) * scale, down = fs * BLOCK_BELOW_EM * scale;
+    return { up, down, height: up + down };
+  }
+
   let raf = 0, px = 0, py = 0;
   function place(){
     raf = 0;
@@ -13346,17 +13401,9 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     const sx = c.scaleX || 1;
     const bw = Number.isFinite(c.width) && c.width! > 0
       ? c.width! : c.fs * 0.5 * sx;
-    let bh, y;
-    if (!isField && cur.classList.contains("title")){
-      bh = c.capH! * sx + 1;   // one pixel of optical overshoot above the caps
-      y = c.base - bh;
-    } else {
-      // text boxes: 1.1em centered on the glyph band, the accepted look;
-      // the font's full bounding cell read too tall here
-      bh = c.fs * 1.1 * sx;
-      const fbA = c.fbA! * sx, fbD = c.fbD! * sx;
-      y = c.base - fbA + (fbA + fbD - bh) / 2;
-    }
+    // one reach in every field, the title and the typing box alike (blockBox, above)
+    const box = blockBox(c.fs, c.capH, sx, !isField && cur.classList.contains("title"));
+    const bh = box.height, y = c.base - box.up;
     // a caret scrolled out of the field's box must not hover over other ui
     if (y + bh < c.clip.top - 1 || y > c.clip.bottom + 1 ||
         c.x + bw < c.clip.left - 1 || c.x > c.clip.right + 5){

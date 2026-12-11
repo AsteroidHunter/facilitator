@@ -205,3 +205,115 @@ test("a line right after a list is a paragraph of its own unless it is indented 
   assert.equal(markdown.render("> - a\nlazy"), "<blockquote><ul><li>a</li></ul></blockquote><p>lazy</p>");
   assert.equal(markdown.render("- a\nlazy\n- b"), "<ul><li>a</li></ul><p>lazy</p><ul><li>b</li></ul>");
 });
+
+// ---- guards for the words between [[ ]] (a card link's own words) ---------------------------
+
+test("a table row with a bare bar outside brackets splits the cell, whatever else it holds", () => {
+  const cells = (row: string, refs: Record<string, string> | null = { A: "m1" }) =>
+    ((markdown.render("| h1 | h2 | h3 |\n| --- | --- | --- |\n" + row, refs).match(/<td>/g)) || []).length;
+  assert.equal(cells("| [[A]] | b | c |"), 3, "a link with no bar leaves the cells as they are");
+  assert.equal(cells("| x | y | z |"), 3);
+  assert.equal(cells("| [[A | b | c |"), 3, "an unclosed [[ does not hold the bar");
+  assert.equal(cells("| `[[A` | b | c |"), 3);
+  assert.equal(cells("| a \\| b | c |"), 2, "an escaped bar outside brackets stays in its cell");
+  assert.equal(cells("| `x|y` | c |"), 2, "a bar in a code span does not split");
+  assert.equal(cells("| \\[[A]] | b | c |"), 3);
+});
+
+test("a web link stays a web link next to a card link on the same line", () => {
+  assert.equal(markdown.render("[[A]] and [words](https://example.com)", { A: "m1" }),
+    '<p><span class="cardlink" role="link" data-card="m1">A</span> and <a href="https://example.com/" target="_blank" rel="noopener">words</a></p>');
+});
+
+// ---- short words on a card link: [[Title|short words]] -----------------------------------
+
+test("cardLinkParts splits at the first bar and reads each side as the board does", () => {
+  const parts = markdown.cardLinkParts;
+  assert.deepEqual(parts("Title"), { title: "Title", label: "" }, "no bar: the title is all of it");
+  assert.deepEqual(parts(" Title "), { title: " Title ", label: "" }, "no bar: kept as typed");
+  assert.deepEqual(parts("Title|short words"), { title: "Title", label: "short words" });
+  assert.deepEqual(parts("A|b|c"), { title: "A", label: "b|c" }, "a second bar belongs to the words");
+  assert.deepEqual(parts("Title | words"), { title: "Title", label: "words" }, "spaces next to the bar are dropped");
+  assert.deepEqual(parts("Title\t|\twords"), { title: "Title", label: "words" });
+  assert.deepEqual(parts("Title\\|words"), { title: "Title", label: "words" }, "a table's backslash before the bar is dropped");
+  assert.deepEqual(parts("A \\| b"), { title: "A", label: "b" });
+  assert.deepEqual(parts("A\\\\|b"), { title: "A\\", label: "b" }, "only one backslash goes");
+  assert.deepEqual(parts("Title|"), { title: "Title", label: "" }, "blank words");
+  assert.deepEqual(parts("Title|   "), { title: "Title", label: "" });
+  assert.equal(parts("|words"), null, "an empty title names no card");
+  assert.equal(parts(" |words"), null);
+  assert.equal(parts("\\|words"), null);
+  assert.equal(parts(""), null);
+});
+
+const link = (id: string, title: string) => `<span class="cardlink" role="link" data-card="${id}">${title}</span>`;
+const wait = (title: string) => `<span class="cardwait" role="link" data-wait="${title}">${title}</span>`;
+const tip = (name: string) => ` data-tip="${name}" data-tip-plain=""`;
+
+test("a link with short words draws them in the title's place, with the card's title on hover", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  assert.equal(markdown.render("see [[Garden plan|garden]] now", refs),
+    `<p>see <span class="cardlink" role="link" data-card="m12"${tip("Garden plan")}>garden</span> now</p>`);
+  assert.equal(markdown.render("see [[Garden plan | garden]]", refs, () => "Allotment"),
+    `<p>see <span class="cardlink" role="link" data-card="m12"${tip("Allotment")}>garden</span></p>`,
+    "a renamed card keeps the words and shows its new title on hover");
+  assert.equal(markdown.render("[[Garden plan|]] [[Garden plan|  ]]", refs),
+    `<p>${link("m12", "Garden plan")} ${link("m12", "Garden plan")}</p>`, "blank words draw the title, as no bar would");
+  assert.equal(markdown.render("[[Later card|later]]", refs),
+    `<p><span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span></p>`, "a title no card has yet waits by its title");
+  assert.equal(markdown.render("[[Later card|]]", refs), `<p>${wait("Later card")}</p>`);
+  assert.equal(markdown.render("[[Nothing|words]]", refs), "<p>[[Nothing|words]]</p>", "a title no ref has stays as typed");
+  // a title no press can make (over 80 characters, or asking for an Omni ticket) stays faint, not a link
+  const long = "x".repeat(81), fits = "x".repeat(80), omni = "Omni ticket";
+  const drawn = (title: string) => markdown.render("[[" + title + "|]]", { [title]: "" });
+  const faint = (html: string) => /class="cardwait"/.test(html) && !/role=|data-wait/.test(html);
+  assert.ok(faint(drawn(long)), "81 characters: faint text, no role, no data-wait");
+  assert.match(drawn(fits), /role="link" data-wait="x{80}"/, "80 characters still a link");
+  assert.ok(faint(drawn(omni)), "an Omni request is not pressable");
+  assert.ok(faint(drawn("Omni card #12")));
+  assert.match(drawn("Omni garden"), /data-wait="Omni garden"/, "another word with omni is a normal title");
+  assert.equal(markdown.render("[[|words]]", { "": "m1", "|words": "m2" }), "<p>[[|words]]</p>", "an empty title is no link");
+  assert.equal(markdown.render("[[Garden plan|*a* `b` <i>c</i>]]", refs),
+    `<p><span class="cardlink" role="link" data-card="m12"${tip("Garden plan")}>*a* \`b\` &lt;i&gt;c&lt;/i&gt;</span></p>`,
+    "the words are drawn as text, never as markup");
+  assert.equal(markdown.render("[[Garden plan|a|b]]", refs),
+    `<p><span class="cardlink" role="link" data-card="m12"${tip("Garden plan")}>a|b</span></p>`);
+  assert.equal(markdown.render("[[Garden plan (draft)|garden]]", { "Garden plan (draft)": "m1" }),
+    `<p><span class="cardlink" role="link" data-card="m1"${tip("Garden plan (draft)")}>garden</span></p>`);
+  assert.equal(markdown.render("[[Garden plan|words]]", (title: string) => (title === "Garden plan" ? "m12" : null)),
+    `<p><span class="cardlink" role="link" data-card="m12"${tip("Garden plan")}>words</span></p>`, "a function stands for the refs too");
+  assert.equal(markdown.render("\\[[Garden plan|garden]] `[[Garden plan|garden]]`", refs),
+    '<p>[[Garden plan|garden]] <code class="inlinecode">[[Garden plan|garden]]</code></p>');
+});
+
+test("each form reads the title before the bar and says the short words", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  const words = (id: string, name: string, label: string) =>
+    `<span class="cardlink" role="link" data-card="${id}"${tip(name)}>${label}</span>`;
+  assert.equal(markdown.render("continues:: [[Garden plan|garden]]", refs), `<p>(Continued from ${words("m12", "Garden plan", "garden")}.)</p>`);
+  assert.equal(markdown.render("split from:: [[Garden plan|garden]]", refs), `<p>(Split from ${words("m12", "Garden plan", "garden")}.)</p>`);
+  assert.equal(markdown.render("merged into:: [[Garden plan|garden]]", refs), `<p>(Merged into ${words("m12", "Garden plan", "garden")}.)</p>`);
+  assert.equal(markdown.render("asks for:: [[Garden plan|garden]]", refs), `<p><em>Asks for ${words("m12", "Garden plan", "garden")}.</em></p>`);
+  assert.equal(markdown.render("new:: [[Later card|later]]", refs), `<p><span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span></p>`);
+  assert.equal(markdown.render("continues:: [[Later card|later]]", refs),
+    `<p>(Continued from <span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span>.)</p>`);
+  assert.equal(markdown.render("continues:: [[|x]]", refs), "<p>continues:: [[|x]]</p>", "no title, no form");
+});
+
+test("a bar inside closed [[ ]] never splits a table cell, and the other bars still do", () => {
+  const refs = { A: "m1" };
+  const cells = (row: string, r: Record<string, string> | null = refs) =>
+    (markdown.render("| h1 | h2 | h3 |\n| --- | --- | --- |\n" + row, r).match(/<td>/g) || []).length;
+  assert.equal(cells("| [[A|words]] | b | c |"), 3);
+  assert.equal(cells("| [[A\\|words]] | b | c |"), 3, "the backslash form means the same");
+  assert.equal(cells("| [[A | words]] | b | c |"), 3);
+  assert.equal(cells("| [[A|words]] | b | c |", null), 3, "also where the page knows no refs");
+  assert.equal(cells("| [[A|words | b | c |"), 4, "an unclosed [[ holds nothing");
+  assert.equal(cells("| `[[A|x]]` | b | c |"), 3, "a code span keeps its own bar, and its brackets are no link");
+  assert.equal(cells("| \\[[A|x]] | b | c |"), 4, "a bracket behind a backslash holds nothing");
+  assert.equal(cells("| a \\| b | [[A|x]] | c |"), 3);
+  const html = markdown.render("| h1 | h2 |\n| --- | --- |\n| [[A|words]] | [[A\\|more]] |", refs);
+  assert.match(html, /<td><span class="cardlink" role="link" data-card="m1"[^>]*>words<\/span><\/td><td><span class="cardlink" role="link" data-card="m1"[^>]*>more<\/span><\/td>/);
+  assert.match(markdown.render("| [[A|x]] | b |\n| --- | --- |\n| 1 | 2 |", refs), /<th>/, "a header row with a link in it is a table");
+  assert.doesNotMatch(markdown.render("[[A|x]]\n| --- | --- |", refs), /<table>/, "a line with only a link is no table head");
+});

@@ -48,7 +48,6 @@ const E8 = [
   ["View", "Zoom Out", null],
   ["View", "togglefullscreen", "Control+Command+F"],
   ["View", "Board", null],
-  ["View", "Page view", null],
   ["View", "Show Terminal", "Command+J"],
   ["Window", "minimize", "CommandOrControl+M"],
   ["Window", "zoom", null],
@@ -666,76 +665,3 @@ test("an input method's Enter sends nothing and its Escape leaves Settings open"
     removeFixture(info);
   }
 });
-
-test("in the page view, Down and Up walk the sections; Option-Shift-Right reaches the page and widens a region if one is drawn",
-  { timeout: 180000 }, async () => {
-    const info = makeFixture();
-    let app;
-    const out: any = (found.pageView = {});
-    try {
-      const began = Date.now();
-      app = await h.launchApp(info);
-      const board = await h.boardPage(app, info.origin, 60000);
-      await h.usable(info, "launch", began, 60000);
-      for (const title of ["First section card", "Second section card"]) {
-        const made = await h.api(info, "POST", "/create?project=facilitator", title);
-        await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A reply for " + title + ".");
-      }
-      await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
-      await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
-      await h.waitFor(() => pageValue(board, () => typeof projectReady !== "undefined" && projectReady &&
-        typeof docEls !== "undefined" && Object.keys(docEls).length >= 2), ok => ok, 15000);
-      await h.probe(board, "keys-probe");
-      await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
-      const sel = () => pageValue(board, () => docSel);
-      const walk = [await sel()];
-      for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
-        await board.keyboard.press(key);
-        await h.sleep(250);
-        walk.push(await sel());
-      }
-      out.walk = { ...(await sawKey(board, { key: "ArrowDown" })), selected: walk };
-      assert.ok(walk[1] && walk[2] && walk[1] !== walk[2] && walk[3] === walk[1], "Down and Up did not walk the sections");
-
-      // the first region the page view draws, from its own list (page.html:3389). the
-      // page view as it stands draws only the document (#docroot) and the bar, and its
-      // stage's regions measure 0 x 0, so there may be no region to put the mouse on:
-      // then the key is recorded as delivered and not acted on, with the reason
-      const target = await pageValue(board, () => {
-        for (const el of document.querySelectorAll(REGION_SEL)) {
-          const r = el.getBoundingClientRect();
-          if (r.width > 40 && r.height > 40)
-            return { id: regionId(el), x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, grid: GRID };
-        }
-        return null;
-      });
-      const doc = await pageValue(board, () => {
-        const r = document.getElementById("docroot").getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      });
-      await board.mouse.move(target ? target.x : doc.x, target ? target.y : doc.y);
-      await h.sleep(150);
-      await board.keyboard.press("Alt+Shift+ArrowRight");
-      await h.sleep(250);
-      const delivered = await sawKey(board, { key: "ArrowRight", alt: true, shift: true });
-      assert.equal(delivered.seen, true, "Option-Shift-Right never reached the page");
-      if (!target) {
-        const sizes = await pageValue(board, () => Object.keys(localStorage).filter(k => k.startsWith("size.")));
-        out.widen = { ...delivered, acted: false, sizeKeys: sizes,
-                      why: "the page view draws no region: its stage's regions are 0 x 0, so none is under the mouse" };
-        assert.deepEqual(sizes, [], "a size key was written with no region under the mouse");
-      } else {
-        const after = await pageValue(board, id => {
-          const el = [...document.querySelectorAll(REGION_SEL)].find(e => regionId(e) === id);
-          return { width: el.getBoundingClientRect().width, key: localStorage.getItem("size.facilitator." + id) };
-        }, target.id);
-        out.widen = { ...delivered, acted: !!after.key && after.width > target.width, before: target, after };
-        assert.ok(after.key, "Option-Shift-Right wrote no size key");
-        assert.ok(after.width > target.width, "the region did not widen");
-      }
-    } finally {
-      await h.closeApp(app, info);
-      h.copyEvidence(info, "keys-page-view");
-      removeFixture(info);
-    }
-  });

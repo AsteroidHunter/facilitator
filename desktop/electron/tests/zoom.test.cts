@@ -1,6 +1,5 @@
-// step 4.5, its zoom and page view part (E7, E8): the View menu's own zoom items step
-// through chrome's list, whether the zoom outlives a relaunch (QE3), and View > Page
-// view and View > Board in a fixture launch
+// step 4.5, its zoom part (E7): the View menu's own zoom items step through chrome's
+// list, and whether the zoom outlives a relaunch (QE3)
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -71,46 +70,6 @@ test("Zoom In from 1 reaches 1.1 and then 1.25; Zoom Out and Actual Size step ba
       removeFixture(info);
     }
   });
-
-test("View > Page view shows the page view, and View > Board brings the board back", { timeout: 180000 }, async () => {
-  const info = makeFixture();
-  let app;
-  const out: any = (found.pageView = {});
-  try {
-    const began = Date.now();
-    app = await h.launchApp(info);
-    const board = await h.boardPage(app, info.origin, 60000);
-    const problems = h.watchProblems(board);
-    await h.usable(info, "launch", began, 60000);
-
-    await click(app, "page-view");
-    await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
-    const page = await h.waitFor(() => board.evaluate(() => ({
-      ready: typeof projectReady !== "undefined" && projectReady === true,
-      docview: document.body.classList.contains("docview"),
-      stage: !!document.getElementById("stage"),
-      refused: !!document.getElementById("project-refused"),
-      title: document.title,
-    })), p => p.ready && p.docview && p.stage, 15000, 200);
-    out.page = page;
-    assert.equal(page.refused, false);
-    await h.sleep(500);
-    await h.capture(app, path.join(h.evidenceDir("zoom"), "4.5-page-view.png"));
-    out.windowTitle = await h.within(app.evaluate(() => globalThis.facilitatorTest.boardWindow().getTitle()), 5000);
-
-    const t = Date.now();
-    await click(app, "board");
-    const line = await h.usable(info, "reload", t, 60000);
-    out.backToBoard = { url: board.url(), usableMs: line.epoch_ms - t };
-    assert.equal(board.url(), info.origin + "/");
-    out.problems = problems;
-    assert.deepEqual(problems.filter(p => p.startsWith("pageerror")), []);
-  } finally {
-    await h.closeApp(app, info);
-    h.copyEvidence(info, "page-view");
-    removeFixture(info);
-  }
-});
 
 // a trackpad pinch (v0.2.457): chromium hands it to the page as Control and the
 // wheel, and electron keeps its own pinch zoom off. a pinch made through the

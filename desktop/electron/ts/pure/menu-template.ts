@@ -74,7 +74,6 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, updateC
           accelerator: "Control+Command+F" },
         { type: "separator" },
         { id: "board", label: "Board", click: () => on.board() },
-        { id: "page-view", label: "Page view", click: () => on.pageView() },
         { type: "separator" },
         { id: "terminal", label: terminalShown ? "Hide Terminal" : "Show Terminal", accelerator: "Command+J",
           click: () => on.terminal("toggle") },

@@ -1,5 +1,5 @@
-// What a page does when something breaks. One copy for the board (index.html),
-// the phone page (m.html) and the page view (page.html): three copies would
+// What a page does when something breaks. One copy for the board (index.html)
+// and the phone page (m.html): two copies would
 // drift, and the phone is where a failure is hardest to reproduce and therefore
 // where this matters most. Each page starts it with its own name.
 //
@@ -10,8 +10,7 @@
 //
 // It never carries card text, a message, or any URL beyond the route that
 // failed. Nothing here runs on load: a page that does not call startReporter
-// (the page view's mock sandbox, which makes no requests at all by design) is
-// left exactly as it was.
+// is left exactly as it was.
 (function () {
   const BATCH = 20;    // distinct reports held at once; the server caps again
   const FIELD = 500;   // characters kept of any one string, as the route does
@@ -20,6 +19,11 @@
   const ASLEEP = 10000; // the wall clock this far ahead of the page's own means sleep
   const MINUTE = 60000; // how far back the watchdog's largest lateness looks
   const ERROR_CHARS = 100; // the latest error's message, cut short to keep the phone's note small
+  const STALL = 30;     // ms between two frames of a magic box's move that is a stall (watchMove)
+  const STALLS = 30;    // stall lines a page sends in any one hour at most
+  const HOUR = 3600000; // ms: how long the cap on stall lines looks back
+  const WORK = 64;      // pieces of the page's own work kept while a box moves
+  const RAN = 2;        // ms a phone timer, frame or handler runs to be kept as work
 
   let page = null;                 // "board", "phone" or "page"; null until started
   let client = "other";            // the kind of window this page is open in
@@ -33,6 +37,9 @@
   const notices = [];              // notification reports the board has not taken yet
   let noticeBusy = false;          // one notification request at a time
   let plainFetch = null;           // the page's fetch as it was before the reporter wrapped it
+  let moving = null;   // the magic box's move being timed now (watchMove)
+  let entered = 0;                 // when the phone's outermost timer, frame or handler running now began (catchEntries), 0 when none runs
+  const stalled = [];    // when each of the last STALLS stall lines was begun (landed), oldest first
 
   function cut(text) {
     return String(text == null ? "" : text).slice(0, FIELD);
@@ -96,12 +103,108 @@
   // where a thrown error came from, out of its own stack: without this every
   // render failure would carry no place at all and they would all dedupe into
   // one report saying nothing about where they happened
+  // the first line of the stack that names a file: Chrome's stack opens with the message and
+  // Safari's with the first place, and a place inside the browser's own code names none. this
+  // file's own catch (catchEntries) is no place an error comes from
   function frameOf(error) {
-    const at = String((error && error.stack) || "").split("\n")[1] || "";
-    const found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+    let found = null;
+    const lines = String((error && error.stack) || "").split("\n");
+    if (error && error.message && lines[0].includes(String(error.message))) lines.shift();
+    for (const at of lines.slice(0, 12)) {
+      found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+      if (found && /\/card-report\.js$/.test(found[1].split("?")[0])) found = null;
+      if (found) break;
+    }
     return found
       ? { file: found[1], line: Number(found[2]), col: Number(found[3]) }
       : { file: "", line: 0, col: 0 };
+  }
+
+  // a bare "Script error.", with no words, no file and no line, is what the browser tells the
+  // page's error listener of a throw from code it counts as another site's. on the phone that is
+  // never the page's own code: Mobile Safari tells the page's own errors in full, whether or not
+  // the phone's worker served the file, so a bare one is code the page did not load itself, put
+  // into the page from outside it. the phone runs the listeners added once the reporter has
+  // started, its timers and its frames inside a catch that writes such a throw down with its
+  // words, file and line and what ran it, and throws it on unchanged. that is the one place it
+  // is named: a throw from outside in a listener added before the reporter started, a handler
+  // set as a property (onmessage, onload), an observer's callback, a microtask, or code running
+  // in a world of its own still comes as a bare "Script error.". a throw written down here
+  // reaches the error listener again from this file, the page's own, with the thrown value
+  // itself, and is not written twice (caughtBefore): an object is kept in caughtErrors, and
+  // a value that is no object, which no such set can hold, waits in caughtValue for its one
+  // error event
+  const caughtErrors = new WeakSet();
+  let caughtValue = null;
+  function caughtBefore(error) {
+    if (error && typeof error === "object") return caughtErrors.has(error);
+    if (!caughtValue || !Object.is(caughtValue.value, error)) return false;
+    caughtValue = null;
+    return true;
+  }
+  function caught(error, entry) {
+    try {
+      if (error && typeof error === "object") {
+        if (caughtErrors.has(error)) return;
+        caughtErrors.add(error);
+      } else caughtValue = { value: error };
+      const thrown = error;
+      const where = frameOf(thrown);
+      add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
+                     file: where.file, line: where.line, col: where.col, doing: doing + " in " + entry });
+    } catch (_) {}
+  }
+  function catchEntries() {
+    const wrapped = new WeakMap();
+    function guarded(fn, entry) {
+      let run = wrapped.get(fn);
+      if (!run) {
+        run = function (...args) {
+          // timed for a magic box's stall line (watchMove), kept when a box
+          // moves as it starts or as it ends: the tap that starts a move runs
+          // before there is one, and its own work holds the move's first frame
+          const at = performance.now(), was = moving, outer = !entered;
+          if (outer) entered = at;
+          try { return fn.apply(this, args); }
+          catch (error) { caught(error, entry(args)); throw error; }
+          finally {
+            if (outer) entered = 0;
+            if (moving || was) ranLong(moving || was, fn.name, entry(args), at);
+          }
+        };
+        wrapped.set(fn, run);
+      }
+      return run;
+    }
+    const listener = (args) => cut((args[0])?.type || "an event").slice(0, 30) + " handler";
+    const target = EventTarget.prototype, addOne = target.addEventListener, removeOne = target.removeEventListener;
+    target.addEventListener = function (type, handler,
+                                        options) {
+      if (typeof handler !== "function") return addOne.call(this, type, handler, options);
+      // a handler added before this ran, and added again now, stays one handler
+      removeOne.call(this, type, handler, options);
+      return addOne.call(this, type, guarded(handler, listener), options);
+    };
+    target.removeEventListener = function (type, handler,
+                                           options) {
+      const run = typeof handler === "function" ? wrapped.get(handler) : null;
+      if (run) removeOne.call(this, type, run, options);
+      return removeOne.call(this, type, handler, options);
+    };
+    const timer = (name) => {
+      const real = window[name];
+      window[name] = function (handler, ms, ...rest) {
+        return real.call(window, typeof handler === "function" ? guarded(handler, () => "a timer") : handler, ms, ...rest);
+      };
+    };
+    timer("setTimeout");
+    timer("setInterval");
+    const frame = window.requestAnimationFrame;
+    if (typeof frame === "function") {
+      window.requestAnimationFrame = function (handler) {
+        return frame.call(window, guarded(handler, () => "a frame"));
+      };
+    }
   }
 
   // one report, or one more count on a report already held: two throws from the
@@ -155,10 +258,15 @@
     const real = window.fetch;
     if (typeof real !== "function") return;
     window.fetch = function (input, init) {
-      return real.apply(this, arguments).catch(function (error) {
+      const route = () => routeOf(typeof input === "string" ? input : (input && input.url) || "");
+      return real.apply(this, arguments).then(function (answer) {
+        // an answer that comes back while a magic box moves is the page's work about to run
+        if (moving) ran("request " + route().replace(/[^A-Za-z0-9\/.-]+/g, "") + " came back", performance.now(), 0);
+        return answer;
+      }, function (error) {
         add("fetch", {
           message: (error && error.message) || "the request failed",
-          route: routeOf(typeof input === "string" ? input : (input && input.url) || ""),
+          route: route(),
           file: "", line: 0,
         });
         throw error;
@@ -219,6 +327,222 @@
     }, TICK);
   }
 
+  // A magic box on its way open or closed, timed (watchMove). A box of words moves
+  // on the page's own thread, by its left, top, width and height, so a frame the
+  // thread cannot make in time leaves the box standing where it was while the
+  // shade goes on fading on the compositor: on Dec 7 the box stood still 133 ms
+  // at 59 percent of the way on a sixth open, and one frame (25 to 42 ms) on the
+  // seventh, and nothing said what ran. Each frame of the move is timed off the
+  // frame's own clock, and when two are more than STALL apart the move sends one
+  // line to the client file as soon as it has landed, naming what ran then: the
+  // long animation frames, with the scripts the browser names in each, and the
+  // long tasks (both Chromium's, over 50 ms; WebKit has neither), and the page's
+  // own work in that time, which every browser gives: what the page said it was
+  // doing (noteDoing), the requests that came back, and on the phone its timers,
+  // frames and handlers that ran RAN ms or more (catchEntries). Its first frame
+  // is timed from when the tap, timer or frame that began it began (on the
+  // phone, catchEntries), or else from the call: WebKit gives a frame its time
+  // as it is drawn, so a tap whose own work held the move's first frame left
+  // every frame after it on time: on Dec 8 on the iPhone simulator 23 of 24
+  // closes began 33 to 68 ms after the frame before the tap, and no line was
+  // written for any. Never longer than the screen really went without a frame, since
+  // the last frame drawn came before that tap. A move that never stalls sends
+  // nothing and keeps nothing once it lands. The line is sent at
+  // once rather than at page hide, so a stutter just seen is in the file when it
+  // is asked about; a page sends at most STALLS of them in any one hour, so a
+  // page left open for days is still heard the next time a box stalls.
+  //
+  // A box that glides (a picture alone, or a page or a site in its frame, boxGlide
+  // in card-logic.js) is timed only until its clock starts: it is drawn by the
+  // compositor from keyframes with both ends given, so a page thread held 200 ms
+  // once it is going leaves it growing every frame (Dec 8, Chrome's own screencast
+  // of the board and the phone page, and the iPhone simulator), and the page's
+  // frame gaps then say nothing about it. Timing it all the way wrote "stood
+  // still" for a box that never did; not timing it at all missed the wait before
+  // it starts, which is the page's own thread (a tap's layout, the page's first
+  // frames): on the iPhone simulator 18 of 20 glide closes began 31 to 72 ms after
+  // the press, and a glide out held before it began stood in the drawer 230 ms.
+  //
+  // a piece of the page's own work while a box moves: what, in words the file
+  // keeps (plain, a route as the board names it), when it began and how long it
+  // ran (0 for a moment: a request coming back or a word said)
+  function ran(what, at, ms, w = moving) {
+    if (w && w.work.length < WORK) w.work.push({ what: what, at: at, ms: ms });
+  }
+  // a phone timer, frame or handler that has just run (catchEntries), kept when it ran long
+  function ranLong(w, name, entry, at) {
+    const ms = performance.now() - at;
+    if (ms >= RAN) ran((plain(name) ? plain(name) + " " : "") + "(" + plain(entry) + ")", at, ms, w);
+  }
+
+  // words the client file keeps whole: letters, digits and a sentence's
+  // punctuation. a script's address, a function's name or a browser's word for
+  // what called it may hold anything else, and one character outside these drops
+  // the whole message at the board (_safe_words)
+  function plain(text) {
+    return String(text == null ? "" : text).replace(/[^A-Za-z0-9 ,.:;()-]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  // a script by its file's name alone, never the address it was loaded from:
+  // the page's own scripts are written into it, and are "the page"
+  function scriptName(url) {
+    const file = String(url || "").split(/[?#]/)[0].split("/").pop() || "";
+    return plain(file) || "the page";
+  }
+
+  // what called a script, in words. a script that runs as it loads (a classic or a
+  // module one) is called by its whole address, which is named by its file alone,
+  // as its source is (scriptName): plain() would turn the slashes to spaces and the
+  // board's guards, which look for an address by them, would let its host, port and
+  // query through. any other caller (a timer, a handler, a promise) is a word
+  function calledBy(s) {
+    const type = s.invokerType || "";
+    return /script$/.test(type) && s.invoker ? scriptName(s.invoker) : plain(s.invoker || type);
+  }
+
+  // when a move's clock started, or null while it has not: its start time is set, and
+  // not still ahead of the timeline (the phone sets a glide's ahead until its third
+  // frame, and a move not yet handed to the compositor has none)
+  function startedAt(move) {
+    try {
+      const at = move.startTime == null ? NaN : Number(move.startTime);
+      return at <= Number(document.timeline.currentTime) ? at : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // how far a move has got, eased, or 0 when that cannot be read
+  function shareOf(move) {
+    try { return Number(move.effect && move.effect.getComputedTiming().progress) || 0; } catch (e) { return 0; }
+  }
+
+  window.watchMove = function (move, what, how, waits) {
+    if (!page || !move || !move.finished || typeof requestAnimationFrame !== "function") return;
+    // a move turned round mid-way: the one before ends where it stopped
+    if (moving) landed(moving);
+    const start = performance.now();
+    const w = { what: plain(what), how: plain(how), start: start, last: entered || start, share: 0,
+      gaps: [], ahead: false, waits: !!waits, began: false, frames: [], tasks: [], work: [], seen: [], done: false };
+    moving = w;
+    const kinds = typeof PerformanceObserver === "function" ? PerformanceObserver.supportedEntryTypes || [] : [];
+    for (const [type, into] of [["long-animation-frame", w.frames], ["longtask", w.tasks]]) {
+      if (!kinds.includes(type)) continue;
+      try {
+        const seen = new PerformanceObserver(list => { for (const entry of list.getEntries()) (into).push(entry); });
+        seen.observe({ type: type, buffered: false });
+        w.seen.push({ seen: seen, into: into });
+      } catch (e) {
+        // a browser that lists the kind and will not watch it: the page's own work still says
+      }
+    }
+    const frame = (now) => {
+      if (moving !== w) return;
+      // one that never lands (a move held paused) is let go, as a landed one is
+      if (now - w.start > 5000) { landed(w); return; }
+      // a box of words that waits for its first frames to be drawn (waits: a page, which is
+      // laid out once at its landed size as they are drawn) is not moving yet: the frames
+      // before its clock starts are no stall of the move, so none is written down for them
+      // (a "0 percent of the way" line for the wait). the frame that sees the clock begun
+      // starts the count
+      if (w.waits && !w.began) {
+        if (startedAt(move) !== null) w.began = true;
+        w.last = now;
+        w.share = 0;
+        requestAnimationFrame(frame);
+        return;
+      }
+      // a glide whose clock has started is drawn off the page's thread: only the wait before it
+      // is the page's, so a gap ends where the clock began (Chrome starts a glide at a frame of its
+      // own, the page's thread held or not). one the page had held the clock ahead of at the last
+      // frame is the page's to start in a callback after the record's, and the hold that follows
+      // it is a wait too: the picture stands still till the next frame is drawn (true on WebKit;
+      // in Chrome only before the frame is drawn, the compositor going on after it)
+      const clock = w.how === "glides" ? startedAt(move) : null;
+      const to = clock === null || w.ahead ? now : Math.min(now, clock);
+      if (w.last && to - w.last > STALL && !document.hidden) w.gaps.push({ from: w.last, to: to, share: w.share });
+      if (clock !== null) { landed(w); return; }
+      w.ahead = w.how === "glides" && move.startTime != null;
+      w.last = now;
+      w.share = shareOf(move);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    move.finished.then(() => landed(w), () => landed(w));
+  };
+
+  // a move that has landed, been turned round or let go: nothing kept if it
+  // never stalled; else its line, once the browser has handed over its long
+  // frames, which it does a little after each one ends
+  function landed(w) {
+    if (moving === w) moving = null;
+    if (w.done) return;
+    w.done = true;
+    // at most STALLS lines in any one hour: the one begun STALLS lines ago must be an hour old
+    const now = performance.now();
+    if (!w.gaps.length || (stalled.length >= STALLS && now - stalled[0] < HOUR)) {
+      for (const one of w.seen) one.seen.disconnect();
+      return;
+    }
+    stalled.push(now);
+    if (stalled.length > STALLS) stalled.shift();
+    setTimeout(function () {
+      for (const one of w.seen) {
+        try { for (const entry of one.seen.takeRecords()) one.into.push(entry); } catch (e) {}
+        one.seen.disconnect();
+      }
+      const worst = w.gaps.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a);
+      const report = { kind: "slow", message: cut(stallWords(w)), file: "", line: 0, col: 0,
+        box: openBox(), count: 1, late: Math.round(worst.to - worst.from), doing: cut("box " + w.what).slice(0, 40) };
+      if (incidents) incidents.problem("slow", report.message);
+      if (!navigator.sendBeacon) return;
+      try {
+        navigator.sendBeacon("/clientlog", new Blob([batchOf([report])], { type: "application/json" }));
+      } catch (e) {
+        // nowhere to say it
+      }
+    }, 250);
+  }
+
+  // the stall line's words: how long the box stood still, where and how it was
+  // moving, then what ran from a frame before the longest stall to its end, the
+  // longest first: the long frames and their named scripts, the long tasks, and
+  // the page's own work, each by its time from the stall's start
+  function stallWords(w) {
+    const ms = (n) => Math.round(n) + " ms";
+    const worst = w.gaps.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a);
+    const over = (start, end) => w.gaps.some(g => start < g.to && end > g.from);
+    const words = ["the magic box stood still " + ms(worst.to - worst.from) + " on its way " + w.what + " (" + w.how + ", " +
+      Math.round(worst.share * 100) + " percent of the way" + (w.gaps.length > 1 ? ", " + w.gaps.length + " stalls" : "") + ")"];
+    const frames = (w.frames).filter(f => over(f.startTime, f.startTime + f.duration))
+      .sort((a, b) => b.duration - a.duration).slice(0, 2);
+    for (const f of frames) {
+      // on the phone each timer, frame and handler runs inside the reporter's
+      // own catch (catchEntries), which the browser names for them all: that is
+      // the page's own work, named by what ran in the page's part of the line
+      const scripts = (f.scripts || []).slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(s => {
+        const by = calledBy(s);
+        return (scriptName(s.sourceURL) === "card-report.js" && s.sourceFunctionName === "run" ? "work of the page"
+          : (plain(s.sourceFunctionName) || "a script") + " in " + scriptName(s.sourceURL)) + " " + ms(s.duration) +
+        (by ? " by " + by : "") +
+        ((s.forcedStyleAndLayoutDuration || 0) >= 1 ? " with " + ms(s.forcedStyleAndLayoutDuration) + " forced layout" : "");
+      });
+      // from the start of its style and layout to its end: style, layout, the
+      // observers that run after it, paint and the hand-over to the compositor
+      const end = f.startTime + f.duration;
+      const layout = f.styleAndLayoutStart ? end - f.styleAndLayoutStart : 0;
+      words.push("long frame " + ms(f.duration) + " from " + ms(f.startTime - worst.from) + ": " +
+        (scripts.length ? scripts.join(", ") : "no script named") + (layout >= 1 ? ", then style, layout and paint " + ms(layout) : ""));
+    }
+    const tasks = w.tasks.filter(t => over(t.startTime, t.startTime + t.duration));
+    if (tasks.length) words.push("long tasks " + tasks.map(t => ms(t.duration)).join(", "));
+    if (!w.seen.length) words.push("this browser names no long frames");
+    else if (!frames.length && !tasks.length) words.push("no frame or task over 50 ms");
+    const work = w.work.filter(x => x.at + x.ms >= worst.from - 20 && x.at <= worst.to)
+      .map(x => x.what + (x.ms ? " ran " + ms(x.ms) : "") + " at " + ms(x.at - worst.from));
+    words.push(work.length ? "the page: " + work.join(", ") : "the page said nothing of its own");
+    return words.join(". ");
+  }
+
   // a page says which of the three it is, once. A second call changes nothing,
   // so a page that starts the reporter twice does not report twice
   window.startReporter = function (name, options = {}) {
@@ -240,12 +564,18 @@
     watchFetch();
     watchFreeze();
     addEventListener("error", function (event) {
+      if (!event) return;
+      // written down already, with its real words and place, where it was caught (catchEntries)
+      if (caughtBefore(event.error)) return;
       // a picture or a script that failed to load fires this too, carrying no
       // message at all; that is not a page error and there is nothing to say
-      if (!event || !event.message) return;
+      if (!event.message) return;
       add("error", { message: event.message, file: event.filename,
-                     line: event.lineno, col: event.colno });
+                     line: event.lineno, col: event.colno, doing: doing });
     });
+    if (name === "phone") {
+      try { catchEntries(); } catch (_) {}
+    }
     addEventListener("unhandledrejection", function (event) {
       const why = event && event.reason;
       const where = frameOf(why);
@@ -259,6 +589,10 @@
     // the second and may never fire the first
     addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", function () {
+      // a box moving as the page is put away or shown again: its next frame comes
+      // after the screen was away, which the first frame back cannot tell (it is no
+      // longer hidden then), so the count of its gaps starts afresh (watchMove)
+      if (moving) moving.last = 0;
       if (document.hidden) flush();
     });
   };
@@ -268,6 +602,7 @@
   // the nearest a timer can come to saying what the thread was blocked on
   window.noteDoing = function (what) {
     doing = cut(what).slice(0, 40);
+    if (moving) ran("doing " + plain(doing), performance.now(), 0);
   };
 
   // this load's window id and its last doing word, for the phone's last breath
@@ -1224,9 +1559,41 @@
   //          [ms since the close, height] each time it changed, and the last
   //   row    the bottom row of buttons hiding, showing or held for other
   //          reasons, with what holds it (why), as m.html's syncDock says
-  // A place is reply (the reply box), field (anything else on the board that
-  // holds the keys), frame (a box page), body or none. No text, no field's
-  // contents and no pasted words are ever read.
+  //   talk   speech to text: what became of a press that may start it (s:
+  //          press, tap, moved, cancel, busy, held, unwait, start) and each
+  //          step of a listening (go, mic, nomic, listen, end, close), with the
+  //          way it was pressed (w: space, finger or clip), ms (since the
+  //          press, or since the hold for a step) and a fixed word of what it
+  //          was (why: a kind or a state's name), as dictation.js says them;
+  //          and a press held as long as a hold that could not talk (refuse,
+  //          with why: off, keyboard, caret, title, field or select), as the
+  //          phone page says it
+  //   send   a send: by the arrow, the bare row around it, Enter or another
+  //          way (via), where the keys were at its press (from) and at the send
+  //          (to), and whether the arrow's mouse press was refused (md)
+  //   back   the reply box taking the keys back after it lost them just after a
+  //          send (done): where they had gone (from), ms since the send's press
+  //          and whether the on-screen keyboard was up (kb); or the keyboard
+  //          going down all the same soon after (lost), ms after the hand-back
+  //   media  how a picked photo or video draws, and the sent bubble's player
+  //          (card-logic.js mediaTrail): fixed words and bounded numbers only
+  //          (see MEDIA_SHAPE), never a name or any content
+  // A blur from the reply box also says where the keys went (to); whether one
+  // of the page's own calls made it (by: page for a blur, focus for a focus,
+  // sel for a move of the selection, none for no call of the page) and, for
+  // one, the page function that called it (fn, a name in the page's code or
+  // its file and line; a blur through the page's letting go names the call
+  // that let go); whether the page was on show (vis) and had the window's
+  // focus (win); whether the box was still on the page (on) and shown (sh,
+  // taking room and not hidden); the card it belongs to (cd: shown, browsed,
+  // off or gone); and ms since the last send's press (sm), the last reading
+  // drawn (rm) and the last touch (tm). Such a blur, to nothing, the
+  // arrow or the row, and a hand-back send the trail soon after, with the
+  // keyboard's readings in, so a busy minute does not push them out.
+  // A place is reply (the reply box), send (its arrow), row (the bare row
+  // around it), field (anything else on the board that holds the keys), frame
+  // (a box page), body or none. No text, no field's contents and no pasted
+  // words are ever read.
   //
   // Entries wait in memory, at most ENTRIES of them and none older than AGE;
   // past either the oldest go and are counted (lost). While the app is on
@@ -1235,12 +1602,22 @@
   // the one send that survives the page going. A board that refuses the kind
   // (one from before it) is not sent to again on this page load.
   function inputTrail(enabled) {
-    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, BATCH_EVENTS = 120, BYTES = 12 * 1024;
+    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, MEDIA_ENTRIES = 100, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
+    // speech to text's steps and the ways it is pressed (talk), the words the board's check takes
+    const TALK_STEPS = new Set(["press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
+      "go", "mic", "nomic", "listen", "end", "close", "refuse"]);
+    const TALK_WAYS = new Set(["space", "finger", "clip"]);
     let pending = [], lost = 0, n = 0, timer = null, busy = false, refused = false, sends = [];
     let isReply = () => false, keyboard = () => 0, rowWhy = "", watch = null, era = 0;
+    let partOf = () => "";
+    let cardOf = () => "";
+    let whyOf = () => "";
+    let sinceOf = () => ({ send: null, reading: null });
     let inFrame = false;   // the keys went into a box page, which the window hears as its own blur
+    let touchAt = null;   // the last touch on the page (performance.now)
+    const SOON = KB_WATCH + 500;   // a close's batch goes once the keyboard's readings after it are in
     const cap = (value, max) => Math.min(max, Math.max(0, Math.round(value)));
 
     function modsOf(e) {
@@ -1253,14 +1630,113 @@
       if (el === document.body || el === document.documentElement) return "body";
       if (el.tagName === "IFRAME") return "frame";
       try { if (isReply(el)) return "reply"; } catch (_) {}
+      let part = "";
+      try { part = partOf(el); } catch (_) {}
+      if (part === "send" || part === "row") return part;
       return "field";
+    }
+    // the page's own calls that can take the keys out of a field: blur, focus and
+    // the selection's moves. while one runs, a blur it makes is the page's (by),
+    // and the page function that called it is read off the stack (fn). put on the
+    // first time the trail is on, and each one does exactly what it did
+    let calling = null, wrapped = false;
+    function wrapCalls() {
+      if (wrapped) return;
+      wrapped = true;
+      const wrap = (proto, names, by) => {
+        for (const name of names) {
+          const own = proto && Object.getOwnPropertyDescriptor(proto, name);
+          if (!proto || !own || typeof own.value !== "function") continue;
+          const real = own.value;
+          const trailCall = function (...args) {
+            const was = calling;
+            calling = by;
+            try { return real.apply(this, args); } finally { calling = was; }
+          };
+          Object.defineProperty(proto, name, { ...own, value: trailCall });
+        }
+      };
+      wrap(window.HTMLElement?.prototype, ["blur"], "page");
+      wrap(window.SVGElement?.prototype, ["blur"], "page");
+      wrap(window.HTMLElement?.prototype, ["focus"], "focus");
+      wrap(window.Selection?.prototype, ["addRange", "removeAllRanges", "removeRange", "collapse", "collapseToStart",
+        "collapseToEnd", "extend", "setBaseAndExtent", "selectAllChildren", "setPosition", "empty", "modify"], "sel");
+    }
+    // the first frame of the page's own under the wrapped call: its function's name,
+    // or for one with none its file and line. Chromium writes "at name (url:line:col)",
+    // WebKit and Gecko "name@url:line:col"; a frame of the browser's own has no line
+    function callerOf() {
+      let lines = [];
+      try { lines = String(new Error().stack || "").split("\n"); } catch (_) { return ""; }
+      const at = lines.findIndex(line => line.includes("trailCall"));
+      if (at < 0) return "";
+      for (const line of lines.slice(at + 1)) {
+        const m = /^\s*at\s+(?:(.*?)\s+\()?([^()\s]*?):(\d+):\d+\)?\s*$/.exec(line) || /^(.*?)@(.*?):(\d+):\d+$/.exec(line);
+        if (!m) continue;
+        const name = String(m[1] || "").replace(/\s*\[as [^\]]*\]$/, "").split(".").pop().replace(/[^A-Za-z0-9_$]/g, "").slice(0, 48);
+        if (/^[A-Za-z_$]/.test(name)) return name;
+        const file = (String(m[2]).split(/[?#]/)[0].split("/").pop() || "").replace(/\.[A-Za-z]+$/, "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+        return "@" + (file || "page") + ":" + cap(Number(m[3]), 9999999);
+      }
+      return "";
+    }
+    // a batch soon, with the keyboard's readings after the close in it; one already
+    // asked for soon stands, so a run of blurs does not keep putting it off
+    let soonDue = false;
+    function soon() {
+      if (!enabled || refused || soonDue) return;
+      clearTimeout(timer);
+      soonDue = true;
+      timer = setTimeout(() => { timer = null; soonDue = false; send("period"); }, SOON);
+    }
+    // the name the page gives a call of its own that is letting go of a field, in the
+    // words a function name has; "" for none
+    function namedBy() {
+      let name = "";
+      try { name = String(whyOf() || "").replace(/[^A-Za-z0-9_$]/g, "").slice(0, 48); } catch (_) {}
+      return /^[A-Za-z_$]/.test(name) ? name : "";
+    }
+    // whether a box takes room on the page and is not hidden
+    function shownBox(el) {
+      try {
+        if (!el.isConnected || el.getClientRects().length === 0) return false;
+        try { return getComputedStyle(el).visibility !== "hidden"; } catch (_) { return true; }
+      } catch (_) { return false; }
+    }
+    const CARDS = new Set(["shown", "browsed", "off", "gone"]);
+    // a blur from the reply box: where the keys went and what made it (the comment above)
+    function replyBlur(e) {
+      const to = place(e.relatedTarget);
+      const entry = { e: "blur", from: "reply", to, by: calling || "none" };
+      if (calling) { const fn = (calling === "page" && namedBy()) || callerOf(); if (fn) entry.fn = fn; }
+      entry.vis = document.hidden ? 0 : 1;
+      let win = false;
+      try { win = document.hasFocus() === true; } catch (_) {}
+      entry.win = win ? 1 : 0;
+      const box = e.target;
+      entry.on = box && box.isConnected ? 1 : 0;
+      entry.sh = box && shownBox(box) ? 1 : 0;
+      let card = "";
+      try { if (box) card = String(cardOf(box)); } catch (_) {}
+      if (CARDS.has(card)) entry.cd = card;
+      let ago = { send: null, reading: null };
+      try { ago = sinceOf() || ago; } catch (_) {}
+      if (typeof ago.send === "number" && ago.send >= 0) entry.sm = cap(ago.send, 600000);
+      if (typeof ago.reading === "number" && ago.reading >= 0) entry.rm = cap(ago.reading, 600000);
+      if (touchAt !== null) entry.tm = cap(performance.now() - touchAt, 600000);
+      add(entry);
+      if (to === "none" || to === "body" || to === "send" || to === "row") soon();
     }
     function drop(count) { lost = cap(lost + count, 1000000000); }
     function prune(now) {
       let old = 0;
       while (old < pending.length && now - pending[old].time > AGE) old++;
-      const over = Math.max(0, pending.length - old - ENTRIES);
-      if (old + over) { pending.splice(0, old + over); drop(old + over); }
+      if (old) { pending.splice(0, old); drop(old); }
+      // past ENTRIES the oldest that is not a media entry goes first
+      while (pending.length > ENTRIES) {
+        const other = pending.findIndex(e => e.e !== "media");
+        pending.splice(other < 0 ? 0 : other, 1); drop(1);
+      }
     }
     function schedule() {
       if (timer !== null || refused || !pending.length || document.hidden) return;
@@ -1338,6 +1814,80 @@
       if (why) entry.why = why;
       add(entry);
     }
+    // media entries: the draw records of a picked file's square and of the sent
+    // bubble's player (card-logic.js mediaTrail). Each field is a fixed word, a
+    // boolean or a bounded number, and an entry with a field outside its shape
+    // is dropped here: the board refuses a whole batch for one such entry, and a
+    // board that refuses the kind is not sent to again on this page load
+    const MEDIA_WORDS = { t: ["video", "image"], how: ["loadeddata", "rvfc", "load"], why: ["size", "draw", "blob", "decode"], sec: ["1", "3", "10"] };
+    const MEDIA_MAX = { id: 1000000000, b: 10000000000, d: 100000000, ms: 3600000, code: 9, rs: 4 };
+    const MEDIA_BOOLS = ["drew", "kept", "p", "ok", "poster", "open", "app", "on"];
+    const MEDIA_SHAPE = {
+      env: [["os", "saf", "app"], []],
+      pick: [["id", "t", "b"], []],
+      meta: [["id", "ms"], ["d"]],
+      draw: [["id", "ms", "how"], []],
+      err: [["id", "ms"], ["code"]],
+      press: [["id", "ms", "drew", "kept"], ["rs"]],
+      keep: [["id", "ms", "ok", "p"], ["why"]],
+      bnew: [["id", "open", "poster"], []],
+      bmeta: [["id", "ms"], ["d"]],
+      bdraw: [["id", "ms", "how"], []],
+      berr: [["id", "ms"], ["code"]],
+      brs: [["id", "sec", "rs"], ["poster", "on"]],
+    };
+    let mediaEnv = false;
+    function mediaField(name, value) {
+      if (name in MEDIA_MAX) return typeof value === "number" && isFinite(value) ? cap(value, MEDIA_MAX[name]) : undefined;
+      if (MEDIA_BOOLS.includes(name)) return typeof value === "boolean" ? value : undefined;
+      if (name in MEDIA_WORDS) return typeof value === "string" && MEDIA_WORDS[name].includes(value) ? value : undefined;
+      if (name === "os" || name === "saf") return typeof value === "string" && /^[0-9_.]{1,12}$/.test(value) ? value : undefined;
+      return undefined;
+    }
+    function mediaEntry(raw) {
+      const shape = typeof raw.w === "string" ? MEDIA_SHAPE[raw.w] : undefined;
+      if (!shape) return null;
+      const entry = { e: "media", w: raw.w };
+      for (const name of shape[0]) {
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      for (const name of shape[1]) {
+        if (raw[name] === undefined) continue;
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      if (raw.w === "keep" && (entry.ok === true) !== (entry.why === undefined)) return null;
+      return entry;
+    }
+    // the phone's software and whether this page is the installed app, once, ahead of the first media entry
+    function mediaWho() {
+      let agent = "", installed = false;
+      try { agent = String(navigator.userAgent || ""); } catch (_) {}
+      try {
+        installed = (navigator).standalone === true ||
+          (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+      } catch (_) {}
+      const os = /OS (\d+(?:_\d+){0,2})/.exec(agent), saf = /Version\/(\d+(?:\.\d+){0,2})/.exec(agent);
+      return mediaEntry({ w: "env", os: os ? os[1] : "0", saf: saf ? saf[1] : "0", app: installed });
+    }
+    // the media entries wait in their own share of the queue, and a full queue drops the others
+    // before them (prune), so a long card cannot push out what answers the question
+    function mediaHeld() { let held = 0; for (const e of pending) if (e.e === "media") held++; return held; }
+    function media(raw) {
+      if (!enabled || refused) return;
+      const entry = mediaEntry(raw);
+      if (!entry) return;
+      if (mediaHeld() >= MEDIA_ENTRIES - 1) { drop(1); return; }
+      if (!mediaEnv) {
+        mediaEnv = true;
+        const who = mediaWho();
+        if (who) add(who);
+      }
+      add(entry);
+    }
     function permit() {
       const now = performance.now();
       sends = sends.filter(t => now - t < 60000);
@@ -1372,7 +1922,7 @@
       n = cap(n + 1, 1000000000);
     }
     function send(reason) {
-      clearTimeout(timer); timer = null;
+      clearTimeout(timer); timer = null; soonDue = false;
       if (!enabled || refused) return;
       if (reason !== "period") finishWatch();
       prune(Date.now());
@@ -1407,14 +1957,32 @@
         }, back)
         .then(() => { busy = false; schedule(); });
     }
+    // a send, and the reply box taking the keys back after one (the comment above)
+    const VIAS = new Set(["arrow", "row", "enter", "other"]);
+    function sent(via, from, to, refusedPress) {
+      if (!enabled || refused) return;
+      const entry = { e: "send", via: VIAS.has(via) ? via : "other", to: place(to) };
+      if (from !== undefined) entry.from = place(from);
+      if (typeof refusedPress === "boolean") entry.md = refusedPress ? 1 : 0;
+      add(entry);
+    }
+    function back(state, from, ms, kb) {
+      if (!enabled || refused || (state !== "done" && state !== "lost")) return;
+      const entry = { e: "back", s: state, ms: cap(Number(ms) || 0, 600000) };
+      if (state === "done") entry.from = place(from);
+      if (typeof kb === "boolean") entry.kb = kb ? 1 : 0;
+      add(entry);
+      soon();
+    }
     function setEnabled(value) {
       const next = value === true;
       if (next === enabled) return;
       enabled = next;
+      if (enabled) wrapCalls();
       era++;
-      clearTimeout(timer); timer = null;
+      clearTimeout(timer); timer = null; soonDue = false;
       if (watch) { clearTimeout(watch.timer); try { window.visualViewport?.removeEventListener("resize", watch.read); } catch (_) {} }
-      watch = null; pending = []; lost = 0; rowWhy = "";
+      watch = null; pending = []; lost = 0; rowWhy = ""; mediaEnv = false;
       stopReturns();
     }
     const quiet = fn => function () { try { fn.apply(this, arguments); } catch (_) {} };
@@ -1426,8 +1994,13 @@
       if (enabled && e.target !== window && e.target !== document) add({ e: "focus", to: place(e.target) });
     }), true);
     document.addEventListener("focusout", quiet(e => {
-      if (enabled && e.target !== window && e.target !== document) add({ e: "blur", from: place(e.target) });
+      if (!enabled || e.target === window || e.target === document) return;
+      const from = place(e.target);
+      if (from === "reply") replyBlur(e);
+      else add({ e: "blur", from });
     }), true);
+    document.addEventListener("pointerdown", quiet(e => { if (e.isTrusted) touchAt = performance.now(); }),
+      { capture: true, passive: true });
     // the window losing its focus to a box page's frame is the keys moving
     // there, not the app losing them, and its focus coming back after is the
     // keys leaving the frame
@@ -1543,6 +2116,7 @@
     }), { capture: true, passive: true });
     document.addEventListener("visibilitychange", quiet(() => { if (document.hidden) wentAway(); else cameBack(); }));
     addEventListener("pagehide", quiet(() => finishReturn("pagehide")));
+    if (enabled) wrapCalls();
     const safely = (fn, fallback) => (...args) => { try { return fn(...args); } catch (_) { return fallback; } };
     return {
       setEnabled: safely(setEnabled),
@@ -1551,9 +2125,28 @@
       configure: safely(hooks => {
         if (typeof hooks?.reply === "function") isReply = hooks.reply;
         if (typeof hooks?.keyboard === "function") keyboard = hooks.keyboard;
+        if (typeof hooks?.part === "function") partOf = hooks.part;
+        if (typeof hooks?.since === "function") sinceOf = hooks.since;
+        if (typeof hooks?.card === "function") cardOf = hooks.card;
+        if (typeof hooks?.why === "function") whyOf = hooks.why;
       }),
       closed: safely(closed),
       row: safely(row),
+      // a step of speech to text (dictation.js, the page's trail): only the steps and ways known
+      // here and a why of the shape the board takes, so no entry can cost the batch it is in
+      talk: safely((s, way, ms, why) => {
+        if (!enabled || refused || !TALK_STEPS.has(s)) return;
+        const entry = { e: "talk", s };
+        if (way && TALK_WAYS.has(way)) entry.w = way;
+        if (typeof ms === "number" && Number.isFinite(ms)) entry.ms = cap(ms, 600000);
+        if (typeof why === "string" && /^[a-z-]{1,24}$/.test(why)) entry.why = why;
+        add(entry);
+      }),
+      send: safely(sent),
+      back: safely(back),
+      media: safely(media),
+      // whether the trail is on and takes entries: the draw records start nothing when it is not
+      on: safely(() => enabled && !refused, false),
       // a key typed in a box page, which the board never hears: its kind and
       // modifier keys as the page said them (MagicBox.pageDoc)
       frameKey: safely((kind, mods) => {

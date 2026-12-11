@@ -625,15 +625,15 @@ test("desktop: the cards green at a draw are those the row's own test calls work
   }
 });
 
-test("no working row's rule in the board's or the page view's sheet loops or holds a layer: the light plays once on the sweep class", () => {
-  for (const [name, html] of [["index.html", HTML.desktop], ["page.html", read("page.html")]] as const) {
+test("no working row's rule in the board's sheet loops or holds a layer: the light plays once on the sweep class", () => {
+  for (const [name, html] of [["index.html", HTML.desktop]] as const) {
     const css = html.replace(/\/\*[\s\S]*?\*\//g, "");
     const workingRules = [...css.matchAll(/([^{}]*\.trow\.working[^{}]*)\{([^{}]*)\}/g)].map(m => [m[1].trim().replace(/\s+/g, " "), m[2]] as const);
     assert.ok(workingRules.length >= 2, `${name}: the working row's rules were not found`);
     for (const [sel, body] of workingRules) assert.doesNotMatch(body, /infinite|will-change/, `${name}: ${sel} loops or holds a layer`);
     const light = workingRules.filter(([sel]) => /::after$/.test(sel));
     assert.equal(light.length, 1, `${name}: one rule draws the light`);
-    assert.equal(light[0][0], name === "index.html" ? ".trow.working.sweep > .trowin::after" : ".trow.working.sweep::after");
+    assert.equal(light[0][0], ".trow.working.sweep > .trowin::after");
     assert.match(light[0][1], /animation:ticket-working-shimmer 1\.6s linear both;/);
     assert.match(light[0][1], /pointer-events:none/);
     assert.doesNotMatch(css, /\.trow\.working(?!\.sweep)[^{},]*::after/, `${name}: a working row without the class draws a light`);
@@ -870,7 +870,7 @@ test("the card's clock is the app's working green, in tabular digits as tall as 
 // in between. it only changes its colour, so it keeps its room and the digits never move.
 // the ticket keeps its own ink: green belongs to the card's top, and no rule gives a ticket's clock
 // a colour of its own
-const colonSheets: Record<string, string> = { "card-tokens.css": SHEET, "page.html": read("page.html") };
+const colonSheets: Record<string, string> = { "card-tokens.css": SHEET };
 for (const [name, sheet] of Object.entries(colonSheets)) {
   test(`${name}: the colon is switched off and on once a second, a hard step, and holds whole with reduced motion`, () => {
     // a page's rules are those of its style blocks, the page's script not being a sheet
@@ -891,7 +891,7 @@ for (const [name, sheet] of Object.entries(colonSheets)) {
 }
 
 test("a ticket's clock keeps the ticket's own ink, and green is the card's top alone", () => {
-  for (const [name, html] of [["index.html", HTML.desktop], ["m.html", HTML.phone], ["page.html", read("page.html")]] as const) {
+  for (const [name, html] of [["index.html", HTML.desktop], ["m.html", HTML.phone]] as const) {
     const tage = /\.tmeta \.tage\{([^}]*)\}/.exec(html.replace(/\/\*[\s\S]*?\*\//g, ""));
     assert.ok(tage, `${name} styles a ticket's time`);
     assert.match(tage![1], /color:var\(--sub\)/);
@@ -1129,7 +1129,9 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the ticke
   assert.match(tokens[0], /--pause-h:\.728em/, "as tall as the digits are drawn: a round digit's height in the face");
   assert.match(tokens[0], /--pause-gap:\.32em; --pause-lsb:\.06em/);
   assert.match(tokens[0], /--paused-clock:color-mix\(in srgb, var\(--paused-green\) 32%, #fff\)/, "the open card's paused clock: the working green 32 percent over white");
-  assert.match(tokens[0], /rect width='3\.6' height='12' rx='1\.2'.*rect x='6\.4' width='3\.6' height='12' rx='1\.2'/, "the pause mock's two round-cornered bars");
+  assert.match(tokens[0], /--pause-w:calc\(var\(--pause-h\) \* 12\.404 \/ 11\.808\)/, "the double arrow's own box");
+  assert.match(tokens[0], /viewBox='0\.095 0\.095 12\.404 11\.808'.*stroke-width='2\.6' stroke-linecap='round'.*M1\.4 1\.4 L6 6 L1\.4 10\.6' stroke-opacity='\.38'.*M6\.6 1\.4 L11\.2 6 L6\.6 10\.6'\/%3E/, "the relay chevrons mock's double arrow: the back chevron at .38, the front one solid");
+  assert.doesNotMatch(tokens[0], /rect width='3\.6'/, "the pause bars are gone");
   // the ticket: a working row with the stripes under the fading green, a softer title and clock, and no edge, frame or shade of its own
   const ticket = rule(".trow.working.paused, .trow.working.waking");
   assert.match(ticket, /var\(--paused-stripes\)/);
@@ -1167,173 +1169,4 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the ticke
   assert.ok(still, "a reduced-motion rule for the fades");
   assert.match(still![1], /animation:none/);
   assert.doesNotMatch(read("card-tokens.css"), /#432BFF/i, "no purple");
-});
-
-// ---- the page view -----------------------------------------------------------------------
-// page.html loads no card-logic.js, so its rows carry their own copy of the clock: the same
-// constant and the same functions, character for character, and the page's own one timeout,
-// which runs only while the list is on show
-const PAGE = read("page.html");
-const LOGIC_SOURCE = read("card-logic.js");
-const copyOf = (text: string, from: string, to: string) => {
-  const start = text.indexOf(from);
-  assert.ok(start >= 0, `${from} was not found`);
-  const end = text.indexOf(to, start);
-  assert.ok(end > start, `${to} was not found after ${from}`);
-  return text.slice(start, end + to.length);
-};
-
-test("the page view's clock is the board's, character for character", () => {
-  for (const [from, to] of [["const CLOCK_BLINK_MS = ", "\n"], ["function greenClock(since, now){", "\n}\n"],
-                            ["const CLOCK_TEXT = ", "\n"], ["function colonLit(){", "\n"],
-                            ["function colonSync(colon){", "\n}\n"], ["function clockText(el, text){", "\n}\n"],
-                            ["function spinBlink(){", "\n}\n"]] as const)
-    assert.equal(copyOf(PAGE, from, to), copyOf(LOGIC_SOURCE, from, to));
-});
-
-// the page's clock block, run as the page runs it, on the test's own clock and timeouts
-const pageStart = PAGE.indexOf("const CLOCK_BLINK_MS = ");
-const pageEnd = PAGE.indexOf("\nfunction renderCarousel(", pageStart);
-const pageBlock = pageStart >= 0 && pageEnd > pageStart ? PAGE.slice(pageStart, pageEnd) : "";
-let pageRows: ReturnType<typeof row>[] = [];
-let docview = false;   // body.docview: the page view, which keeps the list hidden
-const pageTimeouts = new Map<number, { fn: () => void; ms: number }>();
-let pageTimeoutId = 0, pageIntervals = 0;
-const pageHeard: Record<string, (() => void)[]> = {};
-const pageDocument = {
-  hidden: false,
-  body: { classList: { contains: (name: string) => docview && name === "docview" } },
-  addEventListener: (type: string, fn: () => void) => { (pageHeard[type] ||= []).push(fn); },
-  querySelector: (sel: string) => sel === "#tiklist .trow.working" ? pageRows[0] || null : null,
-  querySelectorAll: (sel: string) => sel === "#tiklist .trow.working" ? pageRows : [],
-  createTextNode: (text: string) => new FakeText(text),
-};
-const pageBox: Record<string, unknown> = {
-  h,
-  document: pageDocument,
-  setTimeout: (fn: () => void, ms: number) => { pageTimeouts.set(++pageTimeoutId, { fn, ms }); return pageTimeoutId; },
-  clearTimeout: (id: number) => { pageTimeouts.delete(id); },
-  setInterval: () => { pageIntervals++; return 1; },
-  requestAnimationFrame: () => 1,
-  Date: FakeDate,
-};
-vm.createContext(pageBox);
-vm.runInContext(pageBlock, pageBox);
-const page: { greenClock: (since: number | undefined, now: number) => string; spinNote: (b: Partial<BoardBox>) => void;
-              spinGlyph: (id: string) => string; syncSpinner: () => void; clockText: (el: FakeElement, text: string) => void;
-              spinBlink: () => void } = pageBox as never;
-const pagePending = () => [...pageTimeouts.values()];
-const pageTick = (seconds: number) => {
-  at(seconds);
-  const [timer] = pagePending();
-  assert.ok(timer, "the page keeps a timeout to run");
-  pageTimeouts.clear();
-  timer.fn();
-};
-const pageHear = (type: string) => { for (const fn of pageHeard[type] || []) fn(); };
-const pageStop = () => { pageRows = []; page.syncSpinner(); assert.equal(pagePending().length, 0, "no green row, no timeout"); };
-
-test("the page view counts the same clock as the board, to the second", () => {
-  assert.ok(pageBlock, "the page's clock was not found");
-  assert.equal(vm.runInContext("CLOCK_BLINK_MS", pageBox), BLINK_MS);
-  assert.doesNotMatch(pageBlock, /SPIN_FRAMES|GREEN_SPIN_SECS|setInterval|spinFrame|spinTick = 0/, "the page keeps no frame, no threshold and no interval");
-  const since = [START, START - 1234, undefined, 0, NaN, START + 500];
-  for (const from of since)
-    for (const seconds of [0, 1, 59, 60, 119, 119.9, 120, 179, 180, 47 * 60, 59 * 60 + 59, 3600, 3900, 23 * 3600 + 59 * 60, 100 * 3600, 123 * 3600 + 45 * 60])
-      assert.equal(page.greenClock(from, START + seconds), greenClock(from, START + seconds), `${from} after ${seconds} s`);
-});
-
-test("the page view's row shows the clock from 0:00, moving with no redraw, its colon switched by the one timeout", () => {
-  pageRows = [row("g1")];
-  at(0.1);
-  page.spinNote({ id: "g1", greenTs: START } as Partial<BoardBox>);
-  page.clockText(pageRows[0].age, page.spinGlyph("g1"));
-  assert.equal(pageRows[0].age.textContent, "0:00", "0:00 the moment the card turns green");
-  page.syncSpinner();
-  assert.equal(pagePending().length, 1, "a green row starts the page's one timeout");
-  assert.equal(pagePending()[0].ms, 400, "woken on the half second of the wall clock");
-  assert.equal(pageIntervals, 0);
-  const colon = colonOf(pageRows[0].age)!;
-  assert.ok(colon, "the colon is an element of its own, as on the board");
-  assert.ok(!off(colon), "on in the first half of the second");
-  pageTick(0.5);
-  assert.ok(off(colon), "off in the second half");
-  assert.equal(pagePending()[0].ms, 500);
-  pageTick(1);
-  assert.ok(!off(colon), "on again at the turn of the second");
-  pageTick(60);
-  assert.equal(pageRows[0].age.textContent, "0:01");
-  pageTick(65 * MIN);
-  assert.equal(pageRows[0].age.textContent, "1:05");
-  pageTick(23 * 3600 + 59 * 60);
-  assert.equal(pageRows[0].age.textContent, "23:59");
-  assert.equal(colonOf(pageRows[0].age), colon, "the colon is not drawn again as the minutes turn");
-  pageTick(33 * 3600 + 57 * MIN);
-  assert.equal(pageRows[0].age.textContent, "33:57");
-  // a card the board gave no date to counts from the moment the page first drew it
-  pageRows = [row("g2")];
-  page.spinNote({ id: "g2" } as Partial<BoardBox>);
-  pageTick(48 * 3600);
-  assert.equal(pageRows[0].age.textContent, "0:00");
-  pageTick(48 * 3600 + 5 * MIN);
-  assert.equal(pageRows[0].age.textContent, "0:05");
-  // the board says no card is green: the timeout lets go
-  pageRows = [];
-  pageTick(48 * 3600 + 5 * MIN + 1);
-  assert.equal(pagePending().length, 0, "with no green row no timeout is set again");
-});
-
-test("the page view runs no timer in the page view or while hidden, and starts when the list is shown", () => {
-  at(0);
-  pageRows = [row("g5")];
-  page.spinNote({ id: "g5", greenTs: START } as Partial<BoardBox>);
-  // the page view: body.docview keeps the list's stage hidden, so no timer runs behind it
-  docview = true;
-  page.syncSpinner();
-  assert.equal(pagePending().length, 0, "no timeout runs in the page view");
-  assert.equal(pageIntervals, 0);
-  docview = false;
-  page.syncSpinner();
-  assert.equal(pagePending().length, 1, "the list on show starts it");
-  assert.ok(pageHeard.visibilitychange?.length, "the page hears when it is hidden and shown");
-  pageDocument.hidden = true;
-  pageHear("visibilitychange");
-  assert.equal(pagePending().length, 0, "hidden: nothing runs");
-  at(7 * MIN);
-  assert.equal(pageRows[0].age.textContent, "0:00", "and nothing is written");
-  pageDocument.hidden = false;
-  pageHear("visibilitychange");
-  assert.equal(pagePending().length, 1, "shown again: the timer starts again");
-  assert.equal(pageRows[0].age.textContent, "0:07", "with the right digits");
-  // a wake that finds the list gone from view sets no next wake
-  docview = true;
-  pageTick(8 * MIN);
-  assert.equal(pagePending().length, 0);
-  assert.equal(pageRows[0].age.textContent, "0:07");
-  docview = false;
-  pageStop();
-});
-
-test("the page view's copy holds a clock while a reading carries greenStop and counts again without it", () => {
-  at(0);
-  page.spinNote({ id: "g3", greenTs: START - 10 * MIN, greenStop: START } as Partial<BoardBox>);
-  assert.equal(page.spinGlyph("g3"), "0:10");
-  at(30 * MIN);
-  assert.equal(page.spinGlyph("g3"), "0:10", "held: the same total however long it is held");
-  page.spinNote({ id: "g3", greenTs: START + 20 * MIN } as Partial<BoardBox>);
-  assert.equal(page.spinGlyph("g3"), "0:10", "carried on from its total");
-  at(35 * MIN);
-  assert.equal(page.spinGlyph("g3"), "0:15");
-  page.spinNote({ id: "g3", greenTs: START + 35 * MIN - 600, greenStop: START + 35 * MIN } as Partial<BoardBox>);
-  page.spinNote({ id: "g3", greenTs: 0 } as Partial<BoardBox>);
-  at(50 * MIN);
-  assert.equal(page.spinGlyph("g3"), "0:00", "a card that is not green keeps no hold: it counts from first sight");
-});
-
-test("the page view draws each green row from its date, and notes every card's date as it draws", () => {
-  const painter = copyOf(PAGE, "function renderCarousel(state){", "\n  if (tik.dataset.sig !== sig){");
-  assert.ok(painter.indexOf("spinNote(b)") > 0 && painter.indexOf("spinNote(b)") < painter.indexOf("const sig = "),
-    "the dates are read before the signature decides that nothing is drawn again");
-  assert.match(PAGE, /clockText\(ageSpan, busy \? spinGlyph\(b\.id\) : shortAge\(b\.agentTs\)\)/);
-  assert.doesNotMatch(PAGE, /SPIN_FRAMES\[spinFrame\]\)\)/, "no row is stamped with a bare frame");
 });

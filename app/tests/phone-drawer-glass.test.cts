@@ -562,7 +562,7 @@ test("a previously picked open row keeps the same visibility boundary while shri
 test("the Mac material remains byte-for-byte identical after removing the phone selector", () => {
   const { createHash }: typeof import("node:crypto") = require("node:crypto");
   const start = tokens.search(/\.qn-glass(?:, #tickets \.trow\.drawer-pick)?\{/);
-  const material = tokens.slice(start, tokens.indexOf("/* the one warning", start)).replace(", #tickets .trow.drawer-pick", "");
+  const material = tokens.slice(start, tokens.indexOf("/* the text boost", start)).replace(", #tickets .trow.drawer-pick", "");
   assert.equal(createHash("sha256").update(material).digest("hex"),
     "7de1f01af29c6aa0cdacf17a7f0cb92e53a322b8e59561bef5fcdc372cc540dc");
   // the Mac's bar pieces and the pill's list still wear that one material

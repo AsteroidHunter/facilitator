@@ -309,7 +309,6 @@ function run() {
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow!.alive()) load(origin + "/"); },
-        pageView: () => { if (origin && boardWindow!.alive()) load(origin + "/page"); },
       },
     })));
   }
@@ -407,7 +406,6 @@ function run() {
     if (boardState !== before) updateTray();
     if (event.event === "ready") {
       lastRefusal = null;
-      startAppUpdate(false);
       const now = originFromReady(event.url);
       const moved = !!now && now !== origin;
       const wasAt = origin;
@@ -415,6 +413,8 @@ function run() {
         origin = now;
         log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
       }
+      // after the address is set: the first look asks the app's own board, not the usual port
+      startAppUpdate(false);
       // the status view answers at once; the page's load waits for the work atReady does
       if (!boardRequested || !boardCommitted || moved) {
         if (status!.state === "error") status!.show("starting", "Starting the board");

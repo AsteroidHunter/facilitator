@@ -97,6 +97,8 @@ function dock({ speech = true, kb = false } = {}) {
   const body = new Set<string>([...(speech ? ["speechon"] : []), ...(kb ? ["kb"] : [])]);
   const card = replyCard();
   const state = { focus: null as unknown, away: false, fades: 0 };
+  // what the page wrote to its input trail
+  const trail: unknown[][] = [];
   const dockEl = {
     classList: { toggle(name: string, on: boolean) {
       if (name !== "away") return;
@@ -105,27 +107,36 @@ function dock({ speech = true, kb = false } = {}) {
     } },
     addEventListener() {}, offsetHeight: 56, style: { setProperty() {} },
   };
+  // the row's bed, the row with its room over and under it, whose height the row's rise is measured by
+  const dockBed = { offsetHeight: 55 };
   const ctx = vm.createContext({
     performance: { now: clock.now }, setTimeout: clock.set, clearTimeout: clock.clear,
     document: {
-      getElementById: (id: string) => (id === "dock" ? dockEl : null),
+      getElementById: (id: string) => (id === "dock" ? dockEl : id === "dockbed" ? dockBed : null),
       addEventListener: (type: string, fn: (e: object) => void) => (listeners[type] ||= []).push(fn),
       hasFocus: () => true,
       get activeElement() { return state.focus; },
       body: { classList: { contains: (name: string) => body.has(name) } },
     },
     window: { matchMedia: () => ({ matches: true }) }, matchMedia: () => ({ matches: true }),
-    getComputedStyle: () => ({ bottom: "0px" }), page: {}, trailPhone() {},
+    getComputedStyle: () => ({ bottom: "0px" }), page: {}, trailPhone: (...said: unknown[]) => { trail.push(said); },
     els: { c1: card }, macHost: null, ComposeFormat: { focused: (ta: unknown) => ta === state.focus },
-    Dictation: { HOLD_MS },
+    Dictation: { HOLD_MS, MOVE_PX: 10 },
   });
   vm.runInContext("let liftUntil = 0, dockBackAt = Infinity, appliedObstruction = false, appliedInset = 0;", ctx);
   vm.runInContext(between(PHONE, "const DOCK_HIDE_MS", "// ---- the typing row: the plus steps aside"), ctx);
   vm.runInContext(block(PHONE, "function replyHoldBox("), ctx);
-  const fire = (type: string, target: unknown) => {
-    for (const fn of listeners[type] || []) fn({ type, target, pointerId: 7, pointerType: "touch", isPrimary: true, button: 0 });
+  const fire = (type: string, target: unknown, at: { x?: number; y?: number } = {}) => {
+    for (const fn of listeners[type] || []) fn({ type, target, pointerId: 7, pointerType: "touch", isPrimary: true, button: 0,
+                                                clientX: at.x ?? 5, clientY: at.y ?? 5 });
   };
-  return { clock, card, state, body, fire, run: (code: string) => vm.runInContext(code, ctx) };
+  const key = (type: string, extra: object = {}) => {
+    for (const fn of listeners[type] || []) fn({ type, key: " ", repeat: false, shiftKey: false, ctrlKey: false, altKey: false,
+                                                metaKey: false, isComposing: false, ...extra });
+  };
+  // the speech to text steps the page wrote (talk), without the action's name
+  const talk = () => trail.filter(t => t[0] === "talk").map(t => t.slice(1));
+  return { clock, card, state, body, fire, key, talk, trail, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 test("a finger held on the reply box with speech to text on never fades the row of buttons", () => {
@@ -223,6 +234,8 @@ function typingRow() {
     els: { c1: card }, selectedId: "c1", macHost: null, pickPhase: "", HTMLTextAreaElement: Object,
     ComposeFormat: { focused: (ta: unknown) => ta === state.focus, fieldOf: () => null },
     toastNote() {}, shownId: "c1", navigator: {}, soundRead() {}, soundMuted: false, activityTouch() {},
+    // the page's own letting go of a field (the caret stays in the box through a send)
+    letGo: (el: { blur(): void }) => el.blur(),
     // the page's reload, which waits while a reply box listens
     pageListens: (on: boolean) => state.reloads.push(on),
     Dictation: { wire: (page: DictationPage) => { ctx.page = page; return { setOn() {} }; } },
@@ -347,4 +360,88 @@ test("an editor line a hold has made still is not typing", () => {
   r.run("syncTyping(false)");
   r.clock.advance(1000);
   assert.equal(r.hidden(), true, "the editor's line with the caret did not take the typing look");
+});
+
+// ---- 4. presses that could not talk, in the input trail -----------------------------------------
+// A finger held on a reply row that replyHoldBox turns down, or any while speech to text is off, left
+// nothing in any record, so a hold that started nothing for one of those reasons showed no cause. The
+// phone page now writes each one held as long as a hold takes, as it ends, with the one word of why.
+
+test("a finger held on the reply row that could not talk is written to the trail as it ends, with why; a tap, a scroll and a hold that talks are not", () => {
+  const cases: [string, (d: ReturnType<typeof dock>) => unknown, string][] = [
+    ["speech to text off", d => { d.body.delete("speechon"); return d.card.ta; }, "off"],
+    ["the keyboard up", d => { d.body.add("kb"); return d.card.ta; }, "keyboard"],
+    ["the caret in the box", d => { d.state.focus = d.card.ta; return d.card.ta; }, "caret"],
+    ["the card's name being typed", d => { (d.card.titleEl as any).isContentEditable = true; return d.card.ta; }, "title"],
+    ["off the field itself", d => ({ closest: (sel: string) => (sel === ".compose" ? d.card.ta.closest(".compose") : null) }), "field"],
+  ];
+  for (const [name, set, why] of cases) {
+    const d = dock();
+    const at = set(d);
+    d.fire("pointerdown", at);
+    d.clock.advance(HOLD_MS + 500);
+    assert.deepEqual(d.talk(), [], name + ": nothing before it ends");
+    d.fire("pointerup", at);
+    assert.deepEqual(d.talk(), [["refuse", "finger", HOLD_MS + 500, why]], name);
+    // one the phone took for itself (its magnifier) ends it as a lift does
+    d.fire("pointerdown", at);
+    d.clock.advance(HOLD_MS + 100);
+    d.fire("pointercancel", at);
+    assert.deepEqual(d.talk().at(-1), ["refuse", "finger", HOLD_MS + 100, why], name + ": taken by the phone");
+    // a tap, and a press that moved off (a scroll), are not holds
+    const before = d.talk().length;
+    d.fire("pointerdown", at);
+    d.clock.advance(HOLD_MS - 1);
+    d.fire("pointerup", at);
+    d.fire("pointerdown", at);
+    d.fire("pointermove", at, { x: 5, y: 40 });
+    d.clock.advance(HOLD_MS + 300);
+    d.fire("pointerup", at);
+    assert.equal(d.talk().length, before, name + ": a tap or a scroll writes nothing");
+  }
+  // a finger that may talk is dictation.js's to write, and the send square is no press to talk
+  const ok = dock();
+  ok.fire("pointerdown", ok.card.ta);
+  ok.clock.advance(HOLD_MS + 500);
+  ok.fire("pointerup", ok.card.ta);
+  ok.fire("pointerdown", ok.card.send);
+  ok.clock.advance(HOLD_MS + 500);
+  ok.fire("pointerup", ok.card.send);
+  assert.deepEqual(ok.talk(), []);
+});
+
+test("a Space held in a reply box while speech to text is off, the keyboard reads up or words are picked is written to the trail as it is let go of", () => {
+  const cases: [string, (d: ReturnType<typeof dock>) => void, string][] = [
+    ["off", d => { d.body.delete("speechon"); }, "off"],
+    ["keyboard", d => { d.body.add("kb"); }, "keyboard"],
+    ["select", d => { d.card.ta.selectionEnd = 3; }, "select"],
+  ];
+  for (const [name, set, why] of cases) {
+    const d = dock();
+    d.state.focus = d.card.ta;
+    set(d);
+    d.key("keydown");
+    d.clock.advance(300);
+    d.key("keydown", { repeat: true });
+    d.clock.advance(400);
+    d.key("keyup");
+    assert.deepEqual(d.talk(), [["refuse", "space", 700, why]], name);
+    // a Space typed, not held, writes nothing
+    d.key("keydown");
+    d.clock.advance(90);
+    d.key("keyup");
+    assert.equal(d.talk().length, 1, name + ": a typed space");
+  }
+  // with speech to text on in a box with the caret and nothing picked it is dictation.js's own, and a
+  // Space outside a reply box is nothing of speech to text
+  const on = dock();
+  on.state.focus = on.card.ta;
+  on.key("keydown");
+  on.clock.advance(800);
+  on.key("keyup");
+  const elsewhere = dock({ speech: false });
+  elsewhere.key("keydown");
+  elsewhere.clock.advance(800);
+  elsewhere.key("keyup");
+  assert.deepEqual([on.talk(), elsewhere.talk()], [[], []]);
 });

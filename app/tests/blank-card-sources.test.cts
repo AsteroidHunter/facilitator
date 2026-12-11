@@ -270,12 +270,14 @@ function row({ touch = true } = {}) {
   const listeners: { type: string; fn: (e: object) => void }[] = [];
   const state = { editing: false };
   const dockEl = { classList: { toggle() {} }, addEventListener() {}, offsetHeight: 56, style: { setProperty() {} } };
+  // the row's bed, the row with its room over and under it, whose height the row's rise is measured by
+  const dockBed = { offsetHeight: 85 };
   const plus = { addEventListener: (type: string, fn: (e: object) => void) => listeners.push({ type, fn }) };
   const sandbox = {
     performance: { now: () => now },
     setTimeout() { return 1; }, clearTimeout() {},
     document: {
-      getElementById: (id: string) => id === "dock" ? dockEl : id === "tikadd" ? plus : null,
+      getElementById: (id: string) => id === "dock" ? dockEl : id === "dockbed" ? dockBed : id === "tikadd" ? plus : null,
       addEventListener() {}, hasFocus: () => true,
       get activeElement() { return state.editing ? { matches: (s: string) => s === "textarea", isContentEditable: false } : null; },
     },

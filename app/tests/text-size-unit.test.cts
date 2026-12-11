@@ -399,8 +399,10 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
   assert.match(TOKENS, /:root\{--ts:1\}/);
   // the words: a card's title, its prose, the messages, the typing box, the card list
   const words: [string, string, RegExp][] = [
-    ["the Mac title", MAC, /body\.focus \.box\.sel \.title\{[^}]*font:700 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/],
-    ["the Mac answer", MAC, /body\.focus \.box\.sel \.reply\{[^}]*font-size:calc\(18px \* var\(--ts\)\); line-height:1\.55/],
+    ["the Mac title", MAC, /body\.focus \.box\.sel \.title\{[^}]*font:700 calc\(var\(--card-title-px\) \* var\(--ts\)\)\/1\.25 var\(--inter\)/],   // 27px, named once in card-tokens.css since 44e5a4221
+    ["the title's size, 27px", TOKENS, /:root\{--card-title-px:27px;/],
+    ["the Mac answer", MAC, /body\.focus \.box\.sel \.reply\{[^}]*font-size:var\(--reply-size\); line-height:1\.55/],
+    ["the Mac answer's size", MAC, /:root\{--reply-size:calc\(18px \* var\(--ts\)\)\}/],
     ["the Mac messages", MAC, /--answ-font:400 calc\(15px \* var\(--ts\)\)\/calc\(20px \* var\(--ts\)\) var\(--inter\); --answ-line:calc\(20px \* var\(--ts\)\);/],
     ["the Mac typing box", MAC, /body\.focus \.box\.sel textarea\{[^}]*font-size:calc\(17px \* var\(--ts\)\); line-height:1\.5/],
     ["the Mac typing box with formatting", MAC, /body\.focus \.box\.sel \.cffield\{\s*font-size:calc\(17px \* var\(--ts\)\); line-height:1\.5/],
@@ -408,7 +410,8 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
     ["the Mac card list's age", MAC, /\.tmeta \.tage\{font:400 calc\(12px \* var\(--ts\)\) var\(--sans\)/],
     ["the Mac card list's empty note", MAC, /\.tempty\{font:calc\(12\.5px \* var\(--ts\)\) var\(--sans\)/],
     ["the phone title", PHONE, /\.title\{[^}]*font:700 calc\(21\.6 \* var\(--u\) \* var\(--ts\)\)\/calc\(1\.25 \* 21\.6px \* var\(--ts\)\) var\(--inter\)/],
-    ["the phone answer", PHONE, /\.reply\{[^}]*font-size:calc\(17 \* var\(--u\) \* var\(--ts\)\); line-height:calc\(1\.55 \* var\(--ln\)\)/],
+    ["the phone answer", PHONE, /\.reply\{[^}]*font-size:var\(--reply-size\); line-height:calc\(1\.55 \* var\(--ln\)\)/],
+    ["the phone answer's size", PHONE, /:root, #page, #projmenu\{--reply-size:calc\(17 \* var\(--u\) \* var\(--ts\)\)\}/],
     ["the phone messages", PHONE, /--answ-font:400 calc\(15 \* var\(--u\) \* var\(--ts\)\)\/calc\(21px \* var\(--ts\)\) var\(--inter\); --answ-line:calc\(21 \* var\(--u\) \* var\(--ts\)\);/],
     ["the phone typing box", PHONE, /textarea\{[^}]*font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\)/],
     ["the phone typing box with formatting", PHONE, /\.cffield\{[^}]*font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\)/],
@@ -419,12 +422,13 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
   for (const [what, source, pattern] of words) assert.ok(pattern.test(source), `${what} does not take the text size`);
   // nothing else does: --ts stands only in a font size or a font shorthand's size, in
   // the title's size each page names for the headings in a card's words to be sized off
-  // (card-tokens.css), and in the one rule that gives it its value
+  // (card-tokens.css), in the one rule that gives it its value, and in the drop that stands
+  // the plain field's smaller grey line on the typed words' baseline (a transform)
   for (const [name, source] of [["index.html", MAC], ["m.html", PHONE], ["card-tokens.css", TOKENS]] as const) {
     for (const line of source.split("\n").filter(text => text.includes("var(--ts)"))) {
       const asked = [...line.matchAll(/([a-z-]+):[^;{}]*var\(--ts\)/g)].map(m => m[1]);
       for (const property of asked)
-        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--ab-fs", "--ts"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
+        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--reply-size", "--ab-fs", "--ts", "transform"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
     }
   }
 });
@@ -451,7 +455,7 @@ test("the circles are a compact set: 140px across and as tall as a switch on the
   assert.match(rules, /\.sp-pane \.setsize \.textsize\{grid-column:2; grid-row:1; width:140px\}/, "the Mac's set is not seven 20px cells");
   // a button is 32px high and its 4px over the row's padding on each side leave the row 24px high, a switch's height
   assert.match(rules, /\.textsize button\{[^}]*flex:1 1 0;[^}]*height:32px; margin:-4px 0;/);
-  assert.match(TOKENS, /\.sp-pane \.setrow input\[type="checkbox"\]\{[^}]*width:46px;\s*height:24px;/, "the switch the circles are matched to has changed");
+  assert.match(TOKENS, /\.sp-pane \.setrow input\[type="checkbox"\]\{[^}]*width:40px;\s*height:24px;/, "the switch the circles are matched to has changed");
   // the default's dot sits 24px down its 32px button, centred, 3px across, and takes no room of its own
   assert.match(rules, /\.textsize button\.dflt::after\{content:""; position:absolute; left:50%; top:24px; width:3px; height:3px;\s*margin-left:-1\.5px; border-radius:50%; background:var\(--sub\)\}/);
   assert.match(rules, /\.textsize button\{position:relative\}/);

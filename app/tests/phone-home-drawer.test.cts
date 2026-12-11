@@ -46,7 +46,8 @@ function element(id: string): PhoneHomeDrawerElement {
 
 function fixture() {
   const nodes = Object.fromEntries(["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc",
-    "tikbtn", "tikadd", "setbtn", "homeico", "cards", "tiksheet"].map(id => [id, element(id)]));
+    "tikbtn", "tikadd", "setbtn", "homeico", "cards", "tiksheet",
+    "searchshade", "searchpanel", "searchq", "searchlist", "srchbtn"].map(id => [id, element(id)]));
   nodes.tickets.dataset.side = "left";
   nodes.settings.dataset.side = "right";
   nodes.tiksheet.querySelector = () => element("section");
@@ -81,9 +82,15 @@ function fixture() {
     TICKET_VIEWS: ["todo", "docked", "deferred", "done"],
     stepCard: () => calls.push("step-card"), browse: () => calls.push("browse"), chooseShown: () => calls.push("choose"),
     responseScrollKey: () => calls.push("scroll-key"), listenResponseScroll() {},
+    // the search block that follows the keyboard handlers (cardSearchBar is card-logic.js'; nothing here opens it)
+    cardSearchBar: () => ({ open() {}, close() {}, isOpen: () => false }), pinMenuShut() {}, openCardLink() {},
+    MutationObserver: class { observe() {} },
   } satisfies PhonePageVmSandbox);
   vm.runInContext(LOGIC.slice(0, LOGIC.indexOf("// the two standing boxes")), context);
   vm.runInContext(LOGIC.match(/function responseScrollChord\(e\)\{[\s\S]*?\n\}/)![0], context);
+  // dismissEditor lets go of the box through the page's own letGo (an old source copy has none)
+  if (HTML.includes("function letGo(el, why){"))
+    vm.runInContext(between("let letGoing = null,", "let pageTouchAt") + between("function letGo(el, why){", "function letGoCaller(){"), context);
   vm.runInContext(
     between("function setHome(on){", "// ---- the card list, the desktop's ticket box") +
     between("function ticketsShown(){", "// each button writes the view") +
@@ -247,7 +254,7 @@ test("restoring Home at startup also discards any retained drawer state", () => 
 test("Home hides the ticket window and cancels the pane's slide without waiting for transitionend", () => {
   const css = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.ok(/body\.home #tikwin\{display:none\}/.test(css), "Home removes the ticket window immediately");
-  assert.ok(/body\.home #pane\{transform:none; transition:margin-bottom var\(--kb-anim\)\}/.test(css), "Home cancels the pane's slide");
+  assert.ok(/body\.home #pane\{transform:none; transition:margin-bottom var\(--kb-foot-anim\)\}/.test(css), "Home cancels the pane's slide");
   assert.ok(/body\.home #dockbed > i\{transition:none\}/.test(css), "Home resets the drawer's dock backing immediately");
   const f = fixture();
   f.nodes.tikbtn.fire("click"); f.run("hideMenu(tickets, true)");

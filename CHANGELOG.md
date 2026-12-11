@@ -20,7 +20,7 @@ Also helpful for building one-off to-do lists or splitting a part of a conversat
 
 **Another key improvement** is a slow march towards token efficiency. Currently, how the agent polls and interacts with the board, and how subagents and your orchestrator interact, are two key sources of token waste. Repeated unnecessary polling before a response is posted should now drop to ~0 most of the time (discovered that a bug led to three turns before the orchestrator posted a response). [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) integration, once finished, will massively reduce polling-related token overconsumption.
 
-**Curse away** is the fun addition. Curse words are replaced with a `[expletive]` tag before they reach the board and the agent. Managing many tasks/subagents is inherently stressful and overwhelming, plus the jagged frontier: agents are weirdly superhuman but also dumb, so it is natural to get frustrated. I am tired of seeing some devs (like me) frantically scroll to avoid showing the random `[expletive]` or `[expletive] [expletive]` on my chats.
+**Curse away** is the fun addition. Curse words are replaced with a `[expletive]` tag before they reach the board and the agent. Managing many tasks/subagents is inherently stressful and overwhelming, plus the jagged frontier: agents are weirdly superhuman but also unreliable, so it is natural to get frustrated. I am tired of seeing some devs (like me) frantically scroll to avoid showing the random `[expletive]` or `[expletive] [expletive]` on my chats.
 
 Lastly, a series of smaller bug fixes and improvements, but you can read those below.
 

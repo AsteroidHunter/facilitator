@@ -47,7 +47,9 @@ of the board on a free port in a /tmp folder, never 8877.
             first after a prompt was sent are the cycle's once its result names
             runs and not the prompt; the result that ends a model call takes
             the runs of the placeholders before it, a prompt's and a failed one
-            too, so no later cycle names them; a turn the agent answered with
+            too (a result flagged an error only because auto mode refused
+            actions it could not check, and ran to its end, is no failed one),
+            so no later cycle names them; a turn the agent answered with
             no result of its own while later prompts were open was folded into
             them; a worker's end while background work of its own runs is a
             pause, told once, and only a later run's end ends the worker; a
@@ -118,9 +120,10 @@ sys.path.insert(0, str(HERE.parent))     # limits.py, the home page's reader of 
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
+import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
-from scratch_board import ScratchBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FAKE_CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
@@ -962,7 +965,7 @@ def _gone(pid):
 
 
 # the twelve phrases the Claude SDK's usage-limit errors start with (USAGE_LIMIT_ERROR_PREFIXES, sdk.d.ts line
-# 10843 of claude-agent-sdk 0.3.331), as the pinned adapter (claude-agent-acp 0.113.0) passes them after
+# 11129 of claude-agent-sdk 0.3.337), as the pinned adapter (claude-agent-acp 0.116.0) passes them after
 # "Internal error: "
 CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits",
                    "Your org is out of usage \u00b7 add funds to continue",
@@ -1449,16 +1452,27 @@ class OneCard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = Path(tempfile.mkdtemp(prefix="operator-acp-board-", dir="/tmp")).resolve()
-        cls.board = ScratchBoard(cls.root)
+        # the board with its lock on, as a real board runs, and the operator's calls with its mark
+        # (the key it shares with the board, data/operator/operator.key): the operator asks the board
+        # for its proof with no key at every call, and only the lock's answer keeps the connection the
+        # call then goes on (a test board with its lock off ends every connection with its answer),
+        # and on a locked board only the operator listens on a lane
+        cls.board = WindowBoard(cls.root)
+        cls.board.extra_env = {"FACILITATOR_TEST_LOCK": "1"}
         assert cls.board.port != 8877
         try:
             cls.board.start()
+            folder = cls.board.data / "operator"
+            folder.mkdir(mode=0o700)
+            (folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            assert agent_operator.make_secret(folder / "operator.key")
         except BaseException:
+            cls.board.stop()
             shutil.rmtree(cls.root, ignore_errors=True)
             raise
         (cls.board.home / "demo").mkdir()
         cls.lane = cls.board.add_project("demo", cls.board.home / "demo")
-        cls.api = cards.Board(cls.board.base, cls.board.key_file)
+        cls.api = cards.Board(cls.board.base, cls.board.key_file, folder / "operator.key")
 
     @classmethod
     def tearDownClass(cls):
@@ -2121,6 +2135,84 @@ class Workers(unittest.TestCase):
         cycle = self.cycles[-1]
         self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r5"], second, ""))
         self.assertEqual((second.last_message(), second.resulted), ("E is done, and here is your answer.", True))
+
+    UNCHECKED = [{"tool_name": "Bash", "tool_use_id": "toolu_X", "tool_input": {"command": "ls"},
+                  "auto_mode_unchecked": "no_verdict"}]
+
+    def flagged(self, client, run, **fields):
+        """The result of a cycle that answers the end of run, flagged is_error: by default as Claude Code 2.1.337
+        flags a call that ran to its end while auto mode refused actions it could not check; fields change it."""
+        message = dict(type="result", subtype="success", is_error=True, terminal_reason="completed",
+                       permission_denials=self.UNCHECKED, num_turns=1, result="The words.",
+                       origin={"kind": "task-notification", "runId": run})
+        message.update(fields)
+        self.raw(client, **message)
+
+    def test_a_result_flagged_an_error_only_because_auto_mode_refused_unchecked_actions_is_a_normal_end(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.end(client, "toolu_A", "a1", "r1")
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c1",
+                    content={"type": "text", "text": "The parser is built."})
+        # the call ran to its end (terminal_reason completed) and auto mode refused actions it could not check: the
+        # cycle names the run it answered, as for a result with no flag, so its words are posted on the worker's card
+        self.flagged(client, "r1")
+        [cycle] = self.cycles
+        self.assertEqual((cycle.runs, cycle.last_message(), cycle.taken), (["r1"], "The parser is built.", None))
+        # either kind of refusal, and the refusal among others that were checked
+        for index, denials in enumerate((
+                [dict(self.UNCHECKED[0], auto_mode_unchecked="no_check_in_session")],
+                [{"tool_name": "Edit", "tool_use_id": "toolu_Y", "tool_input": {}}, self.UNCHECKED[0]])):
+            with self.subTest(denials=denials):
+                run = "r%d" % (index + 2)
+                self.start(client, "toolu_B%d" % index, "b%d" % index, run, "Fix the docs")
+                self.end(client, "toolu_B%d" % index, "b%d" % index, run)
+                self.update(client, sessionUpdate="agent_message_chunk", messageId="d%d" % index,
+                            content={"type": "text", "text": "The docs are fixed."})
+                self.flagged(client, run, permission_denials=denials)
+                self.assertEqual((self.cycles[-1].runs, self.cycles[-1].last_message()), ([run], "The docs are fixed."))
+
+    def test_a_result_that_failed_its_model_call_still_ends_its_cycle_with_no_runs(self):
+        client = self.client()
+        failures = (
+            ("an API error ends the turn", dict(terminal_reason="api_error", result="API Error: 529")),
+            ("an error with no denial at all", dict(permission_denials=[])),
+            ("an error with no list of denials", dict(permission_denials=None)),
+            ("a denial that is no auto mode refusal", dict(permission_denials=[
+                {"tool_name": "Bash", "tool_use_id": "toolu_X", "tool_input": {}}])),
+            ("a call that stopped early", dict(terminal_reason="max_turns")),
+            ("an error subtype", dict(subtype="error_during_execution")),
+        )
+        for index, (why, fields) in enumerate(failures):
+            with self.subTest(why):
+                run = "r%d" % (index + 1)
+                self.start(client, "toolu_A%d" % index, "a%d" % index, run, "Build the parser")
+                self.end(client, "toolu_A%d" % index, "a%d" % index, run)
+                self.update(client, sessionUpdate="agent_message_chunk", messageId="c%d" % index,
+                            content={"type": "text", "text": "Words."})
+                self.flagged(client, run, **fields)
+                self.assertEqual((self.cycles[-1].runs, len(self.cycles)), ([], index + 1))
+        # the same cycle's result with no error flag names its run
+        self.start(client, "toolu_Z", "z1", "rz", "Check the docs")
+        self.end(client, "toolu_Z", "z1", "rz")
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="cz", content={"type": "text", "text": "Ok."})
+        self.flagged(client, "rz", is_error=False)
+        self.assertEqual(self.cycles[-1].runs, ["rz"])
+
+    def test_failed_result_reads_a_result_as_the_claude_agents_isfailedresult_does(self):
+        unchecked = {"auto_mode_unchecked": "no_verdict"}
+        ended = {"subtype": "success", "terminal_reason": "completed", "permission_denials": [unchecked]}
+        self.assertFalse(acp.failed_result(dict(ended, is_error=False)))
+        self.assertFalse(acp.failed_result(dict(ended)))
+        self.assertFalse(acp.failed_result(dict(ended, is_error=True)))
+        self.assertFalse(acp.failed_result(dict(ended, is_error=True, permission_denials=[{}, unchecked])))
+        for fields in ({"subtype": "error_during_execution"}, {"terminal_reason": "api_error"}, {"terminal_reason": None},
+                       {"permission_denials": []}, {"permission_denials": [{}]}, {"permission_denials": None},
+                       {"permission_denials": "auto_mode_unchecked"}, {"permission_denials": ["auto_mode_unchecked"]}):
+            with self.subTest(fields=fields):
+                self.assertTrue(acp.failed_result(dict(ended, is_error=True, **fields)))
+        self.assertTrue(acp.failed_result({"is_error": True}))
+        self.assertFalse(acp.failed_result({}))
 
     def test_a_hand_back_turn_names_the_run_of_the_worker_whose_report_it_answers(self):
         client = self.client()

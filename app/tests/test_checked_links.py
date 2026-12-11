@@ -23,13 +23,20 @@ own application, every file it writes moved into a temporary folder.
             title too; no words is a 400 and a page is refused
   lanes     through a server's door /titles answers its lane's cards alone,
             and a refusal names only its lane's titles
-  machines  a [[title]] never links a server's card with a card on this Mac,
-            in either direction: it stays a waiting title, drawn as waiting
-            and opening nothing, whether the title is written, a card is
-            renamed to it or a card is made with it; a title two machines'
-            cards share names the one on the writer's own machine; links
-            within this Mac, within one server's project and by id from the
-            Mac are as they were
+  machines  a title written on a card on this Mac may name a card on a
+            server, as long as the Mac side chose it: the words name the one
+            card on a server that has it (no card on this Mac does, none in
+            the Bin, no new:: mark), or the Mac card already links to it by
+            id; a server's own words, renames, new cards and restores never
+            link a card on this Mac, and a title on a server's card names
+            only that server's cards; a title two machines' cards share names
+            the one on the writer's own machine; links within this Mac,
+            within one server's project and by id from the Mac are as they
+            were
+  brackets  a title with square brackets in it (facilitator-build[bot]) is read
+            as any title is, by the board and by the pages, when its brackets
+            come in pairs; a reply kept before that was read gets its ref
+            when it is read back
 
     python3 -m unittest tests/test_checked_links.py
 """
@@ -455,6 +462,28 @@ class Lanes(Door):
         self.assertEqual(S._box(said["id"])["reply_refs"], {"Mic chek": ""})
 
 
+class PressedFrom(Door):
+    """A page's press (POST /create once=1 from=ID) through the agent door: from= must be a card of the
+    key's own project, as POST /link asks."""
+
+    def links(self, bid):
+        return [l["to"] for l in S._card_links(S._box(bid))]
+
+    def test_a_server_key_cannot_link_a_mac_card_through_a_pressed_create(self):
+        self.assertEqual(self.door("POST", "/link", "from=m101&to=m105", "")[0], 403)
+        for title in ("Probe from server", "Sensor wiring"):
+            before = self.links("m101")
+            status, said = self.door("POST", "/create", "project=demo&once=1&from=m101", title)
+            self.assertEqual((status, said), (403, {"error": "this key is for another project"}), title)
+            self.assertEqual(self.links("m101"), before, title)
+        self.assertEqual([b["id"] for b in S._state["boxes"] if b.get("title") == "Probe from server"], [])
+
+    def test_a_server_key_still_presses_from_its_own_card(self):
+        status, said = self.door("POST", "/create", "project=demo&once=1&from=m105", "Probe from server")
+        self.assertEqual(status, 200, said)
+        self.assertIn(said["id"], self.links("m105"))
+
+
 class Machines(Door):
     NEW = "Probe plan"
 
@@ -476,6 +505,16 @@ class Machines(Door):
             S._state["boxes"].append({**json.loads(json.dumps(S._box("m101"))), "id": bid, "title": title,
                                       "project": project})
             S._save()
+
+    def add_project(self, pid, server=None):
+        S._state["projects"].append({"id": pid, "name": pid, "dir": "/x/" + pid, **({"server": server} if server else {})})
+        S._register_lane(pid)
+        for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+            S._state[field].setdefault(pid, empty)
+
+    def bin_it(self, bid):
+        status, said = self.page("POST", "/bin", f"box={bid}")
+        self.assertEqual(status, 200, said)
 
     # a server's words
     def test_a_server_cards_reply_naming_a_mac_card_stays_waiting(self):
@@ -500,17 +539,29 @@ class Machines(Door):
         self.assertEqual(self.read("m105"), {self.NEW: ""}, "the waiting title read as a card on this Mac")
 
     # this Mac's words
-    def test_a_mac_cards_reply_naming_a_server_card_stays_waiting(self):
+    def test_a_mac_cards_reply_naming_a_server_card_links_it(self):
         status, said = self.reply("Blocked on [[Demo work]].")
         self.assertEqual(status, 200, said)
-        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": ""})
-        self.assertEqual((self.links("m101"), self.links("m105")), ([], []))
-        self.assertEqual(self.read("m101"), {"Demo work": ""})
+        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": "m105"})
+        self.assertEqual((self.links("m101"), self.links("m105")), (["m105"], []))
+        self.assertEqual(self.read("m101"), {"Demo work": "m105"})
 
-    def test_a_message_the_mac_agent_sends_naming_a_server_card_stays_waiting(self):
+    def test_a_message_the_mac_agent_sends_naming_a_server_card_links_it(self):
         self.assertEqual(self.agent("POST", "/send", "box=m101&agent=opus", "Wait for [[Demo work]].")[0], 200)
-        self.assertEqual((self.links("m101"), self.links("m105")), ([], []))
-        self.assertEqual(self.read("m101", "pendingRefs"), [{"Demo work": ""}])
+        self.assertEqual((self.links("m101"), self.links("m105")), (["m105"], []))
+        self.assertEqual(self.read("m101", "pendingRefs"), [{"Demo work": "m105"}])
+
+    def test_the_persons_message_from_the_page_naming_a_server_card_links_it(self):
+        status, said = self.page("POST", "/send", "box=m101", "Wait for [[Demo work]].")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m101")["pending"][-1]["refs"], {"Demo work": "m105"})
+        self.assertEqual(self.links("m101"), ["m105"])
+
+    def test_lines_under_a_create_naming_a_server_card_link_it(self):
+        status, said = self.agent("POST", "/create", "project=facilitator&agent=opus", "Fresh plan\nBlocked on [[Demo work]].")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box(said["id"])["reply_refs"], {"Demo work": "m105"})
+        self.assertEqual(self.links(said["id"]), ["m105"])
 
     def test_a_server_card_waiting_on_a_title_a_mac_card_has_links_only_to_a_card_on_its_server(self):
         self.door("POST", "/reply", "box=m105&agent=claude", "Needs [[Mic check]].")
@@ -544,6 +595,149 @@ class Machines(Door):
         status, said = self.door("POST", "/reply", "box=m108&agent=claude", "See [[Shared title]].")
         self.assertEqual(status, 200, said)
         self.assertEqual(S._box("m108")["reply_refs"], {"Shared title": "m105"})
+
+    # the Mac side's choice
+    def test_new_on_a_mac_card_keeps_a_server_cards_title_waiting(self):
+        self.assertEqual(self.reply("Later: new:: [[Demo work]].")[0], 200)
+        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": ""})
+        self.assertEqual((self.links("m101"), self.links("m105")), ([], []))
+        self.assertEqual(self.read("m101"), {"Demo work": ""})
+
+    def test_a_title_a_mac_card_in_the_bin_has_stays_waiting_and_the_restore_connects_it(self):
+        self.rename("m104", self.NEW)
+        self.rename("m106", self.NEW, door=True)
+        self.bin_it("m104")
+        self.assertEqual(self.kept("Needs [[%s]]." % self.NEW), {self.NEW: ""})
+        self.assertEqual(self.links("m101"), [])
+        status, said = self.page("POST", "/bin/restore", "box=m104")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links("m101"), ["m104"])
+        self.assertEqual(self.read("m101"), {self.NEW: "m104"})
+
+    def test_a_title_two_servers_cards_share_is_refused_for_an_agent_and_kept_waiting_for_the_person(self):
+        self.add_project("farm", "lab2")
+        self.add_card("m107", self.NEW, "demo")
+        self.add_card("m108", self.NEW, "farm")
+        said = self.refused("Needs [[%s]] first." % self.NEW)
+        self.assertEqual(said, "[[%s]] is the title of more than one card on your servers (in demo, farm): "
+                               "link the one you mean with POST /link and write its title without the brackets." % self.NEW)
+        self.assertNotIn("m10", said)
+        status, said = self.agent("POST", "/send", "box=m101&agent=opus", "Needs [[%s]]." % self.NEW)
+        self.assertEqual(status, 409, said)
+        self.assertEqual(S._box("m101")["pending"], [])
+        status, said = self.page("POST", "/send", "box=m101", "Needs [[%s]]." % self.NEW)
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m101")["pending"][-1]["refs"], {self.NEW: ""})
+        self.assertEqual(S._box("m101")["waiting"], {self.NEW: ""})
+        self.assertEqual(self.links("m101"), [])
+        # a card made under it by link, and the reading follows the link alone
+        self.assertEqual(self.agent("POST", "/link", "from=m101&to=m107&agent=opus")[0], 200)
+        self.assertEqual(S._refs_out(S._box("m101")["pending"][-1], project="facilitator", linked={"m107"}),
+                         {self.NEW: "m107"})
+        self.assertEqual(S._refs_out(S._box("m101")["pending"][-1], project="facilitator", linked={"m107", "m108"}),
+                         {self.NEW: ""}, "two linked cards with the title are no choice either")
+
+    def test_a_server_making_or_restoring_a_card_with_a_title_a_mac_card_waits_on_links_nothing(self):
+        self.assertEqual(self.reply("Needs [[%s]] first." % self.NEW)[0], 200)
+        status, said = self.door("POST", "/create", "project=demo&agent=claude", self.NEW)
+        self.assertEqual(status, 200, said)
+        made = said["id"]
+        self.assertEqual(self.links("m101"), [])
+        self.assertEqual(self.read("m101"), {self.NEW: ""})
+        self.bin_it(made)
+        status, said = self.door("POST", "/bin/restore", f"box={made}&agent=claude")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box(made)["title"], self.NEW)
+        self.assertEqual(self.links("m101"), [])
+        self.assertEqual(self.read("m101"), {self.NEW: ""})
+        # the Mac side restoring the same card is a choice of its own
+        self.bin_it(made)
+        status, said = self.page("POST", "/bin/restore", f"box={made}")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links("m101"), [made])
+        self.assertEqual(self.read("m101"), {self.NEW: made})
+
+    def test_a_mac_agent_titling_or_making_a_server_card_connects_the_mac_cards_waiting_on_it(self):
+        self.assertEqual(self.reply("Needs [[%s]] first." % self.NEW)[0], 200)
+        self.assertEqual(self.reply("Then [[Second probe]].", box="m102")[0], 200)
+        self.rename("m106", self.NEW)
+        self.assertEqual(self.links("m101"), ["m106"])
+        self.assertEqual(self.read("m101"), {self.NEW: "m106"})
+        status, said = self.agent("POST", "/create", "project=demo&agent=claude", "Second probe")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links("m102"), [said["id"]])
+        self.assertEqual(self.read("m102"), {"Second probe": said["id"]})
+        # another card on a server with the same title leaves no choice: nothing connects
+        self.assertEqual(self.reply("And [[Third probe]].", box="m104")[0], 200)
+        self.add_card("m109", "Third probe", "demo")
+        self.add_project("farm", "lab2")
+        self.add_card("m110", "Third probe", "farm")
+        self.rename("m109", "Third probe")
+        self.assertEqual(self.links("m104"), [])
+
+    def test_a_mac_card_that_waits_reads_in_thread_and_history_the_server_card_it_links_to(self):
+        self.assertEqual(self.reply("Later: new:: [[Demo work]].")[0], 200)
+        self.assertEqual(self.agent("POST", "/link", "from=m101&to=m105&agent=opus")[0], 200)
+        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": ""})
+        self.assertEqual(self.read("m101"), {"Demo work": "m105"})
+        self.assertEqual(self.reply("Done.")[0], 200)
+        status, said = self.agent("GET", "/history", "box=m101")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["replyMeta"][0]["refs"], {"Demo work": "m105"})
+        status, said = self.agent("GET", "/thread", "box=m101&n=10")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([m.get("refs") for m in said["messages"] if "Later" in m["text"]], [{"Demo work": "m105"}])
+
+    def test_a_server_card_renamed_after_a_mac_card_named_it_keeps_its_id_and_shows_nothing_back(self):
+        self.assertEqual(self.kept("Blocked on [[Demo work]]."), {"Demo work": "m105"})
+        self.rename("m105", "Demo work two", door=True)
+        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": "m105"})
+        self.assertEqual(self.read("m101"), {"Demo work": "m105"})
+        status, said = self.agent("GET", "/links", "box=m101")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([l["title"] for l in said["links"]], ["Demo work two"])
+        status, said = self.door("GET", "/links", "box=m105")
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["links"], said["backlinks"]), ([], []))
+
+    def test_a_server_renaming_a_card_to_a_title_a_mac_card_waits_on_catches_it_for_no_mac_card(self):
+        self.assertEqual(self.reply("Needs [[%s]] first." % self.NEW)[0], 200)
+        self.rename("m105", self.NEW, door=True)
+        self.assertEqual((self.links("m101"), self.read("m101")), ([], {self.NEW: ""}))
+
+    def test_a_record_at_the_old_limit_reads_a_server_card_the_mac_card_links_to(self):
+        with S._lock:
+            for i in range(S.CARD_REFS_OLD_MAX):
+                S._state["boxes"].append({**json.loads(json.dumps(S._box("m101"))), "id": "m4%02d" % i,
+                                          "title": "Limit title %d" % i})
+            names = ["Limit title %d" % i for i in range(S.CARD_REFS_OLD_MAX)]
+            record = {"reply_full": " ".join("[[%s]]" % n for n in names) + " [[Demo work]]",
+                      "reply_refs": {n: "m4%02d" % i for i, n in enumerate(names)}}
+            plain = S._refs_out(record, "reply_refs", "facilitator")
+            linked = S._refs_out(record, "reply_refs", "facilitator", {"m105"})
+        self.assertEqual(plain["Demo work"], "")
+        self.assertEqual(linked["Demo work"], "m105")
+        self.assertEqual({k: v for k, v in linked.items() if k != "Demo work"}, {k: v for k, v in plain.items() if k != "Demo work"})
+
+    # a title on a server's card
+    def test_a_mac_agents_words_on_a_server_card_naming_a_title_only_a_mac_card_has_are_refused(self):
+        words = ("[[Mic check]] names a card on this Mac, and a title on a server's card names only that "
+                 "server's cards: write it without the brackets.")
+        status, said = self.agent("POST", "/send", "box=m105&agent=opus", "See [[Mic check]].")
+        self.assertEqual((status, said["error"]), (409, words))
+        self.assertEqual(S._box("m105")["pending"], [])
+        status, said = self.agent("POST", "/reply", "box=m105&agent=opus", "See [[Mic check]].")
+        self.assertEqual((status, said["error"]), (409, words))
+        status, said = self.agent("POST", "/create", "project=demo&agent=opus", "Fresh plan\nSee [[Mic check]].")
+        self.assertEqual((status, said["error"], said["made"]), (409, words, False))
+        status, said = self.page("POST", "/send", "box=m105", "See [[Mic check]].")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m105")["pending"][-1]["refs"], {"Mic check": ""})
+        status, said = self.agent("POST", "/send", "box=m105&agent=opus", "See new:: [[Mic check]].")
+        self.assertEqual(status, 200, said)
+        # and a server's own agent is told what it always was
+        status, said = self.door("POST", "/reply", "box=m105&agent=claude", "See [[Mic check]].")
+        self.assertEqual(status, 200, said)
 
     # what did not change
     def test_this_mac_links_and_connects_waiting_titles_as_before(self):
@@ -606,6 +800,167 @@ class ManyTitles(Base):
             self.assertEqual(read, {n: "m3%02d" % i for i, n in enumerate(names)})
             few = {"text": "[[Old title 0]] [[Old title 24]]", "refs": {"Old title 0": "m300"}}
             self.assertEqual(S._refs_out(few, "refs", "facilitator"), {"Old title 0": "m300"})
+
+
+class Labels(Base):
+    """[[Title|short words]]: the board reads the part before the first bar as
+    the card's title everywhere it reads a title, and keeps the words as typed."""
+
+    def test_the_title_before_the_bar_is_the_title_the_scan_reads(self):
+        for inner, title in (("A b", "A b"), ("A b|words", "A b"), ("A b | words", "A b"), ("A b\\|words", "A b"),
+                             ("A b \\| words", "A b"), ("A b|c|d", "A b"), ("A b|", "A b"), ("|words", ""),
+                             (" |words", ""), ("\\|words", ""), (" A b ", " A b ")):
+            self.assertEqual(S._card_ref_title(inner), title, inner)
+        self.assertEqual(S._card_ref_titles("See [[A b|words]], [[A b | more]] and [[C d\\|e]] and [[|f]]."), ["A b", "C d"])
+
+    def test_the_forms_read_the_title_before_the_bar(self):
+        self.assertEqual(S._card_ref_scan("continues:: [[A b|first]] split from:: [[C d | second]]", 20),
+                         (["A b", "C d"], {"A b": "continues", "C d": "split"}, set(), set()))
+        self.assertEqual(S._card_ref_scan("merged into:: [[A b|x]] new:: [[E f|y]] asks for:: [[G h|z]]", 20),
+                         (["A b", "E f", "G h"], {"A b": "merge"}, {"E f"}, {"G h"}))
+        self.assertEqual(S._card_ref_scan("continues:: [[|x]] new:: [[ |y]]", 20), ([], {}, set(), set()))
+
+    def test_code_a_backslash_and_a_fence_still_hide_a_labelled_link(self):
+        for words in ("`[[A b|words]]`", "\\[[A b|words]]", "```\n[[A b|words]]\n```", "    [[A b|words]]"):
+            self.assertEqual(S._card_ref_scan(words, 20), ([], {}, set(), set()), words)
+
+    def test_a_labelled_link_to_a_card_links_it_and_keeps_the_ref_by_title(self):
+        self.assertEqual(self.kept("See [[Mic check|the mic]]."), {"Mic check": "m102"})
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], ["m102"])
+        self.assertEqual(S._box("m101")["reply_full"], "See [[Mic check|the mic]].", "the words are kept as typed")
+
+    def test_a_labelled_link_in_a_table_row_links_the_same(self):
+        self.assertEqual(self.kept("| a | b |\n| - | - |\n| [[Mic check|mic]] | [[Mic\\|x]] |"), {"Mic check": "m102", "Mic": "m104"})
+
+    def test_a_near_miss_title_in_a_labelled_agent_reply_is_refused_by_its_title(self):
+        self.assertEqual(self.refused("See [[Mic chek|the mic]] for the setup."),
+                         "[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or " + HINT)
+
+    def test_a_labelled_title_no_card_has_waits_by_its_title_and_connects(self):
+        status, said = self.page("POST", "/send", "box=m101", "Later [[Quarterly review|the review]]")
+        self.assertEqual(status, 200, said)
+        card = S._box("m101")
+        self.assertEqual(list(card["waiting"]), ["Quarterly review"])
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly review")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly review")
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [made["id"]])
+
+    def test_a_waiting_title_kept_with_its_words_connects_by_its_title(self):
+        with S._lock:
+            S._box("m101")["waiting"] = {"Quarterly review|the review": "opus"}
+            S._box("m101")["waiting_kinds"] = {"Quarterly review|the review": "continues"}
+            S._save()
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly review")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly review")
+        link = S._card_links(S._box("m101"))[0]
+        self.assertEqual((link["to"], link.get("kind")), (made["id"], "continues"))
+
+    def test_a_stored_ref_key_with_its_words_reads_by_its_title(self):
+        record = {"text": "See [[Mic check|the mic]] and [[Nothing yet|soon]]",
+                  "refs": {"Mic check|the mic": "", "Nothing yet|soon": ""}}
+        read = S._refs_out(record, "refs", "facilitator")
+        self.assertEqual(read["Mic check"], "m102")
+        self.assertEqual(read["Nothing yet"], "")
+        self.assertEqual(read["Mic check|the mic"], "", "the key as stored is left as it was")
+        self.assertEqual(S._refs_out({"refs": {"Mic check": "m102"}}, "refs", "facilitator"), {"Mic check": "m102"},
+                         "a record with no bar in a key reads as before")
+
+    def test_a_title_with_no_bar_reads_exactly_as_it_did(self):
+        self.assertEqual(S._card_ref_scan("[[A b]] [[ C d ]] continues:: [[E f]]", 20),
+                         (["A b", " C d ", "E f"], {"E f": "continues"}, set(), set()))
+
+
+class Brackets(Base):
+    """A title with square brackets in it, as the card facilitator-build[bot] has: its brackets come
+    in pairs (a [ and the ] after it, none inside another, none followed by "("), and then it is
+    read between [[ and ]] as any title is. The pages read it by the same rule (card-markdown.ts)."""
+
+    def add(self, title):
+        """A card with this title, made as an agent makes one; its id."""
+        status, made = self.agent("POST", "/create", "project=facilitator", title)
+        self.assertEqual(status, 200, made)
+        return made["id"]
+
+    def test_a_title_with_pairs_of_brackets_is_read_where_the_board_read_nothing(self):
+        for words, title in (("2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet.", "facilitator-build[bot]"),
+                             ("[[[WIP] draft]]", "[WIP] draft"), ("[[A [b] c [d]]]", "A [b] c [d]"),
+                             ("[[facilitator-build[bot]|the bot]]", "facilitator-build[bot]"),
+                             ("[[Plan|the [x] plan]]", "Plan"), ("[[A b|words [x]]]", "A b"), ("**[[a[b]]]**", "a[b]"),
+                             ("| x |\n| - |\n| [[a[b]]] |", "a[b]"), ("> [[a[b]]]", "a[b]"), ("- [[a[b]]]", "a[b]")):
+            self.assertEqual(S._card_ref_titles(words), [title], words)
+
+    def test_the_forms_and_new_read_such_a_title(self):
+        self.assertEqual(S._card_ref_scan("continues:: [[a[b]]] split from:: [[c [d]]] new:: [[e[f]]] asks for:: [[g[h]|x]]", 20),
+                         (["a[b]", "c [d]", "e[f]", "g[h]"], {"a[b]": "continues", "c [d]": "split"}, {"e[f]"}, {"g[h]"}))
+        self.assertEqual(S._card_ref_new("Later: new:: [[Fix [bot] sign-in]]"), {"Fix [bot] sign-in"})
+
+    def test_brackets_that_do_not_pair_up_or_are_a_links_own_are_no_title(self):
+        for words in ("[[Garden [plan]]", "[[a ]b]]", "[[a [b [c] d]]]", "[[a [b](http://e.com)]]", "[[a [b]]", "[[a\n[b]]]"):
+            self.assertEqual(S._card_ref_titles(words), [], words)
+
+    def test_code_a_backslash_and_a_fence_still_hide_it(self):
+        for words in ("`[[a[b]]]`", "\\[[a[b]]]", "```\n[[a[b]]]\n```", "    [[a[b]]]"):
+            self.assertEqual(S._card_ref_scan(words, 20), ([], {}, set(), set()), words)
+
+    def test_every_title_with_no_bracket_reads_as_it_did(self):
+        self.assertEqual(S._card_ref_titles("[see [[A b]]] [[A b]]] [[C d]] and [[a [[E f]] c]]"), ["A b", "C d", "E f"])
+        self.assertEqual(S._card_ref_titles("[[A b|words]] and [[C d|more]] and [[A b | x]]"), ["A b", "C d"])
+
+    def test_triple_brackets_stay_the_link_with_a_bracket_each_side_unless_a_card_has_the_title(self):
+        self.assertEqual(S._card_ref_titles("[[[Mic check]]]"), ["Mic check"])
+        self.assertEqual(S._card_ref_scan("continues:: [[[Mic check]]]", 20), (["Mic check"], {}, set(), set()),
+                         "read as it always was: a link with no kind")
+        card = self.add("[Mic check]")
+        self.assertEqual(S._card_ref_titles("[[[Mic check]]]"), ["[Mic check]"])
+        self.assertEqual(S._card_ref_scan("continues:: [[[Mic check]]]", 20),
+                         (["[Mic check]"], {"[Mic check]": "continues"}, set(), set()))
+        self.assertEqual(S._card_ref_titles("[[[Mic check] draft]]"), ["[Mic check] draft"], "no other reading to choose from")
+
+    def test_a_reply_links_the_card_whose_title_has_brackets(self):
+        card = self.add("facilitator-build[bot]")
+        words = "2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet."
+        self.assertEqual(self.kept(words), {"facilitator-build[bot]": card})
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [card])
+        self.assertEqual(S._box("m101")["reply_full"] if "reply_full" in S._box("m101") else S._box("m101")["reply"], words,
+                         "the words are kept as typed")
+        self.assertEqual(S._card_refs_reading(S._box("m101"))["replyRefs"], {"facilitator-build[bot]": card})
+
+    def test_a_title_with_brackets_is_checked_as_any_title_is(self):
+        card = self.add("facilitator-build[bot]")
+        self.assertEqual(self.refused("See [[facilitator-build[bt]]]."),
+                         "[[facilitator-build[bt]]] names no card; close: [[facilitator-build[bot]]]. Fix it, or " + HINT)
+
+    def test_a_title_no_card_has_waits_and_connects_when_a_card_has_it(self):
+        status, said = self.page("POST", "/send", "box=m101", "Later [[Quarterly [review]]]")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(list(S._box("m101")["waiting"]), ["Quarterly [review]"])
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly [review]")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly [review]")
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [made["id"]])
+
+    def test_a_reply_kept_before_such_titles_were_read_gets_its_ref_when_read_back(self):
+        card = self.add("facilitator-build[bot]")
+        words = "2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet. And [[Mic check]]."
+        kept = {"Mic check": "m102"}      # what was kept then: no ref for the title with brackets
+        for field, record in (("refs", {"text": words, "refs": kept}),
+                              ("reply_refs", {"reply_full": words, "reply_refs": kept}),
+                              ("reply_refs", {"reply": words, "reply_refs": kept})):
+            self.assertEqual(S._refs_out(record, field, "facilitator"), {"Mic check": "m102", "facilitator-build[bot]": card})
+        with S._lock:
+            S._box("m101").update({"reply_full": words, "reply_refs": kept})
+            self.assertEqual(S._card_refs_reading(S._box("m101"))["replyRefs"],
+                             {"Mic check": "m102", "facilitator-build[bot]": card})
+        many = {"T%d" % i: "m1" for i in range(19)}     # as many as the real reply held
+        self.assertEqual(S._refs_out({"reply_full": words, "reply_refs": many}, "reply_refs", "facilitator")["facilitator-build[bot]"], card)
+
+    def test_a_title_with_brackets_no_card_has_reads_back_waiting(self):
+        read = S._refs_out({"text": "See [[Nothing [yet]]]", "refs": {}}, "refs", "facilitator")
+        self.assertEqual(read, {"Nothing [yet]": ""})
+
+    def test_a_record_with_no_pair_of_brackets_in_a_title_is_not_read_again(self):
+        record = {"text": "[[Old title 0]] [[Mic check]] [[1]]", "refs": {"Old title 0": "m300"}}
+        with mock.patch.object(S, "_card_ref_titles", side_effect=AssertionError("read again")):
+            self.assertEqual(S._refs_out(record, "refs", "facilitator"), {"Old title 0": "m300"})
 
 
 def tearDownModule():
