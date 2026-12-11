@@ -789,6 +789,7 @@ class OpenCalls(unittest.TestCase):
         one._tags = {"call_a": "tag-a", "call_c": "tag-c"}
         one._aliases, one._parents = {}, {}
         one._subagents = {"call_c": {"background": True}}
+        one.subagent_call = None
         return one
 
     def test_the_tags_of_the_calls_still_open_leave_out_a_workers_steps_on_request(self):

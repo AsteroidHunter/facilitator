@@ -333,7 +333,7 @@ CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent I
                              "started it)",
                    "codex": "the workers you started for it (each one's path is in the result of the call that "
                             "started it)",
-                   "gemini": "the subagents you started for it"}
+                   "gemini": "the workers you started for it"}
 CUT_OFF_RULES_FOR = {
     "claude": ("For each worker in the list:\n"
                "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"

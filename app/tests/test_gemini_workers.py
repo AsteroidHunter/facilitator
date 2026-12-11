@@ -401,7 +401,7 @@ class Lane(unittest.TestCase):
         self.assertEqual(self.rows(card), ["A subagent runs. ECHO: start a subagent counter"])
         self.assertEqual(len(self.lines(self.prompts)), 1, "only the card's prompt: no message about the end")
 
-    def test_a_subagent_the_agent_tied_to_another_card_keeps_that_card_green_and_its_end_is_not_told(self):
+    def test_a_subagent_the_agent_tied_to_another_card_keeps_that_card_green_and_its_report_is_posted_on_it(self):
         lane = self.lane("agy-worker-other")
         other = self.say(lane, "Other", "hello")
         self.assertTrue(until(lambda: self.board.card(other).get("reply"), 40))
@@ -413,9 +413,13 @@ class Lane(unittest.TestCase):
         orchestrator = self.lanes._running[lane]
         self.assertIn(other, orchestrator.live_cards())
         self.assertTrue(until(lambda: (self.board.card(card).get("reply") or "").endswith("start a subagent counter for card " + other), 40))
-        self.assertTrue(until(lambda: self.workers(lane) == [] and orchestrator.live_cards() == set(), 15))
-        self.assertEqual(self.rows(other), ["ECHO: hello"])
-        self.assertFalse([p for p in self.lines(self.prompts) if "Work you started" in p["prompt"]])
+        # the helper's card is not the turn's: its end is told to the agent as any worker's is, and the answer is
+        # posted on the helper's own card (before the fix the report was posted nowhere on it)
+        self.assertTrue(until(lambda: len(self.rows(other)) == 2, 120), (self.rows(other), self.notes[-8:]))
+        self.assertEqual(len([p for p in self.lines(self.prompts) if "Work you started for card " + other in p["prompt"]]), 1)
+        self.assertEqual(len(self.rows(card)), 1, "the turn's card keeps its one reply")
+        self.assertTrue(until(lambda: self.workers(lane) == [] and orchestrator.live_cards() == set(), 30),
+                        (self.workers(lane), orchestrator.live_cards()))
 
 
     def test_a_crash_with_a_subagent_running_hands_the_card_back_telling_it_to_start_the_subagent_again(self):
@@ -446,7 +450,7 @@ class Words(unittest.TestCase):
             self.assertNotIn("call_A", text)
             for other in ("SendMessage", "followup_task", "agent ID", "path"):
                 self.assertNotIn(other, text)
-        self.assertIn("the subagents you started for it", cards.workers_cut_off_text("c1", [], "gemini"))
+        self.assertIn("the workers you started for it", cards.workers_cut_off_text("c1", [], "gemini"))
 
     def test_claude_and_codex_words_are_as_they_were(self):
         import cards
