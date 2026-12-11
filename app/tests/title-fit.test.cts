@@ -832,7 +832,7 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   // the Mac: the snap fits the title before it measures the head; a reading that
   // renames the card fits it; every card is watched as it is made
   const snap = between(mac, "function snapCard(){", "\n}\n");
-  assert.ok(snap.indexOf("fitTitle(el.titleEl)") > 0 && snap.indexOf("fitTitle(el.titleEl)") < snap.indexOf("getBoundingClientRect"));
+  assert.ok(snap.indexOf("fitTitle(el.titleEl)") > 0 && snap.indexOf("fitTitle(el.titleEl)") < snap.indexOf("marginBottom"));
   assert.match(mac, /el\.titleEl\.textContent = shown; fitTitle\(el\.titleEl\);/);
   assert.match(mac, /quietStops\(els\[b\.id\]\);\n\s*watchTitle\(els\[b\.id\]\);/);
   assert.match(between(mac, "function pasteIntoTitle(e){", "\n}\n"), /titleRoomAt\(e\.currentTarget, line\)/);

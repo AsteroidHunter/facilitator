@@ -2708,6 +2708,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import bisect
+import concurrent.futures
 import contextlib
 import contextvars
 import datetime
@@ -9301,7 +9303,9 @@ def _claim_brings(b: dict) -> bool:
     section = _section_of(b)
     if not section:
         return False
-    if b.get("reminder_pending"):
+    # a reminder set silent leaves the card where the person put it; any other
+    # reminder or follow-up brings it, and so does a silent one's company
+    if any(not _silent_post(m) for m in b.get("reminder_pending") or []):
         return True
     filed = b.get(SECTION_STAMPS[section])
     filed = filed if isinstance(filed, (int, float)) else None
@@ -14189,6 +14193,370 @@ def _magic_web_picture(text: str, **fetching) -> tuple[bytes, str]:
     return data, host
 
 
+# a picture in a markdown box is found the way the renderer finds it (card-markdown.ts
+# renderInline and bracketTarget): in a line the renderer draws as words, outside a
+# code span, a "![", the label up to the next "]" that is not escaped, a "(" straight
+# after it, and the target up to its matching ")". Everything is one pass over the text,
+# with no step that rescans a line from each "![", so a post of odd characters costs
+# time in proportion to its length.
+_MD_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_MD_QUOTE = re.compile(r" {0,3}> ?")
+_MD_QUOTE_DEPTH = 32    # the renderer reads no deeper quote than this
+_MD_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
+_MD_NAME_MAX = 999    # characters of a reference definition's name, as CommonMark has it
+_MD_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]{1,999})\]:[ \t]*(\S+)")
+_MD_PICTURE_TARGET = re.compile(
+    r"\s*(?:<([^<>\s]*)>|([^\s<>]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*")
+_MD_PROTOCOL_RELATIVE = re.compile(r"\s*<?//[^/\s]")
+_MD_WEB_SCHEME = re.compile(r"\s*<?\s*(https?://|data:)", re.I)
+MAGIC_POST_PARALLEL = 4               # pictures of one post fetched at once
+MAGIC_POST_BYTES = 50 * 1024 * 1024   # bytes of all the pictures of one post
+MAGIC_POST_SECONDS = 45.0             # seconds to fetch all the pictures of one post
+_magic_pictures_lock = threading.Lock()   # one post at a time keeps its pictures and stores or cleans up
+MAGIC_INLINE_ONLY = "write the picture inline as an https address, ![words](https://address)"
+
+
+def _magic_md_lines(text: str):
+    """(offset in text, line) for each line the renderer draws as words: not a
+    line of a fenced block (also one inside a > quote), nor of a block indented
+    four spaces or a tab (outside a list), the > marks of a quote cut off."""
+    fence = None   # (marker character, its length, quote depth)
+    in_list = False
+    at = 0
+    for raw in text.split("\n"):
+        start, at = at, at + len(raw) + 1
+        cut, levels = 0, 0
+        want = min(fence[2], _MD_QUOTE_DEPTH) if fence else _MD_QUOTE_DEPTH
+        while levels < want:
+            m = _MD_QUOTE.match(raw, cut)
+            if not m:
+                break
+            cut, levels = m.end(), levels + 1
+        body = raw[cut:]
+        if fence:
+            if levels >= fence[2]:
+                shut = body.rstrip()
+                bare = shut.lstrip(" ")
+                if len(shut) - len(bare) <= 3 and len(bare) >= fence[1] and bare.count(fence[0]) == len(bare):
+                    fence = None
+                continue
+            fence = None
+        opening = _MD_FENCE_OPEN.match(body)
+        if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            fence = (opening.group(1)[0], len(opening.group(1)), levels)
+            continue
+        if not body.strip():
+            yield start + cut, body
+            continue
+        if not in_list and (body[:4] == "    " or body[:1] == "\t"):
+            continue
+        if _MD_LIST.match(body):
+            in_list = True
+        elif body[0] not in " \t":
+            in_list = False
+        yield start + cut, body
+
+
+def _in_span(spans: list[tuple[int, int]], starts: list[int], at: int) -> bool:
+    k = bisect.bisect_right(starts, at) - 1
+    return k >= 0 and at < spans[k][1]
+
+
+def _magic_md_pictures_in(line: str, definitions: dict):
+    """The pictures of one line the renderer draws as words: (start, end) of
+    each picture's target, and the (start, end) of each reference-style picture
+    that names one of the definitions."""
+    inline: list[tuple[int, int, bool]] = []
+    refs: list[str] = []
+    if "![" not in line:
+        return inline, refs
+    # escaped characters: the one after an odd run of backslashes
+    escaped = {m.end() for m in re.finditer(r"\\+", line) if len(m.group()) % 2}
+    # code spans: a run of backticks and the next run of the same length
+    spans: list[tuple[int, int]] = []
+    if "`" in line:
+        runs = []
+        for m in re.finditer(r"`+", line):
+            s, e = m.start(), m.end()
+            if s in escaped:
+                s += 1
+            if e > s:
+                runs.append((s, e))
+        nxt: dict[int, int] = {}
+        pairs = [-1] * len(runs)
+        for i in range(len(runs) - 1, -1, -1):
+            width = runs[i][1] - runs[i][0]
+            pairs[i] = nxt.get(width, -1)
+            nxt[width] = i
+        i = 0
+        while i < len(runs):
+            j = pairs[i]
+            if j < 0:
+                i += 1
+                continue
+            spans.append((runs[i][0], runs[j][1]))
+            i = j + 1
+    span_starts = [s for s, _e in spans]
+    closers = [m.start() for m in re.finditer(r"\]", line) if m.start() not in escaped]
+    parens: dict[int, int] | None = None
+    pos = 0
+    while True:
+        s = line.find("![", pos)
+        if s < 0:
+            break
+        if s in escaped:
+            pos = s + 1
+            continue
+        k = bisect.bisect_right(span_starts, s) - 1
+        if k >= 0 and s < spans[k][1]:
+            pos = spans[k][1]
+            continue
+        c = bisect.bisect_left(closers, s + 2)
+        if c >= len(closers):
+            break
+        close = closers[c]
+        after = line[close + 1:close + 2]
+        if after == "(" and close + 1 not in escaped:
+            if parens is None:
+                parens = {}
+                stack: list[int] = []
+                for m in re.finditer(r"[()]", line):
+                    if m.start() in escaped:
+                        continue
+                    if m.group() == "(":
+                        stack.append(m.start())
+                    elif stack:
+                        parens[stack.pop()] = m.start()
+            end = parens.get(close + 1, -1)
+            if end >= 0:
+                # a "[" before the picture with no "]" between draws the picture's
+                # label as a link's, so the picture is never drawn: it is inside a link
+                lo = closers[c - 1] + 1 if c else 0
+                at = line.rfind("[", lo, s)
+                while at >= 0 and (at in escaped or _in_span(spans, span_starts, at)):
+                    at = line.rfind("[", lo, at)
+                inline.append((close + 2, end, at >= 0))
+                pos = end + 1
+                continue
+        elif definitions and close - s - 2 <= _MD_NAME_MAX:
+            # a label longer than any definition's name can match none, so only
+            # a short one is looked at: the work stays in proportion to the text
+            label = line[s + 2:close]
+            name = label
+            if after == "[" and c + 1 < len(closers) and closers[c + 1] - close - 2 <= _MD_NAME_MAX:
+                name = line[close + 2:closers[c + 1]] or label
+            key = " ".join(name.split()).lower()
+            if key in definitions:
+                refs.append(definitions[key])
+        pos = s + 1
+    return inline, refs
+
+
+def _magic_md_drawn(target: str) -> bool:
+    """Whether the renderer draws this target as a picture of the board's own
+    (card-markdown.ts safeImageTarget): an address inside /uploads."""
+    value = target.strip()
+    if value.startswith("<") and value.endswith(">"):
+        value = value[1:-1].strip()
+    if not value or re.search(r"[\x00-\x1f\x7f\\]", value):
+        return False
+    try:
+        joined = urlparse(urljoin("http://facilitator.invalid/", value))
+    except ValueError:
+        return False
+    return joined.netloc == "facilitator.invalid" and joined.path.startswith("/uploads/") and joined.path != "/uploads/"
+
+
+def _magic_md_find(text: str) -> list[tuple[int, int, str]]:
+    """The web pictures of a markdown text, in order: (start, end, address) of
+    each target to be swapped for a kept copy. A picture the renderer would
+    print as raw link text and that this board cannot keep, an http address, a
+    data address or one written as a reference, refuses the box as _MagicRefused;
+    one that is not a web picture (an /uploads picture, a link, code) is left."""
+    lines = list(_magic_md_lines(text))
+    definitions: dict[str, str] = {}
+    for _at, line in lines:
+        if "]:" in line:
+            found = _MD_DEFINITION.match(line)
+            if found and _MD_WEB_SCHEME.match(found.group(2)):
+                definitions.setdefault(" ".join(found.group(1).split()).lower(), found.group(2))
+    swaps = []
+    for at, line in lines:
+        inline, refs = _magic_md_pictures_in(line, definitions)
+        if refs:
+            raise _MagicRefused(400, "a picture written as a reference cannot be shown; " + MAGIC_INLINE_ONLY)
+        for start, end, linked in inline:
+            target = line[start:end]
+            if _magic_md_drawn(target):
+                continue
+            if linked:
+                raise _MagicRefused(400, "a picture inside a link cannot be shown; put the link beside the picture, "
+                                         "not around it")
+            scheme = _MD_WEB_SCHEME.match(target)
+            kind = scheme.group(1).lower() if scheme else ""
+            if kind == "data:":
+                raise _MagicRefused(400, "a picture written as data cannot be shown; " + MAGIC_INLINE_ONLY)
+            if kind == "http://":
+                raise _MagicRefused(400, "only https addresses can be shown; " + MAGIC_INLINE_ONLY)
+            if not kind and not _MD_PROTOCOL_RELATIVE.match(target):
+                raise _MagicRefused(400, "only a picture at an https address can be shown; " + MAGIC_INLINE_ONLY)
+            one = _MD_PICTURE_TARGET.fullmatch(target)
+            if one is None:
+                raise _MagicRefused(400, "that picture's address is not one plain web address; " + MAGIC_INLINE_ONLY)
+            # the scheme in any case, or none (//host/...), is https: the same address, fetched once
+            address = one.group(1) or one.group(2)
+            swaps.append((at + start, at + end, "https://" + (address[8:] if kind else address[2:])))
+    return swaps
+
+
+def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[bytes, str]]:
+    """Each address fetched once, a few at a time, as an image box fetches its
+    picture: {address: (bytes, extension)}.
+    The pictures together may hold MAGIC_POST_BYTES and the fetching may take
+    MAGIC_POST_SECONDS, so the one post stays inside the wait of the agent
+    that sent it; a picture that cannot be fetched, is too large, is not a
+    picture or carries script, or any of these limits, is _MagicRefused."""
+    stop = threading.Event()
+    held = {"bytes": 0, "error": None}
+    lock = threading.Lock()
+
+    def fail(refused: _MagicRefused):
+        with lock:
+            held["error"] = held["error"] or refused
+        stop.set()
+        return held["error"]
+
+    def one(address: str) -> tuple[bytes, str]:
+        if stop.is_set():
+            raise held["error"] or _MagicRefused(502, "the pictures could not all be fetched")
+        try:
+            data, _host = _magic_web_picture(address, **fetching)
+            ext = _magic_picture_ext(data)
+            if ext is None:
+                raise _MagicRefused(415, "that is not a PNG, JPEG, GIF, WebP or SVG picture")
+            if ext == ".svg" and _SVG_SCRIPT.search(data):
+                raise _MagicRefused(415, "that SVG carries script")
+            with lock:
+                held["bytes"] += len(data)
+                over = held["bytes"] > MAGIC_POST_BYTES
+            if over:
+                raise _MagicRefused(
+                    413, f"the pictures in one box are larger than {MAGIC_POST_BYTES // (1024 * 1024)} MiB "
+                         "together; use fewer or smaller pictures")
+        except _MagicRefused as refused:
+            raise fail(refused)
+        return data, ext
+
+    out: dict[str, tuple[bytes, str]] = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=MAGIC_POST_PARALLEL)
+    try:
+        deadline = time.monotonic() + MAGIC_POST_SECONDS
+        futures = [(a, pool.submit(one, a)) for a in addresses]
+        for address, future in futures:
+            try:
+                out[address] = future.result(timeout=max(0.0, deadline - time.monotonic()))
+            except concurrent.futures.TimeoutError:
+                raise fail(_MagicRefused(
+                    502, f"fetching the pictures took more than {MAGIC_POST_SECONDS:g} seconds; "
+                         "use fewer pictures")) from None
+            except _MagicRefused as refused:
+                raise held["error"] or refused
+    finally:
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+    return out
+
+
+def _magic_picture_name(data: bytes, ext: str, address: str, taken: dict[str, str]) -> str:
+    """The name a fetched picture is kept under. It starts with a number made of
+    the picture's content hash, as an upload's name starts with its stamp, so the
+    pages cut it off and the button that saves the picture gives its own file
+    name; the same picture is found by that number, and a name already in
+    uploads for it, or already given in this post, is the one used again."""
+    digest = hashlib.sha256(data).hexdigest()
+    number = f"{int(digest[:15], 16):019d}"
+    if number in taken:
+        return taken[number]
+    try:
+        found = next(UPLOADS.glob(number + "-*"), None)
+    except OSError:
+        found = None
+    if found is not None:
+        taken[number] = found.name
+    else:
+        base = _upload_name(Path(unquote(urlparse(address).path)).stem)[-60:].strip() or "picture"
+        taken[number] = f"{number}-{base}{ext}"
+    return taken[number]
+
+
+def _magic_markdown_name(text: str, swaps: list[tuple[int, int, str]], got: dict[str, tuple[bytes, str]]):
+    """The text with each picture's address changed to /uploads/NAME, and the
+    (name, bytes) files to keep. Run while the pictures lock is held, so a
+    name looked for in uploads is the one the post keeps."""
+    taken: dict[str, str] = {}
+    names = {a: _magic_picture_name(data, ext, a, taken) for a, (data, ext) in got.items()}
+    out, last = [], 0
+    for start, end, address in swaps:
+        out += [text[last:start], "/uploads/" + quote(names[address])]
+        last = end
+    out.append(text[last:])
+    files = {names[a]: (names[a], data) for a, (data, _ext) in got.items()}
+    return "".join(out), list(files.values())
+
+
+def _magic_markdown_pictures(text: str, **fetching) -> tuple[str, list[tuple[str, bytes]]]:
+    """A markdown box's text with each picture that is an https address
+    (outside code) fetched once, as an image box fetches its picture, and its
+    address, and any title after it, changed to /uploads/NAME: the new text and
+    the (name, bytes) files to keep. A picture that cannot be fetched, is too
+    large, is not a picture or carries script, one the board cannot keep (an
+    http or data address, a reference, one inside a link), or too many pictures
+    at once, refuses the whole box as _MagicRefused, so no box is stored that
+    would show raw link text."""
+    swaps, got = _magic_markdown_fetch(text, **fetching)
+    return _magic_markdown_name(text, swaps, got)
+
+
+def _magic_markdown_fetch(text: str, **fetching):
+    """The swaps to make and the pictures fetched for them, {address: (bytes, extension)}."""
+    swaps = _magic_md_find(text)
+    got = _magic_fetch_pictures(list(dict.fromkeys(a for _s, _e, a in swaps)), **fetching) if swaps else {}
+    return swaps, got
+
+
+def _magic_keep_pictures(files: list[tuple[str, bytes]]) -> list[str]:
+    """The fetched pictures put in the board's uploads, each whole or not at
+    all (the way an upload is kept), and the names this call made new: a
+    picture already there under its hash is the same picture and is reused. A
+    failure takes away the files this call made, then raises."""
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    made: list[str] = []
+    try:
+        for name, data in files:
+            part = UPLOADS / f".{name}.{secrets.token_hex(4)}.part"
+            try:
+                with open(part, "wb", opener=_private_opener) as f:
+                    f.write(data)
+                try:
+                    os.link(part, UPLOADS / name)
+                    made.append(name)
+                except FileExistsError:
+                    pass
+            finally:
+                part.unlink(missing_ok=True)
+    except BaseException:
+        _magic_drop_pictures(made)
+        raise
+    return made
+
+
+def _magic_drop_pictures(names: list[str]) -> None:
+    """Pictures a post kept, taken away again because the post failed."""
+    for name in names:
+        with contextlib.suppress(OSError):
+            (UPLOADS / name).unlink()
+
+
 def _magic_one_address(body: bytes) -> str | None:
     """The body as one web address on one line, or None."""
     text = body.decode("utf-8", "replace").strip()
@@ -14271,7 +14639,7 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": "anyway is the reason the page is posted as it is, in a few words"}
     if len(anyway) > ANYWAY_MAX:
         return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
-    picture, host = None, None
+    picture, host, kept, held = None, None, [], False
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
     try:
@@ -14295,27 +14663,54 @@ def _post_magic(q: Query, body: bytes):
             if len(body) > MAX_TEXT_BODY:
                 return 413, {"error": "text and pages are limited to 1 MiB"}
             words = body.decode("utf-8", "replace").strip()
+            if kind == "markdown":
+                swaps, got = _magic_markdown_fetch(words)
+                if got:
+                    # from naming the pictures to the store or the cleanup, one post at a
+                    # time: a failed post then never takes a file another post reused
+                    _magic_pictures_lock.acquire()
+                    held = True
+                try:
+                    words, files = _magic_markdown_name(words, swaps, got)
+                    kept = _magic_keep_pictures(files)
+                except OSError as e:
+                    _error("magicfail", bid, reason=e.strerror or type(e).__name__)
+                    return 500, {"error": "the box could not be written"}
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
+    finally:
+        if held and not kept:
+            _magic_pictures_lock.release()
+            held = False
     # the cards a markdown box's words or a page names by [[title]], read from what
     # the agent sent (see card links in boxes): an agent's title that names no card
     # but is close to one is refused here, before the page check, which takes
-    # seconds, and before anything is kept
+    # seconds, and before anything is stored. A markdown box's pictures are kept by
+    # now, so a refusal here takes them away again, as any post that fails does
     titles, marked = [], set()
     if kind == "markdown":
         titles, marked = _card_ref_titles(words), _card_ref_new(words)
     elif kind == "html":
         titles, marked = _page_ref_scan(words)
     if titles and q.agent:
+        refused = None
         with _lock:
             box = _box(bid)
             if box is None:
-                return 400, {"error": "bad box"}
-            unsure = _unsure_titles(q, _card_refs_titles(box, titles, marked), words, box=box, marked=marked)
-        if unsure:
-            return 409, {"error": unsure + (" A script whose [[ ]] name no card takes data-box-links=\"off\"."
-                                            if kind == "html" else "")}
+                refused = 400, {"error": "bad box"}
+            else:
+                unsure = _unsure_titles(q, _card_refs_titles(box, titles, marked), words, box=box, marked=marked)
+                if unsure:
+                    refused = 409, {"error": unsure + (" A script whose [[ ]] name no card takes data-box-links=\"off\"."
+                                                       if kind == "html" else "")}
+        if refused:
+            try:
+                _magic_drop_pictures(kept)
+            finally:
+                if held:
+                    _magic_pictures_lock.release()
+            return refused
     if kind == "html":
         # an open board page draws the page at the widths it is shown at and
         # says what is wrong with it; the wait is outside the board's lock
@@ -14330,7 +14725,18 @@ def _post_magic(q: Query, body: bytes):
     # the host of a website or a web picture, never the rest of its address
     note = {"action": "open", "magic": kind, "bytes": len(body), "title_chars": len(title),
             **({"host": host} if host else {})}
-    return _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget, titles, marked, agent)
+    # a post that fails after its pictures were kept takes them away again
+    try:
+        result = _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget, titles, marked, agent)
+        if result[0] != 200:
+            _magic_drop_pictures(kept)
+    except BaseException:
+        _magic_drop_pictures(kept)
+        raise
+    finally:
+        if held:
+            _magic_pictures_lock.release()
+    return result
 
 
 def _magic_flag(q: Query, opened: bool):
@@ -15608,7 +16014,7 @@ SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
 SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put among a card's messages
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
-SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
+SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound", "silent")
 SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
 _SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
@@ -16638,6 +17044,46 @@ def _reminder_post(card: dict, sid: str) -> dict | None:
                  if isinstance(m.get("reminder"), dict) and m["reminder"].get("id") == sid), None)
 
 
+def _sched_set_silent(s: dict, silent: bool) -> None:
+    """A reminder set silent (true) or not: on its card the board posts no
+    agent reply that answers none of the person's words (_post_reply)."""
+    if silent:
+        s["silent"] = True
+    else:
+        s.pop("silent", None)
+
+
+def _silent_post(m: dict) -> bool:
+    """Whether a reminder's post carries the silent mark it was set with, kept on
+    the post so the last run of a reminder, which is removed before it is
+    claimed, stays silent."""
+    return isinstance(m.get("reminder"), dict) and m["reminder"].get("silent") is True
+
+
+def _held_reminders(box: dict, lane: str) -> list:
+    """The reminder posts the claim in force on the card holds."""
+    held = set(box.get("reminder_held") or []) if _state["busy"].get(lane) == box["id"] else set()
+    return [m for m in box.get("reminder_pending") or [] if m.get("mid") in held]
+
+
+def _silent_card(box: dict, lane: str = "") -> bool:
+    """Whether a reminder set silent is on the card, or the claim in force holds
+    a post of one."""
+    return (any(s.get("silent") is True for s in _card_schedules(box))
+            or any(_silent_post(m) for m in _held_reminders(box, lane)))
+
+
+def _answers_person(box: dict, lane: str) -> bool:
+    """Whether a reply on the card now answers the person's own words: the
+    claim in force handed over a message of theirs or one typed in the card's
+    widget, or a turn that posted nothing read some and left them for the next
+    reply (batch)."""
+    held = set(_state["claimed"][lane]) if _state["busy"].get(lane) == box["id"] else set()
+    return (any(m.get("mid") in held for m in box.get("pending") or [])
+            or bool(held and box.get("widget_held")) or bool(box.get("batch"))
+            or any(not _silent_post(m) for m in _held_reminders(box, lane)))
+
+
 def _schedule_out(s: dict, waiting: bool = False) -> dict:
     """One schedule as an agent reads it back."""
     tz = _sched_tz(s)
@@ -16659,6 +17105,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
         out["paused"] = True
     if _sched_sound(s) is not None:
         out["sound"] = _sched_sound(s)
+    if s.get("silent") is True:
+        out["silent"] = True
     if _a_time(s.get("last")):
         out["last"] = _sched_iso(s["last"], tz)
     if _a_time(s.get("lastDue")):
@@ -16744,7 +17192,11 @@ def _post_schedule(q: Query, text: str):
     sound, refused = _schedule_sound(asked)
     if refused:
         return refused
+    if "silent" in asked and not isinstance(asked["silent"], bool):
+        return 400, {"error": "silent is true, for a reminder whose runs never post on its card, or false"}
     if "after" in asked or "latest" in asked:
+        if "silent" in asked:
+            return 400, {"error": "a follow-up has no silent: it is for a reminder that goes off at a time"}
         return _post_followup(q, bid, asked, words)
     if "at" not in asked and "every" not in asked:
         return 400, {"error": 'say when: "at" for one time, or "every" to repeat'}
@@ -16761,10 +17213,10 @@ def _post_schedule(q: Query, text: str):
                            fixed="at" in asked and _sched_has_offset(asked["at"]))
     except ValueError as refused:
         return 400, {"error": str(refused)}
-    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound)
+    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound, asked.get("silent"))
 
 
-def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED):
+def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED, silent=None):
     """Keep a schedule worked out by _post_schedule, under the board's lock:
     the same request again is the one already kept. A sound named on it is
     not part of what makes two requests the same: the one kept takes the
@@ -16780,6 +17232,12 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
                  and s.get("until") == plan["until"] and s.get("count") == plan["count"]
                  and bool(s.get("fixed")) == plan["fixed"]), None)
     if same is not None:
+        if silent is not None and bool(same.get("silent")) != silent:
+            _sched_set_silent(same, silent)
+            if not _silent_card(box):
+                box.pop("silent_reply", None)   # taken away: what comes next posts
+            _op_here()
+            _save()
         if sound is not _SOUND_UNASKED and sound != _sched_sound(same):
             before = _history_record(box, same)
             _sched_set_sound(same, sound)
@@ -16800,6 +17258,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
     _sched_set_sound(rec, sound)
+    _sched_set_silent(rec, bool(silent))
     if plan["rule"]:
         rec["rule"], rec["anchor"] = plan["rule"], plan["first"]
     for name in ("until", "count"):
@@ -17234,6 +17693,10 @@ def _post_schedule_edit(q: Query, text: str):
             return 400, {"error": str(refused)}
         if sound is not _SOUND_UNASKED:
             change["sound"] = sound
+        if "silent" in asked:
+            if not isinstance(asked["silent"], bool):
+                return 400, {"error": "silent is true, for a reminder whose runs never post on its card, or false"}
+            change["silent"] = asked["silent"]
         answer = _run_state_request(_schedule_apply, q, seen, change, words, zone, now, asked)
         if answer is not None:
             return answer
@@ -17291,6 +17754,10 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
         s["text"] = words
     if "sound" in change:
         _sched_set_sound(s, change["sound"])
+    if "silent" in change:
+        _sched_set_silent(s, change["silent"])
+        if not _silent_card(box):
+            box.pop("silent_reply", None)   # taken away: what comes next posts
     plan = change["plan"]
     until, count = (plan["until"], plan["count"]) if plan else (change["until"], change["count"])
     if plan:
@@ -17350,6 +17817,8 @@ def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, n
     meta["by"] = s.get("by") if isinstance(s.get("by"), str) else ""
     meta["made"] = _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None
     meta["snoozed"] = _snooze_out(snoozed, tz, False) if snoozed else None
+    if s.get("silent") is True:
+        meta["silent"] = True
     return meta
 
 
@@ -19389,6 +19858,27 @@ def _post_reply(q: Query, text: str):
             return 409, {"error": "the card has had another reply since", "answered": True}
         if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(lane) == bid):
             return 409, {"error": "words wait on the card for its agent", "waiting": True}
+        # a card holding a reminder set silent takes no reply that answers none of
+        # the person's words: the reminder's own turn, a worker's result and an
+        # agent's own post are let go unposted, as a turn with no message is
+        # (/release), and the reminder counts as handled. The operator's report of
+        # an agent that could not start (report=) still lands
+        # a request for the person's OK (doing=1, steps=, alone=1) is for the person,
+        # so it posts; a claimless post is let go only while the card's last reply
+        # is still the one a quiet turn left (after the person's answer posts, a
+        # worker's result for it posts too); no mark means post
+        busy_here = _state["busy"].get(lane) == bid
+        last_reply = box.get("reply_id", "")
+        if (q.agent and not q.one("report") and "doing" not in q and "steps" not in q and not alone
+                and not _answers_person(box, lane)
+                and (_silent_card(box, lane) if busy_here else box.get("silent_reply") == last_reply)):
+            if busy_here:
+                status, said = _post_release(q, "")
+                if status != 200:
+                    return status, said
+            else:
+                _info("silenced", bid, chars=len(text))
+            return 200, {"ok": True, "posted": False, "silent": True}
         # the steps this reply takes: the card's owed ones, then the staged ones. A
         # stage the board does not hold refuses the reply, nothing stored
         staged_steps = None
@@ -19668,6 +20158,8 @@ def _post_release(q: Query, text: str):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         held = set(_state["claimed"][lane])
         words = any(m["mid"] in held for m in box["pending"])
+        if _silent_card(box, lane) and not _answers_person(box, lane):
+            box["silent_reply"] = box.get("reply_id", "")
         _release_claim(box, kept=True)
         if words and not _waiting(box) and (box.get("agent_ts") or box["replies"]):
             # the person's words were let go unanswered and nothing else waits: the card

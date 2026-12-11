@@ -29,10 +29,12 @@ server.py is found by walking up from this file, or by FACILITATOR_SERVER
 pointing straight at it.
 """
 
+import hashlib
 import http.client
 import importlib.util
 import io
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -40,6 +42,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 
 def _find_server():
@@ -287,6 +290,397 @@ class Websites(unittest.TestCase):
         finally:
             SERVER.MAGIC_IMAGE_MAX = real
         self.assertIsNone(SERVER._magic_picture_ext(b"<html>not a picture</html>"))
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+    def pictures(self, text, answers=None, **limits):
+        """_magic_markdown_pictures on made-up sites; (new text, files, the addresses asked)."""
+        site = Site(answers or {"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
+        new, files = SERVER._magic_markdown_pictures(text, resolve=lookup(PUBLIC), connect=site.connect)
+        return new, files, [url for url, _ip in site.asked]
+
+    def test_a_markdown_boxs_web_pictures_are_downloaded_once_and_kept(self):
+        png = self.PNG
+        gone = (404, "Content-Type: text/html", b"no")
+        text = ("![a goat](https://upload.example.org/Goat.png)\n"
+                "![again](<https://upload.example.org/Goat.png> \"title\")\n"
+                "![mine](/uploads/x.jpg) [a link](https://upload.example.org/gone.png)\n"
+                "```\n![fenced](https://upload.example.org/gone.png)\n```\n")
+        new, files, asked = self.pictures(text, {"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", png),
+                                                 "https://upload.example.org/gone.png": gone})
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0][1], png)
+        name = files[0][0]
+        self.assertEqual(name, f"{int(hashlib.sha256(png).hexdigest()[:15], 16):019d}-Goat.png")
+        self.assertEqual(new.count("![a goat](/uploads/" + name + ")"), 1)
+        self.assertIn("![again](/uploads/" + name + ")", new)
+        self.assertIn("![mine](/uploads/x.jpg) [a link](https://upload.example.org/gone.png)", new)
+        self.assertIn("![fenced](https://upload.example.org/gone.png)", new)
+        self.assertEqual(asked, ["https://upload.example.org/Goat.png"])
+        with tempfile.TemporaryDirectory() as tmp:
+            real = SERVER.UPLOADS
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            try:
+                self.assertEqual(SERVER._magic_keep_pictures(files), [name])
+                self.assertEqual((SERVER.UPLOADS / name).read_bytes(), png)
+                self.assertEqual([p.name for p in SERVER.UPLOADS.iterdir()], [name])
+            finally:
+                SERVER.UPLOADS = real
+
+    def test_a_markdown_box_with_a_bad_picture_is_refused_whole(self):
+        site = Site({"https://upload.example.org/gone.png": (404, "Content-Type: text/html", b"no"),
+                     "https://upload.example.org/page.png": (200, "Content-Type: text/html", b"<html>x</html>")})
+        fetch = dict(resolve=lookup(PUBLIC), connect=site.connect)
+        for text, status in [("![x](https://upload.example.org/gone.png)", 502),
+                             ("![x](https://upload.example.org/page.png)", 415),
+                             ("hi\n![x](https://192.168.1.1/p.png)", 400)]:
+            with self.assertRaises(SERVER._MagicRefused, msg=text) as caught:
+                SERVER._magic_markdown_pictures(text, **fetch)
+            self.assertEqual(caught.exception.status, status, text)
+
+    def test_finding_pictures_is_one_pass_over_the_text(self):
+        # the old pattern took 2 s for 40 KB of "![" and 8 s for 80 KB; each of these
+        # 1 MiB posts is now a fraction of a second, and another thread keeps running
+        mib = 1 << 20
+        odd = {"![": "![" * (mib // 2), "![a](": "![a](" * (mib // 5), "address": "![a](https://" + "a" * mib,
+               "lines": "![[[\n" * (mib // 5), "ticks": "![`" * (mib // 3), "escapes": "\\![" * (mib // 3),
+               "parens": "![a](" + "(" * mib, "closers": "![a" + "]" * mib}
+        ran, stop = [0], threading.Event()
+
+        def other():
+            while not stop.is_set():
+                ran[0] += 1
+                time.sleep(0.001)
+        thread = threading.Thread(target=other)
+        thread.start()
+        try:
+            for name, text in odd.items():
+                began = time.perf_counter()
+                SERVER._magic_md_find(text)
+                self.assertLess(time.perf_counter() - began, 1.5, name)
+        finally:
+            stop.set()
+            thread.join()
+        self.assertGreater(ran[0], 20, "another thread must keep running while the pictures are found")
+
+    def test_pictures_in_code_are_left_alone_and_never_fetched(self):
+        text = ("To show one write `![goat](https://upload.example.org/inline.png)` and ``![a](https://upload.example.org/two.png)``.\n"
+                "\n"
+                "    ![indented](https://upload.example.org/indent.png)\n"
+                "\t![tabbed](https://upload.example.org/tab.png)\n"
+                "\n"
+                "> ```\n"
+                "> ![quoted](https://upload.example.org/quote.png)\n"
+                "> ```\n"
+                "\n"
+                "~~~\n![tilde](https://upload.example.org/tilde.png)\n~~~\n"
+                "- item\n    ![in a list](https://upload.example.org/Goat.png)\n")
+        new, files, asked = self.pictures(text)
+        self.assertEqual(asked, ["https://upload.example.org/Goat.png"])
+        for name in ("inline", "two", "indent", "tab", "quote", "tilde"):
+            self.assertIn(f"https://upload.example.org/{name}.png", new)
+        self.assertNotIn("https://upload.example.org/Goat.png", new)
+        self.assertIn("![in a list](/uploads/", new)
+        self.assertEqual(SERVER._magic_md_find("a ``` b\n![x](https://upload.example.org/Goat.png)")[0][2],
+                         "https://upload.example.org/Goat.png", "three backticks in a line that is no fence are a code span")
+        self.assertEqual(len(SERVER._magic_md_find("> a\n![x](https://upload.example.org/Goat.png)")), 1,
+                         "the quote has ended")
+
+    def test_a_title_after_the_address_is_dropped(self):
+        for tail in (' "A title"', " 'A title'", " (A title)", "", "  \"x\" "):
+            for wrapped in ("https://upload.example.org/Goat.png", "<https://upload.example.org/Goat.png>"):
+                new, files, _asked = self.pictures(f"![a]({wrapped}{tail})")
+                self.assertEqual(new, "![a](/uploads/" + files[0][0] + ")", (wrapped, tail))
+        new, files, _asked = self.pictures("![a](https://upload.example.org/Goat.png) ok")
+        self.assertEqual(new, "![a](/uploads/" + files[0][0] + ") ok")
+        with self.assertRaises(SERVER._MagicRefused) as caught:
+            SERVER._magic_md_find("![a](https://upload.example.org/Goat.png and more)")
+        self.assertEqual(caught.exception.status, 400)
+
+    def test_the_pictures_of_a_post_are_fetched_four_at_a_time(self):
+        png, live, most, lock = self.PNG, [0], [0], threading.Lock()
+
+        class Slow:
+            def connect(self, host, ip, port, timeout):
+                class Conn:
+                    def request(self, method, path, headers=None):
+                        with lock:
+                            live[0] += 1
+                            most[0] = max(most[0], live[0])
+                        time.sleep(0.1)
+
+                    def getresponse(self):
+                        with lock:
+                            live[0] -= 1
+                        parsed, stream = headers("Content-Type: image/png"), io.BytesIO(png + os.urandom(8))
+                        return types.SimpleNamespace(status=200, headers=parsed, read=stream.read,
+                                                     getheader=lambda name, default=None: parsed.get(name, default))
+
+                    def close(self):
+                        pass
+                return Conn()
+        text = "\n".join(f"![p](https://upload.example.org/p{i}.png)" for i in range(12))
+        began = time.monotonic()
+        new, files = SERVER._magic_markdown_pictures(text, resolve=lookup(PUBLIC), connect=Slow().connect)
+        self.assertEqual(len(files), 12)
+        self.assertEqual(most[0], 4)
+        self.assertLess(time.monotonic() - began, 1.1, "twelve at 0.1 s each, four at once, not one after another")
+
+    def test_a_post_whose_pictures_are_too_large_or_too_slow_is_refused_in_words(self):
+        pictures = {f"https://upload.example.org/p{i}.png": (200, "Content-Type: image/png", self.PNG + bytes([i]) * 100)
+                    for i in range(3)}
+        text = "\n".join(f"![p]({a})" for a in pictures)
+        real = SERVER.MAGIC_POST_BYTES
+        SERVER.MAGIC_POST_BYTES = 250
+        try:
+            with self.assertRaises(SERVER._MagicRefused) as caught:
+                self.pictures(text, pictures)
+        finally:
+            SERVER.MAGIC_POST_BYTES = real
+        self.assertEqual(caught.exception.status, 413)
+        self.assertIn("together", caught.exception.words)
+        site = Site(pictures)
+        connect = site.connect
+
+        def slow(*a, **k):
+            time.sleep(0.5)
+            return connect(*a, **k)
+        real = SERVER.MAGIC_POST_SECONDS
+        SERVER.MAGIC_POST_SECONDS = 0.2
+        began = time.monotonic()
+        try:
+            with self.assertRaises(SERVER._MagicRefused) as caught:
+                SERVER._magic_markdown_pictures(text, resolve=lookup(PUBLIC), connect=slow)
+        finally:
+            SERVER.MAGIC_POST_SECONDS = real
+        self.assertEqual(caught.exception.status, 502)
+        self.assertIn("seconds", caught.exception.words)
+        self.assertLess(time.monotonic() - began, 0.45, "refused when the time is up, not when the pictures are")
+
+    def test_the_same_picture_is_one_file(self):
+        png = self.PNG
+        answers = {"https://upload.example.org/a.png": (200, "Content-Type: image/png", png),
+                   "https://upload.example.org/b.png": (200, "Content-Type: image/png", png)}
+        new, files, asked = self.pictures("![a](https://upload.example.org/a.png) ![b](https://upload.example.org/b.png)", answers)
+        self.assertEqual(len(files), 1, "two addresses of one picture are one file")
+        self.assertEqual(new.count("/uploads/" + files[0][0]), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            real = SERVER.UPLOADS
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            try:
+                self.assertEqual(SERVER._magic_keep_pictures(files), [files[0][0]])
+                again, files2, _asked = self.pictures("![a](https://upload.example.org/a.png)", answers)
+                self.assertEqual(again, "![a](/uploads/" + files[0][0] + ")")
+                self.assertEqual(SERVER._magic_keep_pictures(files2), [], "posting it again stores nothing new")
+                self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1)
+            finally:
+                SERVER.UPLOADS = real
+
+    def test_every_picture_the_renderer_would_print_as_text_is_fetched_or_refused_in_words(self):
+        new, files, asked = self.pictures("![a](HTTPS://upload.example.org/Goat.png) ![b](Https://upload.example.org/Goat.png)")
+        self.assertEqual(asked, ["https://upload.example.org/Goat.png"], "any case of https is one address, fetched once")
+        self.assertEqual(new.count("/uploads/" + files[0][0]), 2)
+        refused = {
+            "![a](http://upload.example.org/Goat.png)": "only https addresses",
+            "![a](HTTP://upload.example.org/Goat.png)": "only https addresses",
+            "![a](<http://upload.example.org/Goat.png> \"t\")": "only https addresses",
+            "![a](data:image/png;base64,iVBORw0KGgo=)": "as data",
+            "![a](DATA:image/png;base64,iVBORw0KGgo=)": "as data",
+            "![a][goat]\n\n[goat]: https://upload.example.org/Goat.png": "as a reference",
+            "![goat][]\n[goat]: <https://upload.example.org/Goat.png>": "as a reference",
+            "![Goat]\n[GOAT]: https://upload.example.org/Goat.png": "as a reference",
+        }
+        for text, words in refused.items():
+            with self.assertRaises(SERVER._MagicRefused, msg=text) as caught:
+                SERVER._magic_md_find(text)
+            self.assertEqual(caught.exception.status, 400, text)
+            self.assertIn(words, caught.exception.words, text)
+            self.assertIn("inline as an https address", caught.exception.words, text)
+        # left alone: not pictures, or no web picture
+        for text in ("[goat]: https://upload.example.org/Goat.png\n[a link][goat]", "![mine](/uploads/x.png)",
+                     "![a][nothing]", "[x](data:text/plain,hi)", "```\n![a](data:image/png;base64,AA==)\n```",
+                     "`![a](http://example.org/a.png)`"):
+            self.assertEqual(SERVER._magic_md_find(text), [], text)
+
+    def test_an_escaped_picture_is_not_a_picture(self):
+        text = "\\![a](https://upload.example.org/Goat.png)"
+        new, files, asked = self.pictures(text)
+        self.assertEqual((new, files, asked), (text, [], []))
+        self.assertEqual(len(SERVER._magic_md_find("\\\\![a](https://upload.example.org/Goat.png)")), 1,
+                         "a backslash that is itself escaped escapes nothing")
+
+    def test_a_post_that_fails_leaves_no_file_in_uploads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = SERVER.UPLOADS
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            try:
+                # a failed write of the second file takes the first away
+                with self.assertRaises(OSError):
+                    SERVER._magic_keep_pictures([("a" * 32 + ".png", self.PNG), ("b" * 300 + ".png", self.PNG)])
+                self.assertEqual(list(SERVER.UPLOADS.iterdir()), [])
+                # a file the post found already there stays when the post fails
+                SERVER._magic_keep_pictures([("c" * 32 + ".png", self.PNG)])
+                made = SERVER._magic_keep_pictures([("c" * 32 + ".png", self.PNG), ("d" * 32 + ".png", self.PNG)])
+                self.assertEqual(made, ["d" * 32 + ".png"])
+                SERVER._magic_drop_pictures(made)
+                self.assertEqual([p.name for p in SERVER.UPLOADS.iterdir()], ["c" * 32 + ".png"])
+            finally:
+                SERVER.UPLOADS = real
+
+    def test_a_post_the_card_refuses_after_its_pictures_were_kept_takes_them_away(self):
+        site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
+        real = SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._run_state_request
+        query = SERVER.Query(box=["0"], kind=["markdown"])
+        with tempfile.TemporaryDirectory() as tmp:
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            SERVER._box = lambda bid: {}
+            fetch = real[1]
+            SERVER._magic_markdown_fetch = lambda text: fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
+            try:
+                for answer in ((400, {"error": "bad box"}), (500, {"error": "the box could not be written"})):
+                    SERVER._run_state_request = lambda *a, answer=answer: answer
+                    self.assertEqual(SERVER._post_magic(query, b"![a](https://upload.example.org/Goat.png)"), answer)
+                    self.assertEqual(list(SERVER.UPLOADS.iterdir()), [], answer)
+
+                def broken(*a):
+                    raise RuntimeError("the save failed")
+                SERVER._run_state_request = broken
+                with self.assertRaises(RuntimeError):
+                    SERVER._post_magic(query, b"![a](https://upload.example.org/Goat.png)")
+                self.assertEqual(list(SERVER.UPLOADS.iterdir()), [])
+                SERVER._run_state_request = lambda *a: (200, {"ok": True})
+                self.assertEqual(SERVER._post_magic(query, b"![a](https://upload.example.org/Goat.png)"), (200, {"ok": True}))
+                self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1)
+            finally:
+                SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._run_state_request = real
+
+    def test_a_page_with_a_web_picture_and_a_bad_card_title_is_refused_and_keeps_no_picture(self):
+        site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
+        real = (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
+                SERVER._card_refs_titles, SERVER._run_state_request)
+        stored = []
+        with tempfile.TemporaryDirectory() as tmp:
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            SERVER._box = lambda bid: {}
+            fetch = real[1]
+            SERVER._magic_markdown_fetch = lambda text: fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
+            SERVER._card_refs_titles = lambda box, titles, marked: {}
+            SERVER._run_state_request = lambda *a: stored.append(a) or (200, {"ok": True})
+            body = b"![a](https://upload.example.org/Goat.png)\n\nSee [[A card nobody has]]."
+            try:
+                for words, status in (("[[A card nobody has]] is close to another.", 409), ("", 200)):
+                    SERVER._unsure_titles = lambda *a, **k: words
+                    query = SERVER.Query(box=["0"], kind=["markdown"])
+                    query.agent = True
+                    answer = SERVER._post_magic(query, body)
+                    self.assertEqual(answer[0], status, answer)
+                    self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1 if status == 200 else 0, answer)
+                    self.assertEqual(len(stored), 1 if status == 200 else 0)
+                    # the pictures lock was let go either way
+                    self.assertTrue(SERVER._magic_pictures_lock.acquire(timeout=1))
+                    SERVER._magic_pictures_lock.release()
+                    if status == 200:
+                        break
+            finally:
+                (SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._unsure_titles,
+                 SERVER._card_refs_titles, SERVER._run_state_request) = real
+
+    def test_reference_labels_and_deep_quotes_are_found_in_one_pass(self):
+        # with a reference definition in the post, a label was cut out and looked up for each "![";
+        # 100 KB took 2 s and 1 MiB 57 s. A label longer than any name is no longer looked at.
+        mib, d = 1 << 20, "[g]: https://a.org/x.png\n"
+        odd = {"shared ]": d + "![" * (mib // 2 - 16) + "]x", "][ run": d + "![" * (mib // 4 - 16) + "][" + "a" * (mib // 2),
+               "short labels": d + "![a][b]" * (mib // 7), "quotes": "> " * (mib // 2 - 1) + "x",
+               "fenced quotes": "> ```\n" + "> " * (mib // 4) + "![a](https://upload.example.org/Goat.png)\n"}
+        for name, text in odd.items():
+            began = time.perf_counter()
+            SERVER._magic_md_find(text)
+            self.assertLess(time.perf_counter() - began, 1.0, name)
+        with self.assertRaises(SERVER._MagicRefused):
+            SERVER._magic_md_find(d + "![a][g] ![" + "x" * 2000 + "][g]")
+        self.assertEqual(SERVER._magic_md_find(d + "![" + "x" * 1000 + "][g]"), [], "a label no definition can have")
+
+    def test_a_failed_post_never_takes_a_file_another_post_reused(self):
+        site = Site({"https://upload.example.org/Goat.png": (200, "Content-Type: image/png", self.PNG)})
+        fetch = SERVER._magic_markdown_fetch
+        stored, a_in_store, b_started = threading.Event(), threading.Event(), threading.Event()
+        real = SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._run_state_request
+        results = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            SERVER._box = lambda bid: {}
+            SERVER._magic_markdown_fetch = lambda text: fetch(text, resolve=lookup(PUBLIC), connect=site.connect)
+
+            def run(*args):
+                if args[1] == "a":
+                    a_in_store.set()
+                    b_started.wait(2)
+                    time.sleep(0.2)   # post B reaches its pictures while A is still storing
+                    return 400, {"error": "bad box"}
+                return 200, {"ok": True}
+            SERVER._run_state_request = lambda fn, bid, *a: run(fn, bid, *a)
+            try:
+                def post(bid):
+                    results[bid] = SERVER._post_magic(SERVER.Query(box=[bid], kind=["markdown"]),
+                                                      b"![a](https://upload.example.org/Goat.png)")
+                first = threading.Thread(target=post, args=("a",))
+                first.start()
+                a_in_store.wait(2)
+                second = threading.Thread(target=post, args=("b",))
+                second.start()
+                b_started.set()
+                first.join(5)
+                second.join(5)
+                self.assertEqual(results["a"][0], 400)
+                self.assertEqual(results["b"], (200, {"ok": True}))
+                self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1, "the picture the stored post shows is there")
+            finally:
+                SERVER.UPLOADS, SERVER._magic_markdown_fetch, SERVER._box, SERVER._run_state_request = real
+        self.assertFalse(SERVER._magic_pictures_lock.locked())
+
+    def test_every_picture_target_the_renderer_would_not_draw_is_fetched_or_refused(self):
+        new, files, asked = self.pictures("![a](//upload.example.org/Goat.png) ![b](<//upload.example.org/Goat.png> 'x')")
+        self.assertEqual(asked, ["https://upload.example.org/Goat.png"], "protocol-relative is https")
+        self.assertEqual(new.count("/uploads/" + files[0][0]), 2)
+        for text in ("![a](Goat.png)", "![a](../pics/Goat.png)", "![a](ftp://upload.example.org/Goat.png)",
+                     "![a](mailto:x@y.org)", "![a]()", "![a](#top)", "![a](/pics/Goat.png)"):
+            with self.assertRaises(SERVER._MagicRefused, msg=text) as caught:
+                SERVER._magic_md_find(text)
+            self.assertEqual(caught.exception.status, 400, text)
+            self.assertIn("https address", caught.exception.words, text)
+        for text in ("[![a](https://upload.example.org/Goat.png)](https://example.org/page)",
+                     "see [a ![a](https://upload.example.org/Goat.png)](https://example.org/page)"):
+            with self.assertRaises(SERVER._MagicRefused, msg=text) as caught:
+                SERVER._magic_md_find(text)
+            self.assertIn("inside a link", caught.exception.words)
+            self.assertIn("beside the picture", caught.exception.words)
+        for text in ("![mine](/uploads/x.png)", "![mine](uploads/x.png)", "![mine](<../uploads/x.png>)",
+                     "[1] ![a](/uploads/x.png)", "[a link](https://example.org) and `[` ![a](/uploads/x.png)",
+                     "[a](https://example.org) ![a](/uploads/x.png)"):
+            self.assertEqual(SERVER._magic_md_find(text), [], text)
+        self.assertEqual(len(SERVER._magic_md_find("[1] ![a](https://upload.example.org/Goat.png)")), 1,
+                         "a bracket already closed does not make a link")
+
+    def test_a_fetched_picture_keeps_its_own_name_for_the_download_and_is_found_by_its_hash(self):
+        png = self.PNG
+        answers = {"https://upload.example.org/330px-Closeup_goat_portrait.jpg": (200, "Content-Type: image/png", png),
+                   "https://upload.example.org/other%20name.png": (200, "Content-Type: image/png", png)}
+        new, files, _asked = self.pictures("![a](https://upload.example.org/330px-Closeup_goat_portrait.jpg)", answers)
+        name = files[0][0]
+        self.assertRegex(name, r"^\d{19}-330px-Closeup_goat_portrait\.png$")
+        # the pages cut a leading 13 to 19 digits and "-" off a name, as for an upload's stamp
+        self.assertEqual(re.sub(r"^\d{13,19}-", "", name), "330px-Closeup_goat_portrait.png")
+        with tempfile.TemporaryDirectory() as tmp:
+            real = SERVER.UPLOADS
+            SERVER.UPLOADS = Path(tmp) / "uploads"
+            try:
+                SERVER._magic_keep_pictures(files)
+                again, files2, _asked = self.pictures("![b](https://upload.example.org/other%20name.png)", answers)
+                self.assertEqual(again, "![b](/uploads/" + quote(name) + ")", "the same picture, under the name it has")
+                self.assertEqual(SERVER._magic_keep_pictures(files2), [])
+                self.assertEqual(len(list(SERVER.UPLOADS.iterdir())), 1)
+            finally:
+                SERVER.UPLOADS = real
 
 
 class Check(unittest.TestCase):

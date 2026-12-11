@@ -140,15 +140,15 @@ class Scrubber:
         value = self.pieces(CONVERSATION.sub(self.stand_in, value))
         value = self._put(EMAIL, "person@example.com", "email", value)
         value = self._put(TOKENS, "<token>", "token", value)
+        if len(self.folder) > 1:
+            n = value.count(self.folder)
+            value = value.replace(self.folder, SCRATCH)
+            self._count("scratch folder", n)
         value = self._put(USER_TEMP, "/var/folders/xx/person/", "temporary folder", value)
         for word in self.words:
             n = value.count(word)
             value = value.replace(word, HIDDEN)
             self._count("named", n)
-        if len(self.folder) > 1:
-            n = value.count(self.folder)
-            value = value.replace(self.folder, SCRATCH)
-            self._count("scratch folder", n)
         if self.home and self.home != "/":
             n = value.count(self.home)
             value = value.replace(self.home, "/Users/person")

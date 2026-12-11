@@ -2720,15 +2720,79 @@ function composeLine(id: string | null | undefined){
   composeMemo[key] = { n, line };
   return line;
 }
+// each plain field's uncut line, and the fields already watched for a change of width
+const composeWhole = new WeakMap<HTMLTextAreaElement, string>();
+const composeWatched = new WeakSet<HTMLTextAreaElement>();
 // the card's box takes the line the card stands at, in the plain field and in the
 // editor that may be standing in for it. el is the page's object for the card,
 // with its ta and its field. a box already showing it is left alone, so a page
 // can ask on every reading
 function composeShow(id: string, el: Partial<CardParts>){
   const line = composeLine(id);
-  if (!el.ta || el.ta.placeholder === line) return;
+  if (!el.ta) return;
+  // a field the page has placed holds its uncut line; one it has not yet is compared as it stands
+  const kept = composeWhole.get(el.ta);
+  if (kept === line || (kept === undefined && el.ta.placeholder === line)) return;
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
-  else el.ta.placeholder = line;
+  else composePlace(el.ta, line);
+}
+// Chrome draws no ellipsis on a plain textarea's placeholder (text-overflow is ignored on
+// ::placeholder), so a line longer than the field was cut through a letter. The line is set in IBM
+// Plex Mono, every letter 0.6 em wide, so the cut is worked out here: the letters that fit, the last
+// cell the ellipsis. Safari draws its own, so the phone's field keeps the whole line
+const COMPOSE_CELL = 0.6;
+function composeCut(line: string, cells: number){
+  const letters = Array.from(line);
+  if (cells < 2 || letters.length <= cells) return line;
+  return letters.slice(0, cells - 1).join("").trimEnd() + "\u2026";
+}
+// the whole letters a plain field's row holds: its width less its side padding, over a cell. 0 when
+// the field is not on show (no width to cut to)
+function composeCells(ta: HTMLTextAreaElement){
+  const width = ta.clientWidth;
+  if (!width) return 0;
+  const css = getComputedStyle(ta);
+  const room = width - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0);
+  // the size the joke is drawn at: the small card draws its line smaller than the field's own text
+  const size = parseFloat(getComputedStyle(ta, "::placeholder").fontSize) || parseFloat(css.fontSize) || 0;
+  return size > 0 && room > 0 ? Math.floor(room / (size * COMPOSE_CELL) + 1e-6) : 0;
+}
+// the line as the plain field shows it: whole where the page's engine cuts it itself
+function composeFit(ta: HTMLTextAreaElement, line: string){
+  if (typeof navigator === "undefined" || !/Chrome\/|Chromium\//.test(navigator.userAgent || "")) return line;
+  const cells = composeCells(ta);
+  return cells ? composeCut(line, cells) : line;
+}
+// the plain fields cut again when the window is resized, which is also what a change of the text
+// size sends (textSizeApply), since that moves the cell without moving the field's width
+const composeFields = new Set<WeakRef<HTMLTextAreaElement>>();
+let composeResizing = false;
+function composeRefit(ta: HTMLTextAreaElement){
+  const whole = composeWhole.get(ta);
+  if (whole == null) return;
+  const cut = composeFit(ta, whole);
+  if (ta.placeholder !== cut) ta.placeholder = cut;
+}
+// a plain field takes the card's line: the uncut line is kept here (composeShow compares against
+// it), the cut one is the placeholder, and it is cut again whenever the field's width or the
+// text size changes
+function composePlace(ta: HTMLTextAreaElement, line: string){
+  composeWhole.set(ta, line);
+  composeRefit(ta);
+  if (composeWatched.has(ta)) return;
+  composeWatched.add(ta);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => composeRefit(ta)).observe(ta);
+  if (typeof WeakRef !== "function" || typeof window.addEventListener !== "function") return;
+  composeFields.add(new WeakRef(ta));
+  if (composeResizing) return;
+  composeResizing = true;
+  window.addEventListener("resize", () => {
+    for (const ref of composeFields) {
+      const field = ref.deref();
+      if (field) composeRefit(field);
+      else composeFields.delete(ref);
+    }
+  });
 }
 // the sends of this page that moved a line at the press and have not been stepped back (an
 // item of the sent panel on the Mac board, an operation on the phone): a send is stepped back
@@ -5833,7 +5897,9 @@ function seatSquare(ta: HTMLElement, square: HTMLElement){
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
   if (!lh || !ta.getBoundingClientRect().height) return;
-  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
+  // the row's spare under its letters (the floor's, --row-spare) is padding taken back by a negative margin
+  const back = -(parseFloat(cs.marginBottom) || 0);
+  square.style.marginBottom = (pb - back + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
@@ -6268,8 +6334,13 @@ function dropBand(node: HTMLElement){
   // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
   // fade then only softens the edge, no deeper than the box's own bottom padding
   let depth = (node._dfade || 0) + (node._dair || 0);
-  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node))
-    depth = Math.min(depth, parseFloat(getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node).paddingBottom) || 0);
+  // and no deeper than 5 px (more draws the caret's own line pale on the Mac). the phone's row spare
+  // lies under the card's edge, taken back by a negative bottom margin, so it is added to the 5
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node)){
+    const own = getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node);
+    const spare = Math.max(0, -(parseFloat(own.marginBottom) || 0));
+    depth = Math.min(depth, parseFloat(own.paddingBottom) || 0, 5 + spare);
+  }
   const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
   if (down === node._down2) return;
   node._down2 = down;
@@ -10849,6 +10920,8 @@ function footRun(panel: AnsweredPanel, on: boolean, from?: number, to?: number, 
   const band = m.band;
   const low = Math.floor(Math.min(band, band + (to! - from!) / k!));
   wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");
+  wrap.style.setProperty("--foot-fade-top", getComputedStyle(view).getPropertyValue("--fd-top"));
+  wrap.style.setProperty("--foot-fade-half", getComputedStyle(view).getPropertyValue("--fd-half"));
   view.style.setProperty("--foot-cut", Math.max(0, low) + "px");
   box.footRun = { band, end: m.end };
   panel.footBox = box;
@@ -10859,7 +10932,11 @@ function footEnd(box: FootBox){
   box.footRun = null;
   box.classList.remove("footrun");
   const wrap = box.querySelector<HTMLElement>(".pendwrap"), view = box.querySelector<HTMLElement>(".replyview");
-  if (wrap) wrap.style.removeProperty("--foot-air");
+  if (wrap){
+    wrap.style.removeProperty("--foot-air");
+    wrap.style.removeProperty("--foot-fade-top");
+    wrap.style.removeProperty("--foot-fade-half");
+  }
   if (view) view.style.removeProperty("--foot-cut");
 }
 // a reader at the very end of the answer comes down with a bubble being cut back, as the browser

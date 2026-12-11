@@ -398,6 +398,7 @@ function watchBand(el: CardParts){
   // once it stops
   let lastBand: number | null = null;
   const write = () => {
+    footLeft(el.replyview);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap));
     if (band !== lastBand){ lastBand = band; el.box.style.setProperty("--boxband", band + "px"); }
   };
@@ -431,7 +432,19 @@ function watchBand(el: CardParts){
 // the read is kept on the node once it lands, but never an empty read: the value
 // is written on the shown card and a card is built before it is shown, so the
 // first read on a fresh card comes back with nothing and has to be taken again
+// how much of the answer is left to scroll, written back on its scroller as --foot-left, whole pixels and held
+// at 120: the fade at the answer's foot may not reach over the last line (the ramp's cap in this sheet,
+// --fd-cap), and the last line is only on its resting place once nothing is left to scroll, so close to the
+// end the fade shortens with what is left, a pixel for a pixel (the desktop's rule, index.html footLeft)
+function footLeft(node: HTMLElement){
+  if (!node.classList.contains("replyview")) return;
+  const left = Math.min(120, Math.max(0, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)));
+  if (left === node._left) return;
+  node._left = left;
+  node.style.setProperty("--foot-left", left + "px");
+}
 function riseBand(node: HTMLElement){
+  footLeft(node);
   if (!node._fade){
     const fade = parseFloat(getComputedStyle(node).getPropertyValue("--replyfade")) || 0;
     if (fade) node._fade = fade;
@@ -581,7 +594,7 @@ function makeBox(b: PhoneBox){
   const compose = h("div", "compose");
   const ta = h("textarea");
   ta.rows = 1;
-  ta.placeholder = composeLine(b.id);
+  composePlace(ta, composeLine(b.id));
   // the mark the caret-reveal blink and the per-keystroke re-arm read, so
   // whichever field is focused, this plain one or the editor content standing in
   // for it, is the one the reveal is kept off. the editor marks its content too
