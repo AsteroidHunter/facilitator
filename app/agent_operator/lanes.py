@@ -1137,6 +1137,19 @@ out. A worker that failed for any other reason (overload, a usage limit, an erro
 of its own) ends as any other does, and one the person or the agent stopped stays
 stopped.
 
+A Gemini orchestrator's subagents (agy, acp.py's subagent_call) are workers of the same
+record, tied to a card the same way (the board is asked for the card the agent named when
+the call that starts one is seen, by the code name its brief opens with), kept green and
+listed in the record and the handoff while they run, and shown as a worker's steps and
+requests are. agy keeps the orchestrator's turn open until the subagent reports back, so
+the subagent ends with the turn, and what the agent writes then is the turn's reply, posted
+on the turn's card (the worker's own card when it is that one): an agy worker's end then makes
+no result of its own and sends the agent no message (_worker_ended). One tied to another card
+than its turn's, or started in a message with no card, stays green there while it runs and ends
+as any worker does: the agent is told of it once it is quiet, and what it writes is posted on
+the worker's card. A message that reaches the agent meanwhile
+is held until the turn ends (agents.py, one_turn).
+
 The card a subagent is for. An agent starts a subagent for a card it is not
 answering, or in a model cycle, which has no card: so it names the card first,
 with one call inside its turn (POST /worker-card with its project, the card, its
@@ -2432,7 +2445,8 @@ class Orchestrator:
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
                           on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
                           on_subagent=self._subagent_started, on_correction=self._corrected,
-                          one_turn=bool((self.table.get(self.agent) or {}).get("one_turn")))
+                          one_turn=bool((self.table.get(self.agent) or {}).get("one_turn")),
+                          subagent_call=(self.table.get(self.agent) or {}).get("subagent_call"))
 
     def _corrected(self, line):
         """Claude Code's own list or state, or Codex's own word, set a count right (acp.Client.reconcile): one line in
@@ -5604,7 +5618,17 @@ class Orchestrator:
         # whether its end has a result to post is settled before the record is written, and the result kept before,
         # so the record lists the worker as ended until that result settles (_record_workers)
         why, result = None, None
-        if gone is not None and gone.get("kind") == "thread":
+        agy_tag = info.get("tag")
+        if (gone or info).get("kind") == "agy" and self._answers(agy_tag) \
+                and agy_tag.card == self._card_for(key, (gone or info).get("id") or info.get("task"), agy_tag, wait=False):
+            # an agy worker ends with the turn that waited for it (acp.Client._agy_ended), and what the agent writes
+            # in that turn is the turn's reply, posted on the turn's card: the worker's card when it is that one.
+            # Nothing more is told to the agent about its end, so no message that nobody typed is sent to agy for
+            # it. A worker tied to another card than its turn's, or started in a message with no card, takes the
+            # ordinary path below, so its report is told to the agent and posted on its own card
+            why = "an agy worker ended with its turn, whose reply is posted on the card, so nothing more is posted for it (lane %s)" % self.lane
+            self._note_stopped(key, (gone or {}).get("id") or info.get("id"), status in STOPPED)
+        elif gone is not None and gone.get("kind") == "thread":
             why = ""    # a Codex subagent: its result comes through late work (_late), which leaves one stopped for
                         # the handoff with its note unposted, as for any step it started. Its thread is the same for
                         # every run, so its last end says whether it was stopped
@@ -11400,6 +11424,8 @@ class Lanes:
         of a start from one (_start_from, Orchestrator.start), wake the notes
         of the message that wakes it and notes, with no such message, the ones
         its first card's message carries."""
+        if not agent and lane in agents.gemini_trial(self.folder):
+            agent = "gemini"
         self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()

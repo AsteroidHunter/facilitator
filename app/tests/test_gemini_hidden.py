@@ -37,6 +37,7 @@ sys.path.insert(0, str(APP / "agent_operator"))
 import agent_names  # noqa: E402
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
+import lanes  # noqa: E402
 
 WORDS = re.compile(r"gemini|antigravity|\bagy\b", re.I)
 
@@ -153,6 +154,63 @@ class Listed(unittest.TestCase):
         self.assertEqual(agents.unanswered(agents.KNOWN), ["claude", "codex"])
         self.assertEqual(agents.wanted_names(agents.KNOWN, self.root / "operator"), ["claude", "codex"])
         self.assertEqual(agents.wanted_names(agents.KNOWN, None), ["claude", "codex"])
+
+
+class Trial(unittest.TestCase):
+    """The one switch that reaches Gemini while it is off for everyone: a project id listed in
+    agents/gemini-trial.json of the operator folder. Nothing writes the file."""
+
+    class Reached(Exception):
+        pass
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="gemini-trial-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.root), ignore_errors=True)
+
+    def listing(self, text):
+        (self.root / "agents").mkdir(exist_ok=True)
+        (self.root / "agents" / "gemini-trial.json").write_text(text)
+
+    def started_as(self, lane, agent=None):
+        """The agent the start asks its copies for (the first thing Lanes._start does with it)."""
+        seen = []
+        holder = mock.Mock()
+        holder.folder = self.root
+
+        def await_copies(named):
+            seen.append(named)
+            raise self.Reached()
+        holder._await_copies = await_copies
+        with self.assertRaises(self.Reached):
+            lanes.Lanes._start(holder, lane, agent, "", str(self.root), None)
+        return seen[0]
+
+    def test_a_listed_project_starts_on_gemini_and_no_other_does(self):
+        self.listing('["abc", "def"]')
+        self.assertEqual(agents.gemini_trial(self.root), ["abc", "def"])
+        self.assertEqual(self.started_as("abc"), "gemini")
+        self.assertEqual(self.started_as("def"), "gemini")
+        self.assertIsNone(self.started_as("other"))
+
+    def test_a_named_agent_is_kept_even_for_a_listed_project(self):
+        self.listing('["abc"]')
+        self.assertEqual(self.started_as("abc", "claude"), "claude")
+
+    def test_with_no_file_or_an_odd_one_nothing_changes(self):
+        self.assertEqual(agents.gemini_trial(self.root), [])
+        self.assertEqual(agents.gemini_trial(None), [])
+        self.assertIsNone(self.started_as("abc"))
+        for odd in ("", "not json", "{}", '"abc"', "null", "7", '{"abc": true}'):
+            self.listing(odd)
+            self.assertEqual(agents.gemini_trial(self.root), [], odd)
+            self.assertIsNone(self.started_as("abc"), odd)
+        self.listing('["abc", 7, null, "", ["x"]]')
+        self.assertEqual(agents.gemini_trial(self.root), ["abc"])
+
+    def test_it_changes_nothing_else_while_gemini_is_off(self):
+        self.listing('["abc"]')
+        self.assertNotIn("gemini", agents.CHOICE)
+        self.assertEqual(agents.wanted_names(agents.KNOWN, self.root), ["claude", "codex"])
 
 
 if __name__ == "__main__":
