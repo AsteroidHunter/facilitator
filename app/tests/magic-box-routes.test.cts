@@ -174,6 +174,29 @@ test("a markdown box with a picture at a private address is refused and leaves t
   assert.deepEqual((await card("0"))!.magic, before!.magic);
 });
 
+test("a markdown box with a picture the board cannot keep is refused in words, leaves the box as it was and keeps no file", async () => {
+  const before = await card("0");
+  const uploads = path.join(board.data, "uploads");
+  const held = async () => (await readdir(uploads).catch(() => [])).sort();
+  const had = await held();
+  const cases: [string, string][] = [
+    ["![a](http://upload.example.org/goat.png)", "only https addresses"],
+    ["![a](DATA:image/png;base64,iVBORw0KGgo=)", "as data"],
+    ["![a][g]\n\n[g]: https://upload.example.org/goat.png", "as a reference"],
+    ["![a](https://192.168.1.1/a.png)\n![b](https://upload.example.org/b.png)", ""],
+  ];
+  for (const [words, said] of cases) {
+    const answer = await json(await open("0", "markdown", words));
+    assert.equal(answer.status, 400, words);
+    assert.match(answer.body.error, new RegExp(said), words);
+    if (said) assert.match(answer.body.error, /inline as an https address/);
+  }
+  assert.deepEqual(await held(), had);
+  assert.deepEqual((await card("0"))!.magic, before!.magic);
+  const left = await json(await open("0", "markdown", "no picture here: `![a](https://example.org/a.png)` and \\![b](https://example.org/b.png)\n\n    ![c](https://example.org/c.png)"));
+  assert.equal(left.status, 200, "pictures in code or escaped are not fetched");
+});
+
 test("the transcript says a box was opened and closed, never what it held", async () => {
   await open("0", "markdown", "a secret plan", "&title=Secret");
   await fetch(`${board.origin}/magic/close?box=0`, { method: "POST" });

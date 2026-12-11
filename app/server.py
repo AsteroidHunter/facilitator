@@ -2707,6 +2707,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import bisect
+import concurrent.futures
 import contextlib
 import contextvars
 import datetime
@@ -14073,60 +14075,293 @@ def _magic_web_picture(text: str, **fetching) -> tuple[bytes, str]:
     return data, host
 
 
-# a picture in a markdown box: ![alt](https://address), the address bare or in <>, with
-# one optional title. Parentheses inside an address (Wikipedia names have them) are kept.
-_MAGIC_MD_PICTURE = re.compile(
-    r"(!\[[^\]\n]*\]\(\s*<?)(https://(?:[^\s()<>]|\([^\s()<>]*\))+)(>?(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\))")
-_MAGIC_MD_FENCE = re.compile(r"(?ms)^[ ]{0,3}(`{3,}|~{3,}).*?(?:^[ ]{0,3}\1[`~]*[ \t]*$|\Z)")
+# a picture in a markdown box is found the way the renderer finds it (card-markdown.ts
+# renderInline and bracketTarget): in a line the renderer draws as words, outside a
+# code span, a "![", the label up to the next "]" that is not escaped, a "(" straight
+# after it, and the target up to its matching ")". Everything is one pass over the text,
+# with no step that rescans a line from each "![", so a post of odd characters costs
+# time in proportion to its length.
+_MD_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_MD_QUOTE = re.compile(r"^ {0,3}> ?")
+_MD_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
+_MD_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(\S+)")
+_MD_PICTURE_TARGET = re.compile(
+    r"\s*(?:<([^<>\s]*)>|([^\s<>]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*")
+_MD_WEB_SCHEME = re.compile(r"\s*<?\s*(https?://|data:)", re.I)
+MAGIC_POST_PARALLEL = 4               # pictures of one post fetched at once
+MAGIC_POST_BYTES = 50 * 1024 * 1024   # bytes of all the pictures of one post
+MAGIC_POST_SECONDS = 45.0             # seconds to fetch all the pictures of one post
+MAGIC_INLINE_ONLY = "write the picture inline as an https address, ![words](https://address)"
 
 
-def _magic_markdown_pictures(text: str, **fetching) -> tuple[str, list[tuple[str, bytes]]]:
-    """A markdown box's text with each picture that is an https address
-    (outside a code fence) fetched once, as an image box fetches its picture,
-    and its address changed to a name to be kept in the board's uploads: the
-    new text and the (name, bytes) files to keep. A picture that cannot be
-    fetched, is too large, is not a picture or carries script refuses the whole
-    box as _MagicRefused, so no box is stored that would show raw link text."""
-    files: list[tuple[str, bytes]] = []
-    got: dict[str, str] = {}
-    stamp = time.time_ns()
+def _magic_md_lines(text: str):
+    """(offset in text, line) for each line the renderer draws as words: not a
+    line of a fenced block (also one inside a > quote), nor of a block indented
+    four spaces or a tab (outside a list), the > marks of a quote cut off."""
+    fence = None   # (marker character, its length, quote depth)
+    in_list = False
+    at = 0
+    for raw in text.split("\n"):
+        start, at = at, at + len(raw) + 1
+        cut, body, levels = 0, raw, 0
+        want = fence[2] if fence else 1 << 30
+        while levels < want:
+            m = _MD_QUOTE.match(body)
+            if not m:
+                break
+            body, cut, levels = body[m.end():], cut + m.end(), levels + 1
+        if fence:
+            if levels >= fence[2]:
+                shut = body.rstrip()
+                bare = shut.lstrip(" ")
+                if len(shut) - len(bare) <= 3 and len(bare) >= fence[1] and bare.count(fence[0]) == len(bare):
+                    fence = None
+                continue
+            fence = None
+        opening = _MD_FENCE_OPEN.match(body)
+        if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            fence = (opening.group(1)[0], len(opening.group(1)), levels)
+            continue
+        if not body.strip():
+            yield start + cut, body
+            continue
+        if not in_list and (body[:4] == "    " or body[:1] == "\t"):
+            continue
+        if _MD_LIST.match(body):
+            in_list = True
+        elif body[0] not in " \t":
+            in_list = False
+        yield start + cut, body
 
-    def one(m: re.Match) -> str:
-        address = m.group(2)
-        if address not in got:
+
+def _magic_md_pictures_in(line: str, definitions: dict):
+    """The pictures of one line the renderer draws as words: (start, end) of
+    each picture's target, and the (start, end) of each reference-style picture
+    that names one of the definitions."""
+    inline: list[tuple[int, int]] = []
+    refs: list[str] = []
+    if "![" not in line:
+        return inline, refs
+    # escaped characters: the one after an odd run of backslashes
+    escaped = {m.end() for m in re.finditer(r"\\+", line) if len(m.group()) % 2}
+    # code spans: a run of backticks and the next run of the same length
+    spans: list[tuple[int, int]] = []
+    if "`" in line:
+        runs = []
+        for m in re.finditer(r"`+", line):
+            s, e = m.start(), m.end()
+            if s in escaped:
+                s += 1
+            if e > s:
+                runs.append((s, e))
+        nxt: dict[int, int] = {}
+        pairs = [-1] * len(runs)
+        for i in range(len(runs) - 1, -1, -1):
+            width = runs[i][1] - runs[i][0]
+            pairs[i] = nxt.get(width, -1)
+            nxt[width] = i
+        i = 0
+        while i < len(runs):
+            j = pairs[i]
+            if j < 0:
+                i += 1
+                continue
+            spans.append((runs[i][0], runs[j][1]))
+            i = j + 1
+    span_starts = [s for s, _e in spans]
+    closers = [m.start() for m in re.finditer(r"\]", line) if m.start() not in escaped]
+    parens: dict[int, int] | None = None
+    pos = 0
+    while True:
+        s = line.find("![", pos)
+        if s < 0:
+            break
+        if s in escaped:
+            pos = s + 1
+            continue
+        k = bisect.bisect_right(span_starts, s) - 1
+        if k >= 0 and s < spans[k][1]:
+            pos = spans[k][1]
+            continue
+        c = bisect.bisect_left(closers, s + 2)
+        if c >= len(closers):
+            break
+        close = closers[c]
+        after = line[close + 1:close + 2]
+        if after == "(" and close + 1 not in escaped:
+            if parens is None:
+                parens = {}
+                stack: list[int] = []
+                for m in re.finditer(r"[()]", line):
+                    if m.start() in escaped:
+                        continue
+                    if m.group() == "(":
+                        stack.append(m.start())
+                    elif stack:
+                        parens[stack.pop()] = m.start()
+            end = parens.get(close + 1, -1)
+            if end >= 0:
+                inline.append((close + 2, end))
+                pos = end + 1
+                continue
+        elif definitions:
+            label = line[s + 2:close]
+            name = label
+            if after == "[":
+                j = line.find("]", close + 2)
+                if j > 0 and "]" not in line[close + 2:j]:
+                    name = line[close + 2:j] or label
+            key = " ".join(name.split()).lower()
+            if key in definitions:
+                refs.append(definitions[key])
+        pos = s + 1
+    return inline, refs
+
+
+def _magic_md_find(text: str) -> list[tuple[int, int, str]]:
+    """The web pictures of a markdown text, in order: (start, end, address) of
+    each target to be swapped for a kept copy. A picture the renderer would
+    print as raw link text and that this board cannot keep, an http address, a
+    data address or one written as a reference, refuses the box as _MagicRefused;
+    one that is not a web picture (an /uploads picture, a link, code) is left."""
+    lines = list(_magic_md_lines(text))
+    definitions: dict[str, str] = {}
+    for _at, line in lines:
+        if "]:" in line:
+            found = _MD_DEFINITION.match(line)
+            if found and _MD_WEB_SCHEME.match(found.group(2)):
+                definitions.setdefault(" ".join(found.group(1).split()).lower(), found.group(2))
+    swaps = []
+    for at, line in lines:
+        inline, refs = _magic_md_pictures_in(line, definitions)
+        if refs:
+            raise _MagicRefused(400, "a picture written as a reference cannot be shown; " + MAGIC_INLINE_ONLY)
+        for start, end in inline:
+            target = line[start:end]
+            scheme = _MD_WEB_SCHEME.match(target)
+            if scheme is None:
+                continue
+            kind = scheme.group(1).lower()
+            if kind == "data:":
+                raise _MagicRefused(400, "a picture written as data cannot be shown; " + MAGIC_INLINE_ONLY)
+            if kind == "http://":
+                raise _MagicRefused(400, "only https addresses can be shown; " + MAGIC_INLINE_ONLY)
+            one = _MD_PICTURE_TARGET.fullmatch(target)
+            if one is None:
+                raise _MagicRefused(400, "that picture's address is not one plain web address; " + MAGIC_INLINE_ONLY)
+            # the scheme in any case is the https one: the same address, fetched once
+            swaps.append((at + start, at + end, "https://" + (one.group(1) or one.group(2))[8:]))
+    return swaps
+
+
+def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[str, bytes]]:
+    """Each address fetched once, a few at a time, as an image box fetches its
+    picture: {address: (name, bytes)}, a picture named by its content's hash.
+    The pictures together may hold MAGIC_POST_BYTES and the fetching may take
+    MAGIC_POST_SECONDS, so the one post stays inside the wait of the agent
+    that sent it; a picture that cannot be fetched, is too large, is not a
+    picture or carries script, or any of these limits, is _MagicRefused."""
+    stop = threading.Event()
+    held = {"bytes": 0, "error": None}
+    lock = threading.Lock()
+
+    def fail(refused: _MagicRefused):
+        with lock:
+            held["error"] = held["error"] or refused
+        stop.set()
+        return held["error"]
+
+    def one(address: str) -> tuple[str, bytes]:
+        if stop.is_set():
+            raise held["error"] or _MagicRefused(502, "the pictures could not all be fetched")
+        try:
             data, _host = _magic_web_picture(address, **fetching)
             ext = _magic_picture_ext(data)
             if ext is None:
                 raise _MagicRefused(415, "that is not a PNG, JPEG, GIF, WebP or SVG picture")
             if ext == ".svg" and _SVG_SCRIPT.search(data):
                 raise _MagicRefused(415, "that SVG carries script")
-            base = Path(unquote(urlparse(address).path)).stem
-            got[address] = f"{stamp + len(files)}-{_upload_name(base)[-60:].strip() or 'picture'}{ext}"
-            files.append((got[address], data))
-        return m.group(1) + "/uploads/" + quote(got[address]) + m.group(3)
+            with lock:
+                held["bytes"] += len(data)
+                over = held["bytes"] > MAGIC_POST_BYTES
+            if over:
+                raise _MagicRefused(
+                    413, f"the pictures in one box are larger than {MAGIC_POST_BYTES // (1024 * 1024)} MiB "
+                         "together; use fewer or smaller pictures")
+        except _MagicRefused as refused:
+            raise fail(refused)
+        return hashlib.sha256(data).hexdigest()[:32] + ext, data
 
+    out: dict[str, tuple[str, bytes]] = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=MAGIC_POST_PARALLEL)
+    try:
+        deadline = time.monotonic() + MAGIC_POST_SECONDS
+        futures = [(a, pool.submit(one, a)) for a in addresses]
+        for address, future in futures:
+            try:
+                out[address] = future.result(timeout=max(0.0, deadline - time.monotonic()))
+            except concurrent.futures.TimeoutError:
+                raise fail(_MagicRefused(
+                    502, f"fetching the pictures took more than {MAGIC_POST_SECONDS:g} seconds; "
+                         "use fewer pictures")) from None
+            except _MagicRefused as refused:
+                raise held["error"] or refused
+    finally:
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+    return out
+
+
+def _magic_markdown_pictures(text: str, **fetching) -> tuple[str, list[tuple[str, bytes]]]:
+    """A markdown box's text with each picture that is an https address
+    (outside code) fetched once, as an image box fetches its picture, and its
+    address, and any title after it, changed to /uploads/NAME: the new text and
+    the (name, bytes) files to keep. A picture that cannot be fetched, is too
+    large, is not a picture or carries script, one the board cannot keep (an
+    http or data address, a reference), or too many pictures at once, refuses
+    the whole box as _MagicRefused, so no box is stored that would show raw
+    link text."""
+    swaps = _magic_md_find(text)
+    got = _magic_fetch_pictures(list(dict.fromkeys(a for _s, _e, a in swaps)), **fetching) if swaps else {}
     out, last = [], 0
-    for fence in _MAGIC_MD_FENCE.finditer(text):
-        out.append(_MAGIC_MD_PICTURE.sub(one, text[last:fence.start()]))
-        out.append(fence.group(0))
-        last = fence.end()
-    out.append(_MAGIC_MD_PICTURE.sub(one, text[last:]))
-    return "".join(out), files
+    for start, end, address in swaps:
+        out += [text[last:start], "/uploads/" + quote(got[address][0])]
+        last = end
+    out.append(text[last:])
+    return "".join(out), list({name: (name, data) for name, data in got.values()}.values())
 
 
-def _magic_keep_pictures(files: list[tuple[str, bytes]]) -> None:
-    """The fetched pictures put in the board's uploads, each under its stamped
-    name, whole or not at all (the way an upload is kept)."""
+def _magic_keep_pictures(files: list[tuple[str, bytes]]) -> list[str]:
+    """The fetched pictures put in the board's uploads, each whole or not at
+    all (the way an upload is kept), and the names this call made new: a
+    picture already there under its hash is the same picture and is reused. A
+    failure takes away the files this call made, then raises."""
     UPLOADS.mkdir(parents=True, exist_ok=True)
-    for name, data in files:
-        part = UPLOADS / f".{name}.{secrets.token_hex(4)}.part"
-        try:
-            with open(part, "wb", opener=_private_opener) as f:
-                f.write(data)
-            os.close(os.open(UPLOADS / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            os.replace(part, UPLOADS / name)
-        finally:
-            part.unlink(missing_ok=True)
+    made: list[str] = []
+    try:
+        for name, data in files:
+            part = UPLOADS / f".{name}.{secrets.token_hex(4)}.part"
+            try:
+                with open(part, "wb", opener=_private_opener) as f:
+                    f.write(data)
+                try:
+                    os.link(part, UPLOADS / name)
+                    made.append(name)
+                except FileExistsError:
+                    pass
+            finally:
+                part.unlink(missing_ok=True)
+    except BaseException:
+        _magic_drop_pictures(made)
+        raise
+    return made
+
+
+def _magic_drop_pictures(names: list[str]) -> None:
+    """Pictures a post kept, taken away again because the post failed."""
+    for name in names:
+        with contextlib.suppress(OSError):
+            (UPLOADS / name).unlink()
 
 
 def _magic_one_address(body: bytes) -> str | None:
@@ -14201,7 +14436,7 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": "anyway is the reason the page is posted as it is, in a few words"}
     if len(anyway) > ANYWAY_MAX:
         return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
-    picture, host = None, None
+    picture, host, kept = None, None, []
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
     try:
@@ -14226,9 +14461,9 @@ def _post_magic(q: Query, body: bytes):
                 return 413, {"error": "text and pages are limited to 1 MiB"}
             words = body.decode("utf-8", "replace").strip()
             if kind == "markdown":
-                words, kept = _magic_markdown_pictures(words)
+                words, files = _magic_markdown_pictures(words)
                 try:
-                    _magic_keep_pictures(kept)
+                    kept = _magic_keep_pictures(files)
                 except OSError as e:
                     _error("magicfail", bid, reason=e.strerror or type(e).__name__)
                     return 500, {"error": "the box could not be written"}
@@ -14249,7 +14484,15 @@ def _post_magic(q: Query, body: bytes):
     # the host of a website or a web picture, never the rest of its address
     note = {"action": "open", "magic": kind, "bytes": len(body), "title_chars": len(title),
             **({"host": host} if host else {})}
-    return _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget)
+    # a post that fails after its pictures were kept takes them away again
+    try:
+        result = _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget)
+    except BaseException:
+        _magic_drop_pictures(kept)
+        raise
+    if result[0] != 200:
+        _magic_drop_pictures(kept)
+    return result
 
 
 def _magic_flag(q: Query, opened: bool):

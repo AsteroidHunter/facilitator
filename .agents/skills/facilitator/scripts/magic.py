@@ -45,8 +45,9 @@ place of what it held. KIND is text, markdown, html, image or url. CONTENT
 is the words, or one https address for url and image; --file sends a file's
 contents (a picture's bytes for image) and - reads standard input. close
 hides the box and keeps it, reopen shows it again, show prints what it
-holds (and, for a page, what the check found). A picture in a markdown box may be an https address on
-the public internet; the board downloads it once when the box is posted.
+holds (and, for a page, what the check found). A picture in a markdown box
+may be an https address on the public internet; the board downloads it once
+when the box is posted.
 
 An html page is drawn by the open board before it is posted, at the phone's and
 the Mac's widths, and refused only for a fault that breaks it: the whole page
