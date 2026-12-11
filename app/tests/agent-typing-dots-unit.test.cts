@@ -768,7 +768,7 @@ test("the sign stands in a row of its own, in the chosen measures: 22 under the 
     // under the bubble's foot, past the room it keeps for its word
     assert.equal(px(top, names) + tag, under, name + ": under the bubble");
     // over the typing row's line, past the seat's own step under it
-    for (const step of [8.55, 8, 0]) assert.ok(Math.abs(px(bottom, { ...names, "--sp-s": step, "--seat-foot": step }) + step - over) < 1e-9, name + ": over the line");
+    for (const step of [8.55, 8, 0]) assert.ok(Math.abs(px(bottom, { ...names, "--sp-s": step + 3, "--seat-foot": step }) + step - over) < 1e-9, name + ": over the line");
     assert.equal(px(right, names), 0);
     assert.equal(px(left, names), inset, name + ": in from the seat's left");
   }
