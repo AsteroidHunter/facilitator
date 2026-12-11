@@ -14082,15 +14082,19 @@ def _magic_web_picture(text: str, **fetching) -> tuple[bytes, str]:
 # with no step that rescans a line from each "![", so a post of odd characters costs
 # time in proportion to its length.
 _MD_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_MD_QUOTE = re.compile(r"^ {0,3}> ?")
+_MD_QUOTE = re.compile(r" {0,3}> ?")
+_MD_QUOTE_DEPTH = 32    # the renderer reads no deeper quote than this
 _MD_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
-_MD_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(\S+)")
+_MD_NAME_MAX = 999    # characters of a reference definition's name, as CommonMark has it
+_MD_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]{1,999})\]:[ \t]*(\S+)")
 _MD_PICTURE_TARGET = re.compile(
     r"\s*(?:<([^<>\s]*)>|([^\s<>]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*")
+_MD_PROTOCOL_RELATIVE = re.compile(r"\s*<?//[^/\s]")
 _MD_WEB_SCHEME = re.compile(r"\s*<?\s*(https?://|data:)", re.I)
 MAGIC_POST_PARALLEL = 4               # pictures of one post fetched at once
 MAGIC_POST_BYTES = 50 * 1024 * 1024   # bytes of all the pictures of one post
 MAGIC_POST_SECONDS = 45.0             # seconds to fetch all the pictures of one post
+_magic_pictures_lock = threading.Lock()   # one post at a time keeps its pictures and stores or cleans up
 MAGIC_INLINE_ONLY = "write the picture inline as an https address, ![words](https://address)"
 
 
@@ -14103,13 +14107,14 @@ def _magic_md_lines(text: str):
     at = 0
     for raw in text.split("\n"):
         start, at = at, at + len(raw) + 1
-        cut, body, levels = 0, raw, 0
-        want = fence[2] if fence else 1 << 30
+        cut, levels = 0, 0
+        want = min(fence[2], _MD_QUOTE_DEPTH) if fence else _MD_QUOTE_DEPTH
         while levels < want:
-            m = _MD_QUOTE.match(body)
+            m = _MD_QUOTE.match(raw, cut)
             if not m:
                 break
-            body, cut, levels = body[m.end():], cut + m.end(), levels + 1
+            cut, levels = m.end(), levels + 1
+        body = raw[cut:]
         if fence:
             if levels >= fence[2]:
                 shut = body.rstrip()
@@ -14134,11 +14139,16 @@ def _magic_md_lines(text: str):
         yield start + cut, body
 
 
+def _in_span(spans: list[tuple[int, int]], starts: list[int], at: int) -> bool:
+    k = bisect.bisect_right(starts, at) - 1
+    return k >= 0 and at < spans[k][1]
+
+
 def _magic_md_pictures_in(line: str, definitions: dict):
     """The pictures of one line the renderer draws as words: (start, end) of
     each picture's target, and the (start, end) of each reference-style picture
     that names one of the definitions."""
-    inline: list[tuple[int, int]] = []
+    inline: list[tuple[int, int, bool]] = []
     refs: list[str] = []
     if "![" not in line:
         return inline, refs
@@ -14201,21 +14211,42 @@ def _magic_md_pictures_in(line: str, definitions: dict):
                         parens[stack.pop()] = m.start()
             end = parens.get(close + 1, -1)
             if end >= 0:
-                inline.append((close + 2, end))
+                # a "[" before the picture with no "]" between draws the picture's
+                # label as a link's, so the picture is never drawn: it is inside a link
+                lo = closers[c - 1] + 1 if c else 0
+                at = line.rfind("[", lo, s)
+                while at >= 0 and (at in escaped or _in_span(spans, span_starts, at)):
+                    at = line.rfind("[", lo, at)
+                inline.append((close + 2, end, at >= 0))
                 pos = end + 1
                 continue
-        elif definitions:
+        elif definitions and close - s - 2 <= _MD_NAME_MAX:
+            # a label longer than any definition's name can match none, so only
+            # a short one is looked at: the work stays in proportion to the text
             label = line[s + 2:close]
             name = label
-            if after == "[":
-                j = line.find("]", close + 2)
-                if j > 0 and "]" not in line[close + 2:j]:
-                    name = line[close + 2:j] or label
+            if after == "[" and c + 1 < len(closers) and closers[c + 1] - close - 2 <= _MD_NAME_MAX:
+                name = line[close + 2:closers[c + 1]] or label
             key = " ".join(name.split()).lower()
             if key in definitions:
                 refs.append(definitions[key])
         pos = s + 1
     return inline, refs
+
+
+def _magic_md_drawn(target: str) -> bool:
+    """Whether the renderer draws this target as a picture of the board's own
+    (card-markdown.ts safeImageTarget): an address inside /uploads."""
+    value = target.strip()
+    if value.startswith("<") and value.endswith(">"):
+        value = value[1:-1].strip()
+    if not value or re.search(r"[\x00-\x1f\x7f\\]", value):
+        return False
+    try:
+        joined = urlparse(urljoin("http://facilitator.invalid/", value))
+    except ValueError:
+        return False
+    return joined.netloc == "facilitator.invalid" and joined.path.startswith("/uploads/") and joined.path != "/uploads/"
 
 
 def _magic_md_find(text: str) -> list[tuple[int, int, str]]:
@@ -14236,27 +14267,33 @@ def _magic_md_find(text: str) -> list[tuple[int, int, str]]:
         inline, refs = _magic_md_pictures_in(line, definitions)
         if refs:
             raise _MagicRefused(400, "a picture written as a reference cannot be shown; " + MAGIC_INLINE_ONLY)
-        for start, end in inline:
+        for start, end, linked in inline:
             target = line[start:end]
-            scheme = _MD_WEB_SCHEME.match(target)
-            if scheme is None:
+            if _magic_md_drawn(target):
                 continue
-            kind = scheme.group(1).lower()
+            if linked:
+                raise _MagicRefused(400, "a picture inside a link cannot be shown; put the link beside the picture, "
+                                         "not around it")
+            scheme = _MD_WEB_SCHEME.match(target)
+            kind = scheme.group(1).lower() if scheme else ""
             if kind == "data:":
                 raise _MagicRefused(400, "a picture written as data cannot be shown; " + MAGIC_INLINE_ONLY)
             if kind == "http://":
                 raise _MagicRefused(400, "only https addresses can be shown; " + MAGIC_INLINE_ONLY)
+            if not kind and not _MD_PROTOCOL_RELATIVE.match(target):
+                raise _MagicRefused(400, "only a picture at an https address can be shown; " + MAGIC_INLINE_ONLY)
             one = _MD_PICTURE_TARGET.fullmatch(target)
             if one is None:
                 raise _MagicRefused(400, "that picture's address is not one plain web address; " + MAGIC_INLINE_ONLY)
-            # the scheme in any case is the https one: the same address, fetched once
-            swaps.append((at + start, at + end, "https://" + (one.group(1) or one.group(2))[8:]))
+            # the scheme in any case, or none (//host/...), is https: the same address, fetched once
+            address = one.group(1) or one.group(2)
+            swaps.append((at + start, at + end, "https://" + (address[8:] if kind else address[2:])))
     return swaps
 
 
-def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[str, bytes]]:
+def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[bytes, str]]:
     """Each address fetched once, a few at a time, as an image box fetches its
-    picture: {address: (name, bytes)}, a picture named by its content's hash.
+    picture: {address: (bytes, extension)}.
     The pictures together may hold MAGIC_POST_BYTES and the fetching may take
     MAGIC_POST_SECONDS, so the one post stays inside the wait of the agent
     that sent it; a picture that cannot be fetched, is too large, is not a
@@ -14271,7 +14308,7 @@ def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[s
         stop.set()
         return held["error"]
 
-    def one(address: str) -> tuple[str, bytes]:
+    def one(address: str) -> tuple[bytes, str]:
         if stop.is_set():
             raise held["error"] or _MagicRefused(502, "the pictures could not all be fetched")
         try:
@@ -14290,9 +14327,9 @@ def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[s
                          "together; use fewer or smaller pictures")
         except _MagicRefused as refused:
             raise fail(refused)
-        return hashlib.sha256(data).hexdigest()[:32] + ext, data
+        return data, ext
 
-    out: dict[str, tuple[str, bytes]] = {}
+    out: dict[str, tuple[bytes, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=MAGIC_POST_PARALLEL)
     try:
         deadline = time.monotonic() + MAGIC_POST_SECONDS
@@ -14312,23 +14349,61 @@ def _magic_fetch_pictures(addresses: list[str], **fetching) -> dict[str, tuple[s
     return out
 
 
+def _magic_picture_name(data: bytes, ext: str, address: str, taken: dict[str, str]) -> str:
+    """The name a fetched picture is kept under. It starts with a number made of
+    the picture's content hash, as an upload's name starts with its stamp, so the
+    pages cut it off and the button that saves the picture gives its own file
+    name; the same picture is found by that number, and a name already in
+    uploads for it, or already given in this post, is the one used again."""
+    digest = hashlib.sha256(data).hexdigest()
+    number = f"{int(digest[:15], 16):019d}"
+    if number in taken:
+        return taken[number]
+    try:
+        found = next(UPLOADS.glob(number + "-*"), None)
+    except OSError:
+        found = None
+    if found is not None:
+        taken[number] = found.name
+    else:
+        base = _upload_name(Path(unquote(urlparse(address).path)).stem)[-60:].strip() or "picture"
+        taken[number] = f"{number}-{base}{ext}"
+    return taken[number]
+
+
+def _magic_markdown_name(text: str, swaps: list[tuple[int, int, str]], got: dict[str, tuple[bytes, str]]):
+    """The text with each picture's address changed to /uploads/NAME, and the
+    (name, bytes) files to keep. Run while the pictures lock is held, so a
+    name looked for in uploads is the one the post keeps."""
+    taken: dict[str, str] = {}
+    names = {a: _magic_picture_name(data, ext, a, taken) for a, (data, ext) in got.items()}
+    out, last = [], 0
+    for start, end, address in swaps:
+        out += [text[last:start], "/uploads/" + quote(names[address])]
+        last = end
+    out.append(text[last:])
+    files = {names[a]: (names[a], data) for a, (data, _ext) in got.items()}
+    return "".join(out), list(files.values())
+
+
 def _magic_markdown_pictures(text: str, **fetching) -> tuple[str, list[tuple[str, bytes]]]:
     """A markdown box's text with each picture that is an https address
     (outside code) fetched once, as an image box fetches its picture, and its
     address, and any title after it, changed to /uploads/NAME: the new text and
     the (name, bytes) files to keep. A picture that cannot be fetched, is too
     large, is not a picture or carries script, one the board cannot keep (an
-    http or data address, a reference), or too many pictures at once, refuses
-    the whole box as _MagicRefused, so no box is stored that would show raw
-    link text."""
+    http or data address, a reference, one inside a link), or too many pictures
+    at once, refuses the whole box as _MagicRefused, so no box is stored that
+    would show raw link text."""
+    swaps, got = _magic_markdown_fetch(text, **fetching)
+    return _magic_markdown_name(text, swaps, got)
+
+
+def _magic_markdown_fetch(text: str, **fetching):
+    """The swaps to make and the pictures fetched for them, {address: (bytes, extension)}."""
     swaps = _magic_md_find(text)
     got = _magic_fetch_pictures(list(dict.fromkeys(a for _s, _e, a in swaps)), **fetching) if swaps else {}
-    out, last = [], 0
-    for start, end, address in swaps:
-        out += [text[last:start], "/uploads/" + quote(got[address][0])]
-        last = end
-    out.append(text[last:])
-    return "".join(out), list({name: (name, data) for name, data in got.values()}.values())
+    return swaps, got
 
 
 def _magic_keep_pictures(files: list[tuple[str, bytes]]) -> list[str]:
@@ -14436,7 +14511,7 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": "anyway is the reason the page is posted as it is, in a few words"}
     if len(anyway) > ANYWAY_MAX:
         return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
-    picture, host, kept = None, None, []
+    picture, host, kept, held = None, None, [], False
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
     try:
@@ -14461,8 +14536,14 @@ def _post_magic(q: Query, body: bytes):
                 return 413, {"error": "text and pages are limited to 1 MiB"}
             words = body.decode("utf-8", "replace").strip()
             if kind == "markdown":
-                words, files = _magic_markdown_pictures(words)
+                swaps, got = _magic_markdown_fetch(words)
+                if got:
+                    # from naming the pictures to the store or the cleanup, one post at a
+                    # time: a failed post then never takes a file another post reused
+                    _magic_pictures_lock.acquire()
+                    held = True
                 try:
+                    words, files = _magic_markdown_name(words, swaps, got)
                     kept = _magic_keep_pictures(files)
                 except OSError as e:
                     _error("magicfail", bid, reason=e.strerror or type(e).__name__)
@@ -14470,6 +14551,10 @@ def _post_magic(q: Query, body: bytes):
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
+    finally:
+        if held and not kept:
+            _magic_pictures_lock.release()
+            held = False
     if kind == "html":
         # an open board page draws the page at the widths it is shown at and
         # says what is wrong with it; the wait is outside the board's lock
@@ -14487,11 +14572,14 @@ def _post_magic(q: Query, body: bytes):
     # a post that fails after its pictures were kept takes them away again
     try:
         result = _run_state_request(_magic_store, bid, kind, title, record, picture, note, widget)
+        if result[0] != 200:
+            _magic_drop_pictures(kept)
     except BaseException:
         _magic_drop_pictures(kept)
         raise
-    if result[0] != 200:
-        _magic_drop_pictures(kept)
+    finally:
+        if held:
+            _magic_pictures_lock.release()
     return result
 
 
