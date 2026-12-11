@@ -69,11 +69,14 @@ test("a function stands for the refs, and is asked only about titles that are wr
   assert.equal(html, `<p>${link("m1", "A")} <code class="inlinecode">[[B]]</code> [[C]] [[D]]</p>`);
 });
 
-const wait = (title: string) => `<span class="cardwait">${title}</span>`;
+const wait = (title: string) => `<span class="cardwait" role="link" data-wait="${title}">${title}</span>`;
 
-test("a title no card has yet is drawn fainter, as no link and with nothing to open", () => {
+test("a title no card has yet is drawn fainter, as a link that makes the card (it carries its title, not a card)", () => {
   assert.equal(markdown.render("see [[Later card]] now", { "Later card": "" }), `<p>see ${wait("Later card")} now</p>`);
-  assert.doesNotMatch(markdown.render("[[Later card]]", { "Later card": "" }), /data-card|role=|class="cardlink"/);
+  assert.doesNotMatch(markdown.render("[[Later card]]", { "Later card": "" }), /data-card|class="cardlink"/);
+  assert.match(markdown.render("[[Later card]]", { "Later card": "" }), /role="link" data-wait="Later card"/);
+  // the title is written into the page's markup as an attribute: a quote or a bracket in it cannot break out
+  assert.match(markdown.render('[[Say "hi" <b> & go]]', { 'Say "hi" <b> & go': "" }), /data-wait="Say &quot;hi&quot; &lt;b&gt; &amp; go"/);
   assert.equal(markdown.render("[[Made]] and [[Later card]] and [[Typed]]", { Made: "m3", "Later card": "" }),
     `<p>${link("m3", "Made")} and ${wait("Later card")} and [[Typed]]</p>`, "a waiting title is not a title with no entry");
   assert.equal(markdown.render("[[<b>&]]", { "<b>&": "" }), `<p>${wait("&lt;b&gt;&amp;")}</p>`, "the title is escaped");

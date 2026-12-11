@@ -328,9 +328,11 @@ function installCardPageGuard(win = window){
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
 // that card when the board found the card as the words were written (CardRefs, fmt), with the
 // title the card has now, so a rename shows wherever the card is named (cardTitleNow): a
-// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
-// opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
-// behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
+// click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter (the
+// board hands it out with the id "") and is a link too: pressed, it makes the card with exactly that
+// title in the project of the card it was pressed on and opens it (cardLinkMake), as a link to a
+// note that does not exist yet does in Obsidian, and a title in code or behind a backslash stays as
+// typed. Typing [[ in a card's row opens a short list of the cards
 // whose titles match what follows (cards that exist, never a waiting title). While the list stands its keys are its own: the up and down arrows move
 // in it, Enter or Tab writes the pick as [[Title]], and Escape shuts it, so Enter does not
 // send, Tab does not walk on and Escape does not leave the row until the list is gone. Every
@@ -353,6 +355,9 @@ function cardLinkPressReport(id, press){
 }
 // the cards the list may offer, where a page narrows them; its reading of the board otherwise
 let cardLinkCards = null;
+// what a page does to read the board again at once (its poll), so the card a press has just made
+// is in the page's reading and can be opened; null leaves it to the page's own next reading
+let cardLinkReadNow = null;
 
 // where a [[ is being written at the caret: the words typed after it, where they start, and
 // where the pick would end, which is past a title already closed after the caret so a pick
@@ -594,15 +599,17 @@ function installCardLinks(win){
     liftKind = e.pointerType; liftAt = e.timeStamp;
   }, { capture: true, passive: true });
   win.addEventListener("click", e => {
-    const link = e.target?.closest?.(".cardlink");
-    const id = link?.dataset.card;
+    const link = e.target?.closest?.(".cardlink, .cardwait");
+    // a title no card has yet (.cardwait) carries its title, not a card
+    const waits = !!link && link.dataset.wait !== undefined;
+    const id = waits ? link.dataset.wait : link?.dataset.card;
     if (!link || !id || e.button) return;
     const kind = (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "") || e.pointerType;
     const finger = kind === "touch" || kind === "pen";
     const held = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift", e.altKey && "alt"].filter(key => !!key);
     const keys = held.length > 1 ? "several" : held[0] || "";
     const told = (opened, why) => {
-      try { if (cardLinkPressed) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
+      try { if (cardLinkPressed && !waits) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
     };
     // a click with a key held is the browser's own (the menu, a pick made longer). a finger's tap
     // is a tap whatever keys a keyboard paired with the phone holds: with Control held there,
@@ -612,10 +619,45 @@ function installCardLinks(win){
     const picked = win.getSelection();
     if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)){ told(false, "picked"); return; }
     e.preventDefault(); e.stopImmediatePropagation();
+    if (waits){ cardLinkMake(link); return; }
     const opened = !!cardLinkOpen && !!cardLinkOpen(id);
     told(opened, opened ? "" : "page");
   }, true);
   win.addEventListener("resize", cardLinkClose);
+}
+// a press on a title no card has yet: the board makes the card with exactly that title in the project
+// of the card the title was pressed on (POST /create, as every card is made; once=1 says the title is
+// the card's, and a card that has it by now is answered and none made, so two presses, here or in
+// another window, make one card; from= links the card pressed on to it, as the title's own waiting
+// link does), and this page opens it, as a press on any link to a card does. A press while the board
+// does not answer makes nothing: it says so. A second press on the same title while the first is out
+// is the first's
+const cardLinkMaking = new Set();
+async function cardLinkMake(link){
+  const title = link.dataset.wait || "";
+  const holder = link.closest("article.box");
+  const from = holder ? holder.id.replace(/^box-/, "") : cardTrailNow ? cardTrailNow() : null;
+  const project = from ? stateBoxOf(from)?.project : null;
+  if (!title || !from || !project) return;
+  const key = project + "\n" + title;
+  if (cardLinkMaking.has(key)) return;
+  cardLinkMaking.add(key);
+  try {
+    let said = null;
+    try {
+      const r = await fetch("/create?project=" + encodeURIComponent(project) + "&once=1&from=" + encodeURIComponent(from) + "&src=missing-link",
+        { method: "POST", body: title, signal: AbortSignal.timeout(OP_TRY_MS) });
+      said = r.ok ? await r.json() : null;
+    } catch (_) { said = null; }
+    const made = said && said.ok ? said.id : "";
+    if (!made){ showNotice("That card could not be made. Try again."); return; }
+    // the board's card is in this page's next reading: read it now, and open the card once it is there
+    for (let tries = 0; tries < 12; tries++){
+      if (cardLinkOpen && cardLinkOpen(made)) return;
+      if (cardLinkReadNow){ try { await cardLinkReadNow(); } catch (_) {} }
+      await new Promise(done => setTimeout(done, 250));
+    }
+  } finally { cardLinkMaking.delete(key); }
 }
 
 // ---- the cards a window has shown, for back and forward -----------------------------
@@ -2678,15 +2720,79 @@ function composeLine(id){
   composeMemo[key] = { n, line };
   return line;
 }
+// each plain field's uncut line, and the fields already watched for a change of width
+const composeWhole = new WeakMap();
+const composeWatched = new WeakSet();
 // the card's box takes the line the card stands at, in the plain field and in the
 // editor that may be standing in for it. el is the page's object for the card,
 // with its ta and its field. a box already showing it is left alone, so a page
 // can ask on every reading
 function composeShow(id, el){
   const line = composeLine(id);
-  if (!el.ta || el.ta.placeholder === line) return;
+  if (!el.ta) return;
+  // a field the page has placed holds its uncut line; one it has not yet is compared as it stands
+  const kept = composeWhole.get(el.ta);
+  if (kept === line || (kept === undefined && el.ta.placeholder === line)) return;
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
-  else el.ta.placeholder = line;
+  else composePlace(el.ta, line);
+}
+// Chrome draws no ellipsis on a plain textarea's placeholder (text-overflow is ignored on
+// ::placeholder), so a line longer than the field was cut through a letter. The line is set in IBM
+// Plex Mono, every letter 0.6 em wide, so the cut is worked out here: the letters that fit, the last
+// cell the ellipsis. Safari draws its own, so the phone's field keeps the whole line
+const COMPOSE_CELL = 0.6;
+function composeCut(line, cells){
+  const letters = Array.from(line);
+  if (cells < 2 || letters.length <= cells) return line;
+  return letters.slice(0, cells - 1).join("").trimEnd() + "\u2026";
+}
+// the whole letters a plain field's row holds: its width less its side padding, over a cell. 0 when
+// the field is not on show (no width to cut to)
+function composeCells(ta){
+  const width = ta.clientWidth;
+  if (!width) return 0;
+  const css = getComputedStyle(ta);
+  const room = width - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0);
+  // the size the joke is drawn at: the small card draws its line smaller than the field's own text
+  const size = parseFloat(getComputedStyle(ta, "::placeholder").fontSize) || parseFloat(css.fontSize) || 0;
+  return size > 0 && room > 0 ? Math.floor(room / (size * COMPOSE_CELL) + 1e-6) : 0;
+}
+// the line as the plain field shows it: whole where the page's engine cuts it itself
+function composeFit(ta, line){
+  if (typeof navigator === "undefined" || !/Chrome\/|Chromium\//.test(navigator.userAgent || "")) return line;
+  const cells = composeCells(ta);
+  return cells ? composeCut(line, cells) : line;
+}
+// the plain fields cut again when the window is resized, which is also what a change of the text
+// size sends (textSizeApply), since that moves the cell without moving the field's width
+const composeFields = new Set();
+let composeResizing = false;
+function composeRefit(ta){
+  const whole = composeWhole.get(ta);
+  if (whole == null) return;
+  const cut = composeFit(ta, whole);
+  if (ta.placeholder !== cut) ta.placeholder = cut;
+}
+// a plain field takes the card's line: the uncut line is kept here (composeShow compares against
+// it), the cut one is the placeholder, and it is cut again whenever the field's width or the
+// text size changes
+function composePlace(ta, line){
+  composeWhole.set(ta, line);
+  composeRefit(ta);
+  if (composeWatched.has(ta)) return;
+  composeWatched.add(ta);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => composeRefit(ta)).observe(ta);
+  if (typeof WeakRef !== "function" || typeof window.addEventListener !== "function") return;
+  composeFields.add(new WeakRef(ta));
+  if (composeResizing) return;
+  composeResizing = true;
+  window.addEventListener("resize", () => {
+    for (const ref of composeFields) {
+      const field = ref.deref();
+      if (field) composeRefit(field);
+      else composeFields.delete(ref);
+    }
+  });
 }
 // the sends of this page that moved a line at the press and have not been stepped back (an
 // item of the sent panel on the Mac board, an operation on the phone): a send is stepped back
@@ -5791,7 +5897,9 @@ function seatSquare(ta, square){
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
   if (!lh || !ta.getBoundingClientRect().height) return;
-  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
+  // the row's spare under its letters (the floor's, --row-spare) is padding taken back by a negative margin
+  const back = -(parseFloat(cs.marginBottom) || 0);
+  square.style.marginBottom = (pb - back + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
@@ -6205,6 +6313,50 @@ function sentBands(panel){
   const clip = panel.querySelector(".answclip");
   if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
   laneBands(clip);
+}
+
+// the typing row's foot: the mirror of riseBand's head. --downband is how far the row can still
+// scroll down, in whole pixels, capped at the ramp's depth and the clear strip after it
+// (--replyfade, --replyair, read once and kept on the node), and the class downfade is on the row
+// only while any is left, so a row with nothing hidden below has no mask at all, which is a
+// safety rule (the css says why) and not a tidiness one. a pixel or less is none: the phone's
+// heights are fractional. this feeds a mask and nothing else
+function dropBand(node){
+  if (!node._dfade || node._dair == null){
+    const cs = getComputedStyle(node);
+    const fade = parseFloat(cs.getPropertyValue("--replyfade")) || 0;
+    if (fade){
+      node._dfade = fade;
+      node._dair = node.tagName === "TEXTAREA" ? parseFloat(cs.getPropertyValue("--replyair")) || 0 : 0;
+    }
+  }
+  const rest = node.scrollHeight - node.clientHeight - node.scrollTop;
+  // typing (focused, no dictation) keeps its line at the foot at full ink, as it always was: the
+  // fade then only softens the edge, no deeper than the box's own bottom padding
+  let depth = (node._dfade || 0) + (node._dair || 0);
+  // and no deeper than 5 px (more draws the caret's own line pale on the Mac). the phone's row spare
+  // lies under the card's edge, taken back by a negative bottom margin, so it is added to the 5
+  if (typeof ComposeFormat !== "undefined" && ComposeFormat.focused(node) && !ComposeFormat.dictating?.(node)){
+    const own = getComputedStyle(ComposeFormat.fieldOf(node)?.view?.scrollDOM || node);
+    const spare = Math.max(0, -(parseFloat(own.marginBottom) || 0));
+    depth = Math.min(depth, parseFloat(own.paddingBottom) || 0, 5 + spare);
+  }
+  const down = rest > 1 ? Math.min(Math.round(rest), depth) : 0;
+  if (down === node._down2) return;
+  node._down2 = down;
+  node.style.setProperty("--downband", down + "px");
+  node.classList.toggle("downfade", down > 0);
+}
+// armed on the row's scroll, and on its box (a row growing or being cut back moves how far it can
+// still scroll with no scroll event), and once at the start
+function armDropBand(node){
+  node.addEventListener("scroll", () => dropBand(node), { passive: true });
+  // the cap above follows focus, which changes with no scroll
+  const row = node.parentElement || node;
+  row.addEventListener("focusin", () => dropBand(node));
+  row.addEventListener("focusout", () => dropBand(node));
+  if (typeof ResizeObserver === "function" && node.parentElement) new ResizeObserver(() => dropBand(node)).observe(node.parentElement);
+  dropBand(node);
 }
 
 // the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
@@ -10768,6 +10920,8 @@ function footRun(panel, on, from, to, k, m){
   const band = m.band;
   const low = Math.floor(Math.min(band, band + (to - from) / k));
   wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");
+  wrap.style.setProperty("--foot-fade-top", getComputedStyle(view).getPropertyValue("--fd-top"));
+  wrap.style.setProperty("--foot-fade-half", getComputedStyle(view).getPropertyValue("--fd-half"));
   view.style.setProperty("--foot-cut", Math.max(0, low) + "px");
   box.footRun = { band, end: m.end };
   panel.footBox = box;
@@ -10778,7 +10932,11 @@ function footEnd(box){
   box.footRun = null;
   box.classList.remove("footrun");
   const wrap = box.querySelector(".pendwrap"), view = box.querySelector(".replyview");
-  if (wrap) wrap.style.removeProperty("--foot-air");
+  if (wrap){
+    wrap.style.removeProperty("--foot-air");
+    wrap.style.removeProperty("--foot-fade-top");
+    wrap.style.removeProperty("--foot-fade-half");
+  }
   if (view) view.style.removeProperty("--foot-cut");
 }
 // a reader at the very end of the answer comes down with a bubble being cut back, as the browser

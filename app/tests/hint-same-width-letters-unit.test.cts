@@ -13,8 +13,9 @@
 // (4) the page's own generatedFirstAdvance, run with stand-ins for the browser's layout, gives
 // the block one cell on every line (the system face's first-letter advances are the ones
 // measured on the board in Chrome at 17px; they differ by letter, which is the fault this
-// change takes away); (5) on the phone and in the small card the longest of the twenty, 34
-// letters, still fits its row whole, which the 20.4 and the .88 in the rules are worked from;
+// change takes away); (5) no size rule is left on the line in either page: it is drawn at the
+// typed words' size on one line, a long one cut with an ellipsis, on the Mac and the phone (the small
+// card's .88 is its own), and rangeAdvance counts a cut letter's doubled rectangle once;
 // (6) the block stands on the line's own baseline, so it sits where the typed words' block does.
 // Set PLACEHOLDER_SOURCE_ROOT to another checkout's app folder to run the same checks on it.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -263,85 +264,200 @@ test("the block on the line's first letter is one cell, the same for every line"
   }
 });
 
-// ---- fit: no line is cut or wrapped ----
+// ---- fit: full size, one line, a long line cut with an ellipsis ----
 const longest = Math.max(...LINES.map(line => Array.from(line).length));
+const stripComments = (html: string) => html.replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("the longest line is 34 letters, which the phone's 20.4 and the small card's .88 are worked from", () => {
+test("the longest line is 34 letters, and the small card's .88 is still worked from it", () => {
   assert.equal(longest, 34);
-  const phone = /\.cm-placeholder > span\{font-size:min\(1em, calc\(\(100vw - (\d+)px\) \/ ([\d.]+)\)\)\}/.exec(PHONE.replace(/\/\*[\s\S]*?\*\//g, ""));
-  assert.ok(phone, "the phone's size rule is not in m.html");
-  assert.ok(Math.abs(Number(phone![2]) - longest * CELL) < 1e-9, `the rule is cut for ${Number(phone![2]) / CELL} letters, the longest line has ${longest}`);
 });
 
-test("on a phone the longest line fits its row whole, plain field and editor, from 320 to 500 wide", () => {
-  const css = PHONE.replace(/\/\*[\s\S]*?\*\//g, "");
-  // the editor's line is sized on the span inside it; the plain field's is a font shorthand (size, then the typed
-  // words' own line height, so the line stands on their baseline, then the face)
-  const sizes = [...css.matchAll(/\.cm-placeholder > span\{font-size:min\(1em, calc\(\(100vw - (\d+)px\) \/ ([\d.]+)\)\)/g),
-    ...css.matchAll(/textarea::placeholder\{font:400 min\(1em, calc\(\(100vw - (\d+)px\) \/ ([\d.]+)\)\)\/calc\(1\.5 \* 17 \* var\(--u\) \* var\(--ts\)\) var\(--mono\)\}/g)];
-  assert.equal(sizes.length, 2, "both the editor's line and the plain field's line carry the size rule");
-  // the row the line has is the window less 116 to 118 px (measured at 320, 375, 390, 430 and 500 wide);
-  // 118 is taken, the narrowest of them
-  for (const [, minus, ems] of sizes) {
-    for (const width of [320, 360, 375, 390, 414, 430, 480, 500]) {
-      const size = Math.min(16.745, (width - Number(minus)) / Number(ems));
-      const need = longest * CELL * size, have = width - 118;
-      assert.ok(need <= have, `${width} wide: the longest line needs ${need.toFixed(1)} px of the ${have} px row`);
+test("no size rule is left on the line in either page: it is the typed words' size, on the Mac and on the phone", () => {
+  for (const [name, html] of [["index.html", BOARD], ["m.html", PHONE]] as const) {
+    const css = stripComments(html);
+    for (const { selectors, body } of rules(css)) {
+      // the small card's .88 is its own, outside this change
+      if (selectors.some(s => /^#magic2\b/.test(s))) continue;
+      if (!selectors.some(s => /cm-placeholder|textarea::placeholder/.test(s))) continue;
+      assert.ok(!/font-size|min\(1em|100cqw|100vw|transform/.test(body), `${name}: ${selectors.join(", ")} still sizes or moves the line: ${body}`);
+      // a font shorthand would carry a size too; only the face may be named
+      assert.ok(!/(?:^|[;\s])font:/.test(body), `${name}: ${selectors.join(", ")} sets a font shorthand`);
+    }
+    assert.doesNotMatch(css, /\.cm-placeholder > span\{font-size:min\(/, `${name}: the span is still shrunk to fit`);
+    assert.doesNotMatch(css, /20\.[46]\)/, `${name}: a divisor worked from the longest line is left`);
+    assert.doesNotMatch(css, /textarea::placeholder\{\s*font:400 min\(/, `${name}: the plain field's shrink is left`);
+  }
+});
+
+// the card-logic functions that cut the plain field's line, run in a sandbox with a Chrome page's field:
+// width, side padding and size as the browser reports them, and the placeholder the page set
+function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/5.0 Chrome/158.0 Safari/537.36", lineScale = 1) {
+  const watchers: Array<() => void> = [];
+  const noop = () => {};
+  const ta: { clientWidth: number; placeholder: string } = { clientWidth: width, placeholder: "" };
+  const sandbox: Record<string, unknown> = {
+    document: { createElement: () => ({ style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, dataset: {}, children: [], appendChild: noop, setAttribute: noop, addEventListener: noop }),
+      getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body: { style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false } } },
+    setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop, requestAnimationFrame: noop, console,
+    navigator: { userAgent }, location: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    ResizeObserver: class { constructor(cb: () => void) { watchers.push(cb); } observe() {} },
+    WeakRef,
+  };
+  const resizes: Array<() => void> = [];
+  const style = { paddingLeft: pad + "px", paddingRight: pad + "px", fontSize: size + "px" };
+  // the line is drawn at lineScale of the field's text size (the small card: 88 percent), read live
+  sandbox.getComputedStyle = (_el: unknown, pseudo?: string) => pseudo === "::placeholder" ? { ...style, fontSize: parseFloat(style.fontSize) * lineScale + "px" } : style;
+  sandbox.addEventListener = (type: string, fn: () => void) => { if (type === "resize") resizes.push(fn); };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(LOGIC, sandbox);
+  const place = (line: string) => vm.runInContext("composePlace", sandbox)(ta, line) as void;
+  return { ta, place, watchers, resizes, style, sandbox };
+}
+
+test("a plain field whose line is drawn smaller than its text counts the letters at the line's own size", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  // the small card: the field's text is 18.7 px, the line is 88 percent of it (16.46 px, a cell of 9.87 px);
+  // a 372 px row holds 37 cells, so 34 letters fit whole, where counted at 18.7 px (33 cells) it was cut
+  const small = plainField(396, 18.7, 12, undefined, 0.88);
+  small.place(line);
+  assert.equal(small.ta.placeholder, line, "a line that fits at the size it is drawn at stays whole");
+  const full = plainField(396, 18.7);
+  full.place(line);
+  assert.ok(full.ta.placeholder.endsWith("\u2026"), "the same field drawing at its own size cuts it");
+});
+
+test("the Mac's plain field cuts a long line to the letters that fit and ends it with a whole ellipsis", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  assert.ok(line, "a line of 34 letters");
+  // 17 px: a cell is 10.2 px; a 372 px row (396 less 2 x 12 of padding) holds 36 cells, so the whole line fits
+  const wide = plainField(396, 17);
+  wide.place(line);
+  assert.equal(wide.ta.placeholder, line, "a line that fits is left whole");
+  // 18.7 px: a cell is 11.22 px; the same row holds 33 cells, so 32 letters and the ellipsis
+  const mid = plainField(396, 18.7);
+  mid.place(line);
+  const cut = mid.ta.placeholder;
+  assert.ok(cut.endsWith("\u2026"), `the cut line ends in an ellipsis: ${cut}`);
+  assert.equal(Array.from(cut).length, 33, "32 letters and the ellipsis fill the 33 cells");
+  assert.ok(Array.from(cut).length * 18.7 * 0.6 <= 396 - 24 + 1e-6, "the cut line stays inside the row");
+  // a space where the cut falls is dropped, so the ellipsis follows a letter
+  const f = plainField(8 * 0.6 * 17 + 24, 17);
+  f.place("abcdef ghijk");
+  assert.equal(f.ta.placeholder, "abcdef\u2026");
+});
+
+test("every one of the twenty lines is cut or whole to the cell count, at the sizes and widths of a Mac board", () => {
+  for (const size of [14.45, 17, 18.7, 22.1]) for (const width of [200, 250, 345.6 - 60, 396, 480, 620]) {
+    const field = plainField(width, size);
+    const cells = Math.floor((width - 24) / (size * 0.6) + 1e-6);
+    for (const line of LINES) {
+      field.place(line);
+      const shown = field.ta.placeholder;
+      const letters = Array.from(line).length;
+      if (letters <= cells) assert.equal(shown, line, `fits at ${size}/${width}: ${line}`);
+      else {
+        assert.ok(shown.endsWith("\u2026"), `cut at ${size}/${width}: ${shown}`);
+        assert.ok(Array.from(shown).length <= cells, `inside the row at ${size}/${width}: ${shown}`);
+        assert.ok(line.startsWith(shown.slice(0, -1)), `the cut is the line's own start: ${shown}`);
+      }
     }
   }
-  // on the Mac's narrow view (500 wide) and above, the line keeps the typed words' size
-  assert.equal(Math.min(16.745, (500 - 120) / 20.4), 16.745);
+});
+
+test("a field's width change cuts the line again from the uncut line, a field not on show keeps it whole, and the phone's Safari draws its own", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  const field = plainField(396, 18.7);
+  field.place(line);
+  assert.ok(field.ta.placeholder.endsWith("\u2026"));
+  assert.equal(field.watchers.length, 1, "one watcher on the field's width");
+  field.ta.clientWidth = 700;
+  field.watchers[0]!();
+  assert.equal(field.ta.placeholder, line, "wider again: the whole line is back");
+  field.ta.clientWidth = 300;
+  field.watchers[0]!();
+  assert.ok(field.ta.placeholder.endsWith("\u2026") && field.ta.placeholder.length < line.length);
+  field.place(line);
+  assert.equal(field.watchers.length, 1, "setting the line again adds no second watcher");
+  // the text size moves the cell and not the width: it sends a window resize, and the line is cut again
+  field.ta.clientWidth = 396;
+  field.style.fontSize = "14.45px";
+  field.resizes[0]!();
+  assert.equal(field.resizes.length, 1, "one window listener for every field");
+  assert.equal(field.ta.placeholder, line, "smaller text: the whole line fits again");
+  field.style.fontSize = "22.1px";
+  field.resizes[0]!();
+  assert.ok(field.ta.placeholder.endsWith("\u2026") && Array.from(field.ta.placeholder).length * 22.1 * 0.6 <= 396 - 24 + 1e-6, "larger text: cut again");
+  const hidden = plainField(0, 18.7);
+  hidden.place(line);
+  assert.equal(hidden.ta.placeholder, line, "a field with no width yet shows the whole line");
+  const phone = plainField(300, 18.7, 12, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+  phone.place(line);
+  assert.equal(phone.ta.placeholder, line, "Safari keeps the whole line and draws the ellipsis itself");
+});
+
+test("the three places that set the plain field's line go through composePlace, and composeShow compares against the uncut line", () => {
+  const board = read("ts/pages/board/5-board.ts"), fmt = read("ts/shared/compose-format.ts"), logic = read("ts/shared/card-logic.ts");
+  assert.match(board, /composePlace\(ta, composeLine\(b\.id\)\)/);
+  assert.match(fmt, /refreshPlaceholder\(\) \{[^}]*composePlace\(this\.ta, line\)/);
+  assert.match(logic, /composeWhole\.get\(el\.ta\)/);
+  assert.doesNotMatch(board, /ta\.placeholder = composeLine/);
+});
+
+test("the line stays on one line, cut with an ellipsis, in the editor and the plain field, on the Mac and the phone", () => {
+  for (const [name, html] of [["index.html", BOARD], ["m.html", PHONE]] as const) {
+    const css = stripComments(html);
+    const hit = rules(css).filter(r => r.selectors.some(s => !/^#magic2/.test(s) && /textarea::placeholder$/.test(s)) &&
+      r.selectors.some(s => /\.cm-placeholder$/.test(s)));
+    assert.equal(hit.length, 1, `${name}: the one rule that dresses both lines`);
+    assert.match(hit[0]!.body, /white-space:\s*nowrap/);
+    assert.match(hit[0]!.body, /overflow:\s*hidden/);
+    assert.match(hit[0]!.body, /text-overflow:\s*ellipsis/);
+    assert.match(hit[0]!.body, /font-family:\s*var\(--mono\)/);
+  }
+  // Chrome ignores text-overflow on a textarea's placeholder, so the CSS words alone draw no ellipsis on the
+  // Mac's plain field: the page's own cut must draw it (and must leave a line that fits whole)
+  const mac = plainField(300, 18.7);
+  mac.place("Turn my spaghetti into lasagna and then some more");
+  assert.ok(mac.ta.placeholder.endsWith("\u2026"), "the Mac's plain field draws no ellipsis on a long line");
+  mac.place("Short");
+  assert.equal(mac.ta.placeholder, "Short");
+  // the holder keeps its row's width and is the box the cut is made in
+  assert.match(stripComments(BOARD), /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder\{width:100%; box-sizing:border-box;\s*container-type:inline-size/);
 });
 
 test("in the small card the longest line fits its row whole", () => {
-  const css = BOARD.replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = stripComments(BOARD);
   assert.match(css, /#magic2 \.mcompose \.cffield \.cm-placeholder > span\{font-size:\.88em\}/);
   assert.match(css, /#magic2 \.mcompose textarea::placeholder\{font-size:\.88em; line-height:18px\}/);
   // the row is 18.78 ems of the card's 12px (241.3 px of 12.85 on the board); the line needs 34 cells
   assert.ok(longest * CELL * 0.88 <= 18.78, `${longest * CELL * 0.88} ems against a row of 18.78`);
 });
 
-// ---- fit on the Mac's big card: every text size, every card width ----
-// the line is set at the typed words' size or the row over 20.6 ems, whichever is less, in the plain field and
-// in the editor, so the longest line (20.4 ems) is never cut and the block is one cell of the size it is set at
-const ROW_RULE = /min\(1em, calc\(100cqw \/ ([\d.]+)\)\)/;
-test("the Mac's line is set against its own row, in the editor and in the plain field", () => {
-  const css = BOARD.replace(/\/\*[\s\S]*?\*\//g, "");
-  const holder = /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder\{[^}]*container-type:inline-size[^}]*\}/.test(css);
-  assert.ok(holder, "the editor's line holder is not the container its size is read from");
-  const span = /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder > span\{font-size:(min\([^}]*\))\}/.exec(css);
-  assert.ok(span, "the editor's line has no size rule against its row");
-  const plain = /body\.focus \.box\.sel \.compose textarea::placeholder\{\s*font:400 (min\(1em, calc\(100cqw \/ [\d.]+\)\))\/calc\(1\.5 \* 17px \* var\(--ts\)\) var\(--mono\);\s*transform:translateY\(calc\(\.375 \* \(17px \* var\(--ts\) - min\(17px \* var\(--ts\), 100cqw \/ ([\d.]+)\)\)\)\)\}/.exec(css);
-  assert.ok(plain, "the plain field's line has no size rule against its row, with the typed words' line height");
-  assert.ok(plain![2] === ROW_RULE.exec(plain![1]!)![1], "the plain field's drop to the typed baseline is not measured against the same row");
-  assert.match(css, /body\.focus \.box\.sel \.compose textarea\{container-type:inline-size\}/);
-  for (const rule of [span![1]!, plain![1]!]) {
-    const ems = Number(ROW_RULE.exec(rule)![1]);
-    assert.ok(ems >= longest * CELL && ems < longest * CELL * 1.02, `${ems} ems is not a hair over the longest line's ${longest * CELL}`);
-  }
+test("the block is one cell of the typed size on every line, at text sizes 1.0 to 1.3", () => {
+  for (const kind of ["formatted", "plain"] as const)
+    for (const ts of [0.85, 1.0, 1.1, 1.3]) {
+      const typed = 17 * ts;
+      for (const width of blockWidths(BOARD, kind, typed))
+        assert.ok(Math.abs(width - CELL * typed) < 1e-9, `${kind}, text size ${ts}: the block is ${width} px, not one cell of ${typed} px`);
+    }
 });
 
-test("the longest line fits whole and the block is one cell of it, text sizes 1.0 to 1.3, cards of 90, 84, 80, 70 and 60 cells", () => {
-  const css = BOARD.replace(/\/\*[\s\S]*?\*\//g, "");
-  const ems = Number(ROW_RULE.exec(/\.cm-placeholder > span\{font-size:(min\([^}]*\))\}/.exec(css)![1]!)![1]);
-  const widths = new Map<string, number[]>();
-  // the stage's cell is 5.76 px; the row is the card's width less 146.6 px (371.8 of 518.4 at 90 cells, 199 of 345.6 at 60,
-  // measured on the board in Chrome)
-  for (const kind of ["formatted", "plain"] as const)
-    for (const ts of [1.0, 1.1, 1.2, 1.3])
-      for (const cells of [90, 84, 80, 70, 60]) {
-        const row = cells * 5.76 - 146.6, typed = 17 * ts;
-        const size = Math.min(typed, row / ems);
-        const need = longest * CELL * size;
-        assert.ok(need <= row, `${kind}, text size ${ts}, ${cells} cells: the longest line needs ${need.toFixed(1)} px of the ${row.toFixed(1)} px row`);
-        assert.ok(size <= typed + 1e-9, "never larger than the typed words");
-        const key = `${kind} ${size.toFixed(6)}`;
-        if (!widths.has(key)) widths.set(key, blockWidths(BOARD, kind, size));
-        for (const width of widths.get(key)!)
-          assert.ok(Math.abs(width - CELL * size) < 1e-9, `${kind}, text size ${ts}, ${cells} cells: the block is ${width} px, not one cell of ${size} px`);
-      }
-  // at the default size and the default card the line is exactly as it was: the typed words' size
-  assert.equal(Math.min(17, (90 * 5.76 - 146.6) / ems), 17);
+// a letter in a line cut with an ellipsis is reported by Chrome as two identical rectangles; rangeAdvance, the one
+// reader of a letter's width, counts them once, so the block is the letter's own width and not the half-em fallback
+test("rangeAdvance counts identical rectangles once, and still refuses two different ones", () => {
+  const source = between(BOARD, "function rangeAdvance(", "// Read the advance from a DOM Range");
+  const rangeAdvance = new Function(`${source}; return rangeAdvance;`)() as (rg: { getClientRects(): unknown[] }, line?: unknown) => number | null;
+  const rect = (left: number, width: number, top = 10) => ({ left, top, width, height: 20, bottom: top + 20, right: left + width });
+  const range = (...rects: unknown[]) => ({ getClientRects: () => rects });
+  assert.equal(rangeAdvance(range(rect(5, 11.23))), 11.23, "one rectangle: its width");
+  assert.equal(rangeAdvance(range(rect(5, 11.23), rect(5, 11.23))), 11.23, "the same rectangle twice: one letter's width");
+  assert.equal(rangeAdvance(range(rect(5, 11.23), rect(5, 11.23), rect(5, 11.23))), 11.23);
+  assert.equal(rangeAdvance(range(rect(5, 11.23), rect(16.23, 11.23))), null, "two letters side by side are not one letter");
+  assert.equal(rangeAdvance(range(rect(5, 11.23, 10), rect(5, 11.23, 40))), null, "the same place on two rows is a wrapped letter");
+  assert.equal(rangeAdvance(range(rect(5, 0))), null, "an empty rectangle is no letter");
+  assert.equal(rangeAdvance(range(rect(5, 11.23)), { top: 100, bottom: 120 }), null, "off the row it is asked on");
 });
 
 // ---- the block's baseline ----

@@ -355,27 +355,31 @@ class Door(ts.Lanes):
 
 
 class Backfill(Base):
-    OLD = [
-        # a once reminder that went off, late, before the history: its end follows
-        ("m1", ts.local(2026, 10, 1, 9, 5), "Reminder r1, due Thu Oct 1, 9:00 AM MST, posted 5 minutes late. "
-                                             "It does not repeat.", "Call the bank"),
-        # a repeat that went off twice, the second time after skipping and missing
-        ("m2", ts.local(2026, 10, 2, 9, 0), "Reminder r2, due Fri Oct 2, 9:00 AM MST. Repeats every day at "
-                                             "9:00 AM, next Sat Oct 3, 9:00 AM MST.", "Water the plants"),
-        ("m2", ts.local(2026, 10, 5, 9, 0), "Reminder r2, due Mon Oct 5, 9:00 AM MST, skipped twice while its last "
-                                             "message waited for an answer, missed once while the board was off. "
-                                             "Repeats every day at 9:00 AM; that was the last time.", "Water the plants"),
-        # a follow-up that went off on the work done
-        ("m3", ts.local(2026, 10, 6, 12, 0), 'Follow-up r3: the work on "Second card" was marked done '
-                                              'Tue Oct 6, 12:00 PM MST.', "Start the dots build"),
-    ]
+    # a method, not a class list: ts.local reads the clock zone, which setUp sets to
+    # the board's zone; at import it would be the machine's (UTC on the CI runner)
+    @staticmethod
+    def old_posts():
+        return [
+            # a once reminder that went off, late, before the history: its end follows
+            ("m1", ts.local(2026, 10, 1, 9, 5), "Reminder r1, due Thu Oct 1, 9:00 AM MST, posted 5 minutes late. "
+                                                 "It does not repeat.", "Call the bank"),
+            # a repeat that went off twice, the second time after skipping and missing
+            ("m2", ts.local(2026, 10, 2, 9, 0), "Reminder r2, due Fri Oct 2, 9:00 AM MST. Repeats every day at "
+                                                 "9:00 AM, next Sat Oct 3, 9:00 AM MST.", "Water the plants"),
+            ("m2", ts.local(2026, 10, 5, 9, 0), "Reminder r2, due Mon Oct 5, 9:00 AM MST, skipped twice while its last "
+                                                 "message waited for an answer, missed once while the board was off. "
+                                                 "Repeats every day at 9:00 AM; that was the last time.", "Water the plants"),
+            # a follow-up that went off on the work done
+            ("m3", ts.local(2026, 10, 6, 12, 0), 'Follow-up r3: the work on "Second card" was marked done '
+                                                  'Tue Oct 6, 12:00 PM MST.', "Start the dots build"),
+        ]
 
     def write_old(self):
         rows = [{"ts": 1.0, "kind": "user", "box": "m1", "text": "the person's own words"},
                 {"ts": 2.0, "kind": "user", "box": "m1", "text": "Reminder r9 sent by hand", "by": "agent",
                  "agent": "voice"}]
         rows += [{"ts": at, "kind": "user", "box": box, "text": line + "\n\n" + words, "by": "agent",
-                  "agent": "reminder"} for box, at, line, words in self.OLD]
+                  "agent": "reminder"} for box, at, line, words in self.old_posts()]
         with S.TRANSCRIPT_PATH.open("a") as f:
             f.write("".join(json.dumps(r) + "\n" for r in rows))
 

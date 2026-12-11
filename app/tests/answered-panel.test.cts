@@ -1786,9 +1786,11 @@ test("the sheet runs the fold on the old box's length and curve, turns the arrow
   assert.match(DESKTOP, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/);
   assert.match(PHONE, /@media \(prefers-reduced-motion: reduce\)\{\n    \*, \*::before, \*::after\{animation:none !important; transition:none !important\}/);
   // the small card's seat keeps its cap for the whole of a run, and the
-  // desktop snap leaves the answer alone while the panel moves
+  // desktop leaves the answer alone while the panel moves: the snap that had to wait out a run is gone, and what
+  // is left of snapCard only fits the title and clears the foot margin, so a panel's run has nothing to move
   assert.match(DESKTOP, /#magic2 \.answwrap:has\(\.answered\.open\),\n  #magic2 \.answwrap:has\(\.answered\.motion\)\{/);
-  assert.match(DESKTOP, /if \(answ && \(answ\.classList\.contains\("open"\) \|\| answ\.classList\.contains\("motion"\)\)\) return;/);
+  const snapBody = DESKTOP.slice(DESKTOP.indexOf("function snapCard(){"), DESKTOP.indexOf("\n}\n", DESKTOP.indexOf("function snapCard(){")));
+  assert.doesNotMatch(snapBody, /answ\.classList|rem\b/, "the snap spends room on the answer again");
 });
 
 test("each surface types the panel's measures and seats it in the answer's column", () => {
@@ -3822,7 +3824,7 @@ test("the room a cut back holds and the answer's run-out are one spacer under th
     const at = css.indexOf(spacer);
     assert.ok(at > 0, `${where} has no spacer for the held room`);
     assert.match(css.slice(at, css.indexOf("}", at) + 1),
-      /content:""; flex:none; height:calc\(var\(--answ-slack, 0px\) \+ var\(--boxband, 0px\) \+ var\(--replyfade, 0px\)\)/,
+      /content:""; flex:none; height:calc\(var\(--answ-slack, 0px\) \+ var\(--boxband, 0px\) \+ var\(--foot-end, var\(--replyfade, 0px\)\)\)/,
       `${where} spacer does not carry the held room and the run-out`);
   }
 });

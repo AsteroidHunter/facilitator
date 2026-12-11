@@ -26,9 +26,10 @@
      those links alone. 7.6:1 on white, 6.8:1 on the bubble grey and 5.5:1 on
      the answer's selection grey */
   --cardlink:#5535CC;
-  /* the same ink for a title no card has yet, at 72% on the card's white: 4.0:1
-     on white, so it still reads, and lighter than the link beside it */
-  --cardlink-wait:color-mix(in srgb, var(--cardlink) 72%, var(--card));
+  /* the same ink for a title no card has yet, at 55% on the card's white: 2.8:1
+     on white, so it still reads and is plainly a link, and is plainly lighter than
+     the link beside it (the 72% it had before looked like the same link) */
+  --cardlink-wait:color-mix(in srgb, var(--cardlink) 55%, var(--card));
   /* the answer's read-only caret and its selection (see "the answer's read-only
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
@@ -725,9 +726,12 @@
   -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
 .cardmd .cardlink:hover{color:var(--cardlink); text-decoration:none}
 /* a title in [[ ]] that no card has yet (CardMarkdown): the card-link ink at lower strength, never
-   underlined and not a link, so a click or tap on it does nothing. it becomes a .cardlink once a
-   card has the title */
-.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none}
+   underlined, and still a link: a click or tap on it makes the card with that title and opens it
+   (cardLinkMake, card-logic.js). it becomes a .cardlink once a card has the title */
+.cardmd .cardwait{color:var(--cardlink-wait); text-decoration:none;
+  -webkit-tap-highlight-color:color-mix(in srgb, var(--cardlink) 18%, transparent)}
+.cardmd .cardwait[data-wait]{cursor:pointer}
+.cardmd .cardwait:hover{color:var(--cardlink-wait); text-decoration:none}
 .cardmd .shot{display:block; max-width:100%; border-radius:calc(6 * var(--u)); margin:calc(8 * var(--u)) auto}
 .cardmd .shotgrid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   gap:calc(8 * var(--u)); margin:calc(8 * var(--u)) 0 calc(9 * var(--u)); align-items:start}
@@ -1148,7 +1152,7 @@
   transition:transform var(--answ-move) var(--gentle), margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
 }
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
-  padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
+  padding-bottom:calc(var(--seat-foot, var(--sp-s)) + var(--seat-tail, 0px));
 }
 .pendwrap > .sentwrap.scrolls{
   overflow-y:auto; overscroll-behavior:contain;
@@ -1164,13 +1168,18 @@
     rgba(0,0,0,1) var(--upband, 0px));
 }
 .box.footrun .pendwrap::before{
+  /* the answer's own fade at its foot, drawn over it for the run: the same three heights the mask is cut to
+     (--foot-fade-half, --foot-fade-top) and the same quarter points, so the fade does not change shape when the
+     run ends and the mask takes over */
+  --ft: var(--foot-fade-top, var(--replyfade)); --fh: var(--foot-fade-half, calc(var(--replyfade) * .49333));
   content:""; position:absolute; left:0; right:0; bottom:100%;
-  height:calc(var(--replyfade) + var(--foot-air, 0px)); pointer-events:none;
+  height:calc(var(--ft) + var(--foot-air, 0px)); pointer-events:none;
   background:linear-gradient(to bottom,
     color-mix(in srgb, var(--card) 0%, transparent) 0,
-    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--replyfade)*.28),
-    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--replyfade)*.62),
-    var(--card) var(--replyfade));
+    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--ft) - var(--fh) - (var(--ft) - var(--fh)) * .44737),
+    color-mix(in srgb, var(--card) 50%, transparent) calc(var(--ft) - var(--fh)),
+    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--ft) - var(--fh) * .77027),
+    var(--card) var(--ft));
 }
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
@@ -1419,7 +1428,7 @@
 .sentsign{
   --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
   align-self:flex-start;
-  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--sp-s, 0px)) var(--sign-in);
+  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--seat-foot, var(--sp-s, 0px))) var(--sign-in);
   pointer-events:none;
   display:block; height:calc(12 * 1.25 * var(--u));
   font:400 calc(12 * var(--u))/1.25 "SF Mono", ui-monospace, Menlo, monospace; color:#660000;
