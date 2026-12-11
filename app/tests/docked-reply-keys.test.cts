@@ -39,6 +39,8 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
   const body = node(), composer = node(); composer.closest = () => composer;
   const ctx = vm.createContext({
     document: { getElementById: id => nodes.get(id), querySelector: findPane, body, activeElement: composer },
+    // the empty box's joke is cut for a Chrome browser (composeFit) and reads the browser's name
+    navigator: { userAgent: '' },
     window: {}, matchMedia: () => ({ matches: true }),
     addEventListener(type: string, fn: (e: DockedReplyKeysKeyEvent) => void) { if (type === 'keydown') keyListeners.push(fn); },
     homeOpen: false, drawerOpen: () => drawer, menuOut: () => drawer ? nodes.get('tiksheet') : null,
