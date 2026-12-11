@@ -162,7 +162,16 @@ test("the iPhone's tap floor leaves no spare under the typed words: the spare is
     near(Math.max(one, 43.3), one + sp, 1e-6, `at ${ts}: one line, its paddings and the spare make the 43.3 floor`);
   }
   assert.match(PHONE, /padding:var\(--row-pt, var\(--sp-s\)\) calc\(4 \* var\(--u\)\) calc\(var\(--row-pb, var\(--sp-s\)\) \+ var\(--row-spare, 0px\)\); margin:0 calc\(-4 \* var\(--u\)\) calc\(-1 \* var\(--row-spare, 0px\)\)/, "the field keeps the spare as padding");
-  assert.match(PHONE, /height:var\(--row-min\); margin-bottom:calc\(-1 \* var\(--row-spare, 0px\)\)/, "the plus keeps its tap height");
+  assert.match(PHONE, /height:var\(--row-min\); margin-top:calc\(-1 \* \(var\(--row-spare, 0px\) \+ var\(--plus-lift, 0px\)\)\); margin-bottom:var\(--plus-lift, 0px\)/, "the plus keeps its tap height and takes the spare back");
+  // the plus's two margins add up to the spare taken back, so lifting it to the typed line never grows the row, and its middle
+  // stands on the typed line's middle: the row's floor half less the paddings' share (.75 of the type's size less .314) from the foot
+  for (const ts of [0.85, 1, 1.1, 1.3]) {
+    const v = PHN(ts, 1);
+    v["--row-min"] = "43.3px";
+    const lift = px(v, "--plus-lift"), sp = px(v, "--row-spare");
+    near(-(sp + lift) + lift, -sp, 1e-6, `at ${ts}: the plus's margins make the spare taken back`);
+    near(px(v, "--foot-under") + px(v, "--reply-size") * 0.436 - 43.3 / 2, lift, 1e-6, `at ${ts}: the plus is lifted from the typed line's middle`);
+  }
 });
 
 // ---- the fade's mask: the three heights, the two quarter points between them, and the end of the scroll -------------------
