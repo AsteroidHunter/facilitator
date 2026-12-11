@@ -301,14 +301,18 @@ function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/
     setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop, requestAnimationFrame: noop, console,
     navigator: { userAgent }, location: {},
     localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
-    getComputedStyle: () => ({ paddingLeft: pad + "px", paddingRight: pad + "px", fontSize: size + "px" }),
     ResizeObserver: class { constructor(cb: () => void) { watchers.push(cb); } observe() {} },
+    WeakRef,
   };
+  const resizes: Array<() => void> = [];
+  const style = { paddingLeft: pad + "px", paddingRight: pad + "px", fontSize: size + "px" };
+  sandbox.getComputedStyle = () => style;
+  sandbox.addEventListener = (type: string, fn: () => void) => { if (type === "resize") resizes.push(fn); };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox);
   const place = (line: string) => vm.runInContext("composePlace", sandbox)(ta, line) as void;
-  return { ta, place, watchers, sandbox };
+  return { ta, place, watchers, resizes, style, sandbox };
 }
 
 test("the Mac's plain field cuts a long line to the letters that fit and ends it with a whole ellipsis", () => {
@@ -363,6 +367,15 @@ test("a field's width change cuts the line again from the uncut line, a field no
   assert.ok(field.ta.placeholder.endsWith("\u2026") && field.ta.placeholder.length < line.length);
   field.place(line);
   assert.equal(field.watchers.length, 1, "setting the line again adds no second watcher");
+  // the text size moves the cell and not the width: it sends a window resize, and the line is cut again
+  field.ta.clientWidth = 396;
+  field.style.fontSize = "14.45px";
+  field.resizes[0]!();
+  assert.equal(field.resizes.length, 1, "one window listener for every field");
+  assert.equal(field.ta.placeholder, line, "smaller text: the whole line fits again");
+  field.style.fontSize = "22.1px";
+  field.resizes[0]!();
+  assert.ok(field.ta.placeholder.endsWith("\u2026") && Array.from(field.ta.placeholder).length * 22.1 * 0.6 <= 396 - 24 + 1e-6, "larger text: cut again");
   const hidden = plainField(0, 18.7);
   hidden.place(line);
   assert.equal(hidden.ta.placeholder, line, "a field with no width yet shows the whole line");

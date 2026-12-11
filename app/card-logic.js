@@ -2720,20 +2720,36 @@ function composeFit(ta, line){
   const cells = composeCells(ta);
   return cells ? composeCut(line, cells) : line;
 }
+// the plain fields cut again when the window is resized, which is also what a change of the text
+// size sends (textSizeApply), since that moves the cell without moving the field's width
+const composeFields = new Set();
+let composeResizing = false;
+function composeRefit(ta){
+  const whole = composeWhole.get(ta);
+  if (whole == null) return;
+  const cut = composeFit(ta, whole);
+  if (ta.placeholder !== cut) ta.placeholder = cut;
+}
 // a plain field takes the card's line: the uncut line is kept here (composeShow compares against
-// it), the cut one is the placeholder, and it is cut again whenever the field's width changes
+// it), the cut one is the placeholder, and it is cut again whenever the field's width or the
+// text size changes
 function composePlace(ta, line){
   composeWhole.set(ta, line);
-  const fit = composeFit(ta, line);
-  if (ta.placeholder !== fit) ta.placeholder = fit;
-  if (composeWatched.has(ta) || typeof ResizeObserver !== "function") return;
+  composeRefit(ta);
+  if (composeWatched.has(ta)) return;
   composeWatched.add(ta);
-  new ResizeObserver(() => {
-    const whole = composeWhole.get(ta);
-    if (whole == null) return;
-    const cut = composeFit(ta, whole);
-    if (ta.placeholder !== cut) ta.placeholder = cut;
-  }).observe(ta);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => composeRefit(ta)).observe(ta);
+  if (typeof WeakRef !== "function" || typeof window.addEventListener !== "function") return;
+  composeFields.add(new WeakRef(ta));
+  if (composeResizing) return;
+  composeResizing = true;
+  window.addEventListener("resize", () => {
+    for (const ref of composeFields) {
+      const field = ref.deref();
+      if (field) composeRefit(field);
+      else composeFields.delete(ref);
+    }
+  });
 }
 // the sends of this page that moved a line at the press and have not been stepped back (an
 // item of the sent panel on the Mac board, an operation on the phone): a send is stepped back
