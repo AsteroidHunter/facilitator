@@ -617,6 +617,40 @@ function attached<T>(dmg: string, use: (volume: string) => T): T {
 
 const cdhash = (code: string) => (/^CDHash=(.*)$/m.exec(run("/usr/bin/codesign", ["-dv", "--verbose=4", code]).out) || [])[1] || null;
 
+// the two chips are built side by side, each in a process of its own, and dmgbuild attaches its
+// working image under /Volumes/<the volume's name> for both: the second would be given
+// "/Volumes/Facilitator 1", and mac_alias writes that path into the background picture's alias in
+// .DS_Store. so the two images are written one at a time, by a lock folder under out/ (made
+// whole or not at all); a lock whose owner is gone is taken over
+export function whileAlone<T>(use: () => T): T {
+  fs.mkdirSync(OUT, { recursive: true });
+  const lock = path.join(OUT, ".disk-image.lock");
+  const gone = Date.now() + 15 * 60 * 1000;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let owner = 0;
+      try { owner = Number(fs.readFileSync(path.join(lock, "pid"), "utf8")); } catch (error) { owner = 0; }
+      if (owner > 0) {
+        try { process.kill(owner, 0); } catch (error) {
+          if (error.code === "ESRCH") { fs.rmSync(lock, { recursive: true, force: true }); continue; }
+        }
+      }
+      if (Date.now() > gone) throw new Error("the other chip's disk image has been in the making for 15 minutes");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+  try {
+    fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
+    return use();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 // the disk image made, verified, and read back: it holds the very app signed above, the
 // link to Applications, its background and its layout
 async function makeDiskImage(app: string, dmg: string) {
@@ -638,7 +672,7 @@ async function makeDiskImage(app: string, dmg: string) {
     fs.mkdirSync(tmp);
     fs.rmSync(dmg, { force: true });
     // the image it writes into first is a temporary file, kept under out/ too
-    const built = run(python, ["-I", "-c", code, settings], { cwd: staging, env: { ...process.env, TMPDIR: tmp } });
+    const built = whileAlone(() => run(python, ["-I", "-c", code, settings], { cwd: staging, env: { ...process.env, TMPDIR: tmp } }));
     if (built.status !== 0 || !fs.existsSync(dmg)) throw new Error("dmgbuild failed: " + built.out.slice(-2000));
     const verified = run("/usr/bin/hdiutil", ["verify", dmg]);
     if (verified.status !== 0) throw new Error("hdiutil verify failed: " + verified.out.slice(-2000));

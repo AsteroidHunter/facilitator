@@ -313,6 +313,26 @@ class Replace(unittest.TestCase):
             self.assertEqual(hub.assets[hub.by_name(name)][1], (old / name).read_bytes(), name)
         self.assertIsNone(hub.by_name(ru.temporary(ZIPS[0])))
 
+    def test_a_kept_copy_that_does_not_match_the_listings_digest_is_never_put_back(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        real = hub.download
+        hub.download = lambda asset_id: real(asset_id) + b"x"      # what came down is not what GitHub holds
+        self.rename_fails(hub, 99, upload_fails=1)                  # the new upload under the name fails, so only the old copy is left to put back
+        with self.assertRaises(ru.Stop) as stop:
+            self.go(hub, self.build("1.1.0"))
+        self.assertIn("nothing could be put back", str(stop.exception))
+        self.assertIsNone(hub.by_name(ZIPS[0]))        # the damaged copy was not uploaded in its place
+
+    def test_a_kept_copy_whose_digest_the_listing_does_not_give_is_never_put_back(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        hub.digests[ZIPS[0]] = ""
+        self.rename_fails(hub, 99, upload_fails=1)
+        with self.assertRaises(ru.Stop):
+            self.go(hub, self.build("1.1.0"))
+        self.assertIsNone(hub.by_name(ZIPS[0]))
+
     def test_when_nothing_at_all_can_be_put_back_the_run_fails_loudly(self):
         hub = FakeGitHub()
         self.installed(hub, "1.0.0")

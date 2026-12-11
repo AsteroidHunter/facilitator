@@ -29,9 +29,11 @@ answering 404 afterwards, so asking it first only made the later check wait.
 
 GitHub keeps the answer a download address gave and gives it again for a while,
 whatever happens to the file: a 404 for about a minute, a file's link for about
-two. An address asked for before its file existed (the look below for a file a
-stopped run already put in place) goes on answering 404 for up to a minute
-after the file is renamed into it, and a replaced file's address can go on
+two. An address asked for before its file exists goes on answering 404 for up to a
+minute after the file is renamed into it (so none is asked early: the only look
+before the swap is at the start of a run, for a file a stopped run already put in
+place, and only when GitHub's digest says it holds the build's file), and a
+replaced file's address can go on
 sending the old file's link for up to two. So each comparison asks the public
 address again for up to five minutes, and passes only when the address
 installed apps read serves the build's bytes.
@@ -194,7 +196,9 @@ def put_in_place(hub, repo, folder, name, sums, sleep):
         staged = Path(scratch) / temp
         shutil.copyfile(Path(folder) / name, staged)
         hub.upload(staged)
-    assets = {asset["name"]: asset["id"] for asset in hub.release()["assets"]}
+    listing = hub.release()["assets"]
+    assets = {asset["name"]: asset["id"] for asset in listing}
+    digests = {asset["name"]: str(asset.get("digest") or "").lower() for asset in listing}
     if temp not in assets:
         raise Stop(f"{temp} did not arrive on the release")
     try:
@@ -207,6 +211,10 @@ def put_in_place(hub, repo, folder, name, sums, sleep):
         try:
             before = hub.download(assets[name])     # kept, to put back if the swap cannot finish
         except Exception:
+            before = None
+        # kept only when it is the very file GitHub's listing gave a digest for: a copy
+        # that differs, or whose digest the listing did not give, is never put back
+        if before is not None and digests.get(name) != f"sha256:{sha256(before)}":
             before = None
         hub.delete(assets[name])
     renamed = False

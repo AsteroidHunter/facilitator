@@ -101,7 +101,6 @@ export async function fetchPython(chip: Chip): Promise<string> {
   const file = path.join(PYTHON_CACHE, pin.file);
   fs.mkdirSync(PYTHON_CACHE, { recursive: true });
   if (fs.existsSync(file) && matchesPin(fs.readFileSync(file), pin)) return file;
-  fs.rmSync(file, { force: true });
   const got = await fetch(pin.url);
   if (!got.ok) throw new Error(`python: ${pin.url} answered ${got.status}`);
   const bytes = Buffer.from(await got.arrayBuffer());

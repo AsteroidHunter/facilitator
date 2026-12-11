@@ -386,6 +386,13 @@ test("the release job builds the two chips side by side after one image step, ea
   assert.match(buildScript, /await pack\(RELEASE, arch, bakedFile, path\.join\(here, "node-pty"\), path\.join\(here, "setup"\), packagerOut\)/);
   assert.match(buildScript, /const board = path\.join\(here, "board"\);/);
   assert.ok(!/path\.join\(staging, "board"\)/.test(buildScript), "no board folder shared by the chips");
+  // the packager empties $TMPDIR/electron-packager whole at the start of a run: each chip's packager has a temp folder of its own, beside its setup folder
+  assert.match(buildScript, /const tmpdir = path\.join\(path\.dirname\(setupStage\), "packager-tmp"\);/);
+  assert.match(buildScript, /\n    tmpdir,\n/);
+  // the Python archive cache is written temp-file-then-rename, so no download removes the cached file first
+  const pythonScript = fs.readFileSync(path.join(SCRIPTS, "python.mjs"), "utf8");
+  assert.match(pythonScript, /fs\.renameSync\(part, file\)/);
+  assert.ok(!/fs\.rmSync\(file, \{ force: true \}\);\n\s+const got = await fetch/.test(pythonScript), "no removal of the cached archive before a download");
 });
 
 test("the release job's Intel check fetches and hashes only the Intel zip, and keeps spctl, the imports and the start check", () => {
@@ -571,4 +578,31 @@ test("a change to the release scripts or the entitlements counts in the app's fi
   const { SOURCE } = await import(pathToFileURL(path.join(SCRIPTS, "source.mjs")).href);
   for (const file of ["kinds.mjs", "release.mjs", "entitlements.plist", "node.mjs", "node-entitlements.plist"])
     assert.ok(SOURCE.includes(`desktop/electron/scripts/${file}`), `${file} is not fingerprinted`);
+});
+
+test("the two chips' disk images are written one at a time, by a lock under out/ that a dead owner does not hold", async () => {
+  const { spawn }: typeof import("node:child_process") = require("node:child_process");
+  const lock = path.join(PROJECT, "out", ".disk-image.lock");
+  fs.rmSync(lock, { recursive: true, force: true });
+  // each process holds the lock for 700 ms and reports when it had it
+  const code = `const { whileAlone } = await import(${JSON.stringify(RELEASE_MODULE)});
+    const span = whileAlone(() => { const start = Date.now(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700); return [start, Date.now()]; });
+    console.log(JSON.stringify(span));`;
+  const one = () => new Promise<number[]>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", chunk => { out += chunk; });
+    child.on("close", status => (status === 0 ? resolve(JSON.parse(out)) : reject(new Error("a disk image process failed: " + status))));
+  });
+  const [first, second] = (await Promise.all([one(), one()])).sort((a, b) => a[0] - b[0]);
+  assert.ok(second[0] >= first[1], "the second disk image waited for the first");
+  assert.ok(!fs.existsSync(lock), "the lock is gone afterwards");
+  // a lock left by a process that is gone is taken over
+  fs.mkdirSync(lock, { recursive: true });
+  fs.writeFileSync(path.join(lock, "pid"), "2147483646");
+  await one();
+  assert.ok(!fs.existsSync(lock));
+  // the build holds it only around dmgbuild
+  const releaseScript = fs.readFileSync(path.join(SCRIPTS, "release.mjs"), "utf8");
+  assert.match(releaseScript, /const built = whileAlone\(\(\) => run\(python, \["-I", "-c", code, settings\]/);
 });

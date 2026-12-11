@@ -454,6 +454,12 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
   fs.rmSync(out, { recursive: true, force: true });
   fs.rmSync(setupStage, { recursive: true, force: true });
   fs.mkdirSync(setupStage, { recursive: true });
+  // the packager empties $TMPDIR/electron-packager whole when a run starts, which would delete
+  // the half-made app of a build running beside this one: each chip gets a folder of its own
+  // (out/ is in the packager's ignore list, so it is not packed into the app)
+  const tmpdir = path.join(path.dirname(setupStage), "packager-tmp");
+  fs.rmSync(tmpdir, { recursive: true, force: true });
+  fs.mkdirSync(tmpdir, { recursive: true });
   for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(setupStage, name));
   const [appDir] = await packager({
     dir: PROJECT,
@@ -476,6 +482,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     prune: true,
     junk: true,
     overwrite: true,
+    tmpdir,
     // the app has no runtime packages: pruning alone leaves empty scope folders and
     // npm's hidden lockfile in the archive, so node_modules is left out whole. ts holds
     // the typescript that src/ is erased from, which the app never runs. .npmrc is

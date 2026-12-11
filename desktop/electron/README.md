@@ -294,7 +294,7 @@ approvals in the `release` environment.
 3. `intel-check` downloads only the signed Intel zip from the staging draft, checks it
    against its hash from those hashes, unpacks it on an Intel runner and runs `spctl`, the
    bundled Python's import check and the start check. The deep `codesign` verify and
-   `stapler validate` are not repeated there: `sign` has run both on these same bytes.
+   `stapler validate` are not repeated there: `sign` has run both on the app this zip was made from.
 4. `feed` (tag pushes only) waits for the second approval, the one that makes installed
    apps update, and runs `.github/scripts/replace_updates.py`: the two zips together, each
    uploaded as `<name>.new.zip`, downloaded from its public address and compared with the

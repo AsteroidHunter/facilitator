@@ -400,7 +400,7 @@ jobs:
         # The signed zip, not the unsigned build: Gatekeeper refuses an app Apple
         # has not notarized. Only the Intel zip is fetched and hashed here; `sign` has
         # already verified the signature deeply and validated the stapled ticket on
-        # these same bytes, and the hash check below holds this copy to them
+        # the app this zip was made from, and the hash check below holds this copy to that zip
         env:
           SUMS: ${{ needs.sign.outputs.sums }}
         run: |
