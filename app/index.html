@@ -298,16 +298,19 @@
      editor's line is cut with an ellipsis where the row is too narrow: it takes
      the line's width and lends the editor none of its own, or the editor would
      widen to the words and its scroller would slice them.
-     chrome cuts the plain field's line without the ellipsis; the board's stage
-     scales as a whole, so no line is cut at any window size.
+     chrome draws no ellipsis on a plain field's placeholder (text-overflow is
+     ignored on ::placeholder), so on the Mac the page cuts that line itself to
+     the letters that fit and ends it with one (composePlace in card-logic.js),
+     again whenever the field's width changes.
      the line is set in the board's typewriter face, IBM Plex Mono (the one
      Delivered uses), at exactly the typed words' size and on one line, so it is
      never smaller than what is typed. every letter is one cell wide, so the block
      the app draws on the line's first letter is a whole cell for every line. a
-     line longer than the row is cut with an ellipsis (the longest of the twenty,
-     34 letters, is 20.4 ems; the row is the holder's own box, container-type,
-     which carries the inline-size containment it had, and in the plain field the
-     field's own). the typed words keep their own face */
+     line longer than the row is cut with an ellipsis: in the editor by the
+     holder's own text-overflow (the holder is the row's own box; its
+     container-type is left as it was), and in the plain field by the page, as
+     said above (the longest of the twenty, 34 letters, is
+     20.4 ems). the typed words keep their own face */
   :is(.compose, .mcompose) textarea::placeholder,
   :is(.compose, .mcompose) .cffield .cm-placeholder{color:#F0F0F0; opacity:1;
     font-family:var(--mono);
@@ -7937,7 +7940,7 @@ function makeBox(b, i, state){
     const compose = h("div", "compose");
     const ta = h("textarea");
     ta.rows = 1;
-    ta.placeholder = composeLine(b.id);
+    composePlace(ta, composeLine(b.id));
     const send = h("button", "sendbtn");
     send.type = "button";
     send.setAttribute("aria-label", "send");
@@ -14011,7 +14014,7 @@ function renderMiniCards(state){
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;
-      ta.placeholder = composeLine(b.id);
+      composePlace(ta, composeLine(b.id));
       const send = h("button", "msend", "Send");
       compose.append(ta, send);
       // the row's own autosize, as the large card's tick does it: the words
@@ -18346,9 +18349,8 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
   // stands a pixel taller above the baseline than the typed words' face at the
   // same size, and the rect the block is read from is the line's own letters'.
   // The baseline is that rect's top plus the ascent of the face, and of the size,
-  // the letters were laid in (the span inside the placeholder holds them, and a
-  // narrow row sets them smaller than the holder), so the block stands on the
-  // line's own baseline, the one the typed words' block stands on once a letter
+  // the letters were laid in (the span inside the placeholder holds them), so
+  // the block stands on the line's own baseline, the one the typed words' block stands on once a letter
   // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
   // is listening) lends its rect to nothing.
   function cmPlaceholderAscent(view, glyph, m){

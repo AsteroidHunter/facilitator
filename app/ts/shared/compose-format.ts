@@ -2154,7 +2154,7 @@
       refreshPlaceholder() {
         if (!this.placeholder) return;
         const line = this.placeholder();
-        this.ta.placeholder = line;
+        composePlace(this.ta, line);
         const shown = this.view && this.view.dom.querySelector(".cm-placeholder > span");
         if (shown) shown.textContent = line;
       },

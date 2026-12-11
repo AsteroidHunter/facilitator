@@ -289,6 +289,96 @@ test("no size rule is left on the line in either page: it is the typed words' si
   }
 });
 
+// the card-logic functions that cut the plain field's line, run in a sandbox with a Chrome page's field:
+// width, side padding and size as the browser reports them, and the placeholder the page set
+function plainField(width: number, size: number, pad = 12, userAgent = "Mozilla/5.0 Chrome/158.0 Safari/537.36") {
+  const watchers: Array<() => void> = [];
+  const noop = () => {};
+  const ta: { clientWidth: number; placeholder: string } = { clientWidth: width, placeholder: "" };
+  const sandbox: Record<string, unknown> = {
+    document: { createElement: () => ({ style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, dataset: {}, children: [], appendChild: noop, setAttribute: noop, addEventListener: noop }),
+      getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body: { style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false } } },
+    setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop, requestAnimationFrame: noop, console,
+    navigator: { userAgent }, location: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    getComputedStyle: () => ({ paddingLeft: pad + "px", paddingRight: pad + "px", fontSize: size + "px" }),
+    ResizeObserver: class { constructor(cb: () => void) { watchers.push(cb); } observe() {} },
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(LOGIC, sandbox);
+  const place = (line: string) => vm.runInContext("composePlace", sandbox)(ta, line) as void;
+  return { ta, place, watchers, sandbox };
+}
+
+test("the Mac's plain field cuts a long line to the letters that fit and ends it with a whole ellipsis", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  assert.ok(line, "a line of 34 letters");
+  // 17 px: a cell is 10.2 px; a 372 px row (396 less 2 x 12 of padding) holds 36 cells, so the whole line fits
+  const wide = plainField(396, 17);
+  wide.place(line);
+  assert.equal(wide.ta.placeholder, line, "a line that fits is left whole");
+  // 18.7 px: a cell is 11.22 px; the same row holds 33 cells, so 32 letters and the ellipsis
+  const mid = plainField(396, 18.7);
+  mid.place(line);
+  const cut = mid.ta.placeholder;
+  assert.ok(cut.endsWith("\u2026"), `the cut line ends in an ellipsis: ${cut}`);
+  assert.equal(Array.from(cut).length, 33, "32 letters and the ellipsis fill the 33 cells");
+  assert.ok(Array.from(cut).length * 18.7 * 0.6 <= 396 - 24 + 1e-6, "the cut line stays inside the row");
+  // a space where the cut falls is dropped, so the ellipsis follows a letter
+  const f = plainField(8 * 0.6 * 17 + 24, 17);
+  f.place("abcdef ghijk");
+  assert.equal(f.ta.placeholder, "abcdef\u2026");
+});
+
+test("every one of the twenty lines is cut or whole to the cell count, at the sizes and widths of a Mac board", () => {
+  for (const size of [14.45, 17, 18.7, 22.1]) for (const width of [200, 250, 345.6 - 60, 396, 480, 620]) {
+    const field = plainField(width, size);
+    const cells = Math.floor((width - 24) / (size * 0.6) + 1e-6);
+    for (const line of LINES) {
+      field.place(line);
+      const shown = field.ta.placeholder;
+      const letters = Array.from(line).length;
+      if (letters <= cells) assert.equal(shown, line, `fits at ${size}/${width}: ${line}`);
+      else {
+        assert.ok(shown.endsWith("\u2026"), `cut at ${size}/${width}: ${shown}`);
+        assert.ok(Array.from(shown).length <= cells, `inside the row at ${size}/${width}: ${shown}`);
+        assert.ok(line.startsWith(shown.slice(0, -1)), `the cut is the line's own start: ${shown}`);
+      }
+    }
+  }
+});
+
+test("a field's width change cuts the line again from the uncut line, a field not on show keeps it whole, and the phone's Safari draws its own", () => {
+  const line = LINES.find(l => l.length === 34)!;
+  const field = plainField(396, 18.7);
+  field.place(line);
+  assert.ok(field.ta.placeholder.endsWith("\u2026"));
+  assert.equal(field.watchers.length, 1, "one watcher on the field's width");
+  field.ta.clientWidth = 700;
+  field.watchers[0]!();
+  assert.equal(field.ta.placeholder, line, "wider again: the whole line is back");
+  field.ta.clientWidth = 300;
+  field.watchers[0]!();
+  assert.ok(field.ta.placeholder.endsWith("\u2026") && field.ta.placeholder.length < line.length);
+  field.place(line);
+  assert.equal(field.watchers.length, 1, "setting the line again adds no second watcher");
+  const hidden = plainField(0, 18.7);
+  hidden.place(line);
+  assert.equal(hidden.ta.placeholder, line, "a field with no width yet shows the whole line");
+  const phone = plainField(300, 18.7, 12, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+  phone.place(line);
+  assert.equal(phone.ta.placeholder, line, "Safari keeps the whole line and draws the ellipsis itself");
+});
+
+test("the three places that set the plain field's line go through composePlace, and composeShow compares against the uncut line", () => {
+  const board = read("ts/pages/board/5-board.ts"), fmt = read("ts/shared/compose-format.ts"), logic = read("ts/shared/card-logic.ts");
+  assert.match(board, /composePlace\(ta, composeLine\(b\.id\)\)/);
+  assert.match(fmt, /refreshPlaceholder\(\) \{[^}]*composePlace\(this\.ta, line\)/);
+  assert.match(logic, /composeWhole\.get\(el\.ta\)/);
+  assert.doesNotMatch(board, /ta\.placeholder = composeLine/);
+});
+
 test("the line stays on one line, cut with an ellipsis, in the editor and the plain field, on the Mac and the phone", () => {
   for (const [name, html] of [["index.html", BOARD], ["m.html", PHONE]] as const) {
     const css = stripComments(html);
@@ -300,6 +390,13 @@ test("the line stays on one line, cut with an ellipsis, in the editor and the pl
     assert.match(hit[0]!.body, /text-overflow:\s*ellipsis/);
     assert.match(hit[0]!.body, /font-family:\s*var\(--mono\)/);
   }
+  // Chrome ignores text-overflow on a textarea's placeholder, so the CSS words alone draw no ellipsis on the
+  // Mac's plain field: the page's own cut must draw it (and must leave a line that fits whole)
+  const mac = plainField(300, 18.7);
+  mac.place("Turn my spaghetti into lasagna and then some more");
+  assert.ok(mac.ta.placeholder.endsWith("\u2026"), "the Mac's plain field draws no ellipsis on a long line");
+  mac.place("Short");
+  assert.equal(mac.ta.placeholder, "Short");
   // the holder keeps its row's width and is the box the cut is made in
   assert.match(stripComments(BOARD), /:is\(\.compose, \.mcompose\) \.cffield \.cm-placeholder\{width:100%; box-sizing:border-box;\s*container-type:inline-size/);
 });

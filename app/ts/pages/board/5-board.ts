@@ -2850,7 +2850,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     const compose = h("div", "compose");
     const ta = h("textarea");
     ta.rows = 1;
-    ta.placeholder = composeLine(b.id);
+    composePlace(ta, composeLine(b.id));
     const send = h("button", "sendbtn");
     send.type = "button";
     send.setAttribute("aria-label", "send");
@@ -8924,7 +8924,7 @@ function renderMiniCards(state: BoardReading){
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;
-      ta.placeholder = composeLine(b.id);
+      composePlace(ta, composeLine(b.id));
       const send = h("button", "msend", "Send");
       compose.append(ta, send);
       // the row's own autosize, as the large card's tick does it: the words
@@ -13259,9 +13259,8 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
   // stands a pixel taller above the baseline than the typed words' face at the
   // same size, and the rect the block is read from is the line's own letters'.
   // The baseline is that rect's top plus the ascent of the face, and of the size,
-  // the letters were laid in (the span inside the placeholder holds them, and a
-  // narrow row sets them smaller than the holder), so the block stands on the
-  // line's own baseline, the one the typed words' block stands on once a letter
+  // the letters were laid in (the span inside the placeholder holds them), so
+  // the block stands on the line's own baseline, the one the typed words' block stands on once a letter
   // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
   // is listening) lends its rect to nothing.
   function cmPlaceholderAscent(view: import("@codemirror/view").EditorView, glyph: unknown, m: FontMetrics){
