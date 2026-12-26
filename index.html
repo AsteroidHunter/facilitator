@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Facilitator</title>
-<link rel="icon" type="image/png" href="logo.png">
+<link rel="icon" type="image/png" href="icon-tree.png">
 <!-- visit counts by GoatCounter: no cookies, no IP kept; pinned to its v5 script with that file's hash, so a changed script never runs here -->
 <script data-goatcounter="https://facilitator.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js" crossorigin="anonymous" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"></script>
 <style>
@@ -94,7 +94,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
    the mark beside the word, the word a tenth bigger than the title, the version under the word, hanging into the room under it and taking none of its own */
 .brand{display:flex; width:max-content; align-items:center; gap:calc(var(--cw) * .024); margin:0 0 calc(.38em + var(--cw) * .017); font-size:calc(var(--cw) * .104); letter-spacing:-.02em}   /* the cluster's size, its gap and the white under the version are shares of the card's width, so a Mac card and a phone card keep the same look */
 .brand .mk{display:block; position:relative; height:.786em; aspect-ratio:917 / 1126; overflow:visible}
-.brand .mk img{display:block; position:absolute; left:50%; top:50%; width:auto; height:111.99%; margin:0; transform:translate(-50%, -50%); image-rendering:auto}
+.brand .mk img{display:block; position:absolute; left:50%; top:50%; width:auto; height:calc(100% * 95 / 69); max-width:none; margin:0; transform:translate(-50%, -50%); image-rendering:auto}   /* the squid alone is 71 by 69 blocks in the middle of a picture of 95; with its hat it is one drawing, no larger, in the middle of a picture as much wider */
 .brand .cp{position:relative; display:inline-block}
 .brand .nm{display:block}
 .brand .ver{position:absolute; top:calc(100% - .036em); left:.036em; font:500 .357em/1.1 var(--sf); letter-spacing:.035em; color:var(--sub); opacity:.5; white-space:nowrap}
@@ -268,7 +268,7 @@ body.solo .veil{position:fixed}
               <span class="b hist up" style="right:var(--x5)"><svg viewBox="0 0 11 7" fill="none"><path d="M1 5.5 5.5 1.5 10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </div>
             <div class="cb">
-              <h1><span class="brand"><span class="mk"><img alt="" src="logo.png"></span><span class="cp"><span class="nm">Facilitator</span><span class="ver" id="ver">v0.5.329</span></span></span></h1>
+              <h1><span class="brand"><span class="mk"><img id="squid" alt="" src="data:image/png;base64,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" data-until="2027-01-06" data-plain="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAvgAAAL4BAMAAAD8DJ7QAAAADFBMVEX/nC7/nC4AAAD/97ABjwksAAAAAXRSTlMAQObYZgAABPRJREFUeNrt3M1RwzAUhVG3kBbSAv33BmyZSbBj/dwnnW8LI0vnrTRiOA5JkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRpYo+TkYIPX/DhCz58wV8L3gDgwxd8+IIPX/DhCz58wYcv+PDhw89Dhg8fPnz48EnChy/48AUfvuDDF3z48OHDhw8fPnz48OHDhw8fPnz48OHDF3z4gg9f7bDhw4cPHz58wYcv+PAFHz58+PDhw4cPHz58+PDhw4cPHz58+PDhz0OHDx++4MMXfPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjwNQefLnz4gg9f8OHDhw8fPnz48OHDhw8fPnz4edjw4cOHDx++4MOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fMGHDx8+fPjw4UOHDh8+fPjw4cOHDx8+fPjw4cOHDx8+fPiCDx8+fPjw4cOHDx8+/H3wR20+FX/q8ODDhw8fPnz48OHDHwxSET/5/PDhw4cPHz58+PDhr4Sf/IgCHz58+PDhw4cPHz78az3/dAf17Frw4cOHDx8+fPjw4cPv9/Hni1rAv1sLPnz48OHDhw8fPnz45x86kvFTzgwfPnz48OHDhw8ffgp+r8384nz91Ar/3Vpl4eHDhw8fPnz48OHDn9AO+Edq8OHDhw8fPnz48OHDhw8fPnz48OHDhw8ffsOHh2T8Eo8m8OHDhw8fPnz48OEH4v83gBH/7KjH3uHDhw8fPnz48OHDh99mnU+DDx8+fPjw4cOHDx/+uAeVdPwjPfjw4cOHDx8+fPjwQy9gCR2rBR8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHD39b/CoDOFYNPnz48OHDhw8fPvyLiBWGVM0APnz48OHDhw8fPvyR+CMOl44/7YIGHz58+PDhw4cPH35B/CqPJfDhw4cPHz58+PDhw8+B771X+PDhw4cPHz58+PBXwxd8+PDhw4cPHz58+PCvHKTHz+HDhw8fPnz48OHDhz/3j5sq4B+jgg8fPnz48OHDhw9/YD0Pche/9/6mBx8+fPjw4cOHDx9+KP7Vta/ij9orfPjw4cOHDx8+fPgr4d851Cfr3sHvuVf48OHDhw8fPnz48FfDHznUu/iCD1/w4Qs+fMHPu7B9+ruCD1/w4Qs+fPjwM+Gv4hsAfPiCD1/w4Qt+rQuWixZ8+PDhw4cPHz58+JkXptaXpBnfhA8fPnz48OHDhw9/F/xHwyp8Fz58+PDhw4cPHz58+PDhw4cPHz58+PDhw98FOQ0/fijw4cOHDx8+fPjw4W8Av9UA4MOHDx8+fPjw4cOfgN9irdZ7m3k++PDhw4cPHz58+PDhw4cPHz58+PDhw4cPHz58+PDhw4cPHz58+PB7D2DmOun7gg8fPnz48OHDhw+/An6vS1oP/OUA4cOHDx8+fPjw4cPfCN4A4MOHDx8+fPjw4cPPw6/4Hfjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDx8+fPjw4cOHDz9pAJW/Ax8+fPjw4cOHDx8+fEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJL3oG4ROW2/4q9zZAAAAAElFTkSuQmCC"></span><span class="cp"><span class="nm">Facilitator</span><span class="ver" id="ver">v0.5.329</span></span></span></h1>
               <div class="rep">
                 <div class="you">What is Facilitator?</div>
                 <p class="lead">Facilitator keeps you in the loop as you orchestrate your fleet of subagents with ease.</p>
@@ -296,6 +296,14 @@ body.solo .veil{position:fixed}
         </div>
 </div>
 <script>
+  /* the squid's hat goes on its day by itself, on the page and in the tab */
+  {
+    const squid = document.getElementById("squid");
+    if (new Date() >= new Date(squid.dataset.until + "T00:00")){
+      squid.src = squid.dataset.plain;
+      document.querySelector('link[rel="icon"]').href = "logo.png";
+    }
+  }
 (() => {
   "use strict";
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
